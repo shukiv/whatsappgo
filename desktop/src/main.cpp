@@ -444,6 +444,8 @@ int main(int argc, char *argv[])
     parser.addOption(searchResultsTestOption);
     QCommandLineOption archivedListTestOption(QStringLiteral("archived-list-test"), QStringLiteral("Verify the archive shows only archived chats after the chat list was scrolled"));
     parser.addOption(archivedListTestOption);
+    QCommandLineOption videoDownloadTestOption(QStringLiteral("video-download-test"), QStringLiteral("Verify the video viewer's Download button saves the video"));
+    parser.addOption(videoDownloadTestOption);
     QCommandLineOption bugReportTestOption(QStringLiteral("bug-report-test"), QStringLiteral("Verify report-a-problem actions open GitHub issues directly"));
     parser.addOption(bugReportTestOption);
     QCommandLineOption updateSettingsTestOption(QStringLiteral("update-settings-test"), QStringLiteral("Verify the Help page reports the version and offers the update button"));
@@ -671,6 +673,7 @@ int main(int argc, char *argv[])
     const bool chatRowMenuTest = parser.isSet(chatRowMenuTestOption);
     const bool searchResultsTest = parser.isSet(searchResultsTestOption);
     const bool archivedListTest = parser.isSet(archivedListTestOption);
+    const bool videoDownloadTest = parser.isSet(videoDownloadTestOption);
     const bool bugReportTest = parser.isSet(bugReportTestOption);
     const bool updateSettingsTest = parser.isSet(updateSettingsTestOption);
     const bool composerDraftTest = parser.isSet(composerDraftTestOption);
@@ -696,7 +699,7 @@ int main(int argc, char *argv[])
     const auto screenshotConversationSearch = parser.value(conversationSearchOption);
     const auto screenshotChat = parser.value(screenshotChatOption);
     const bool automatedRun = smokeTest || searchNavigationTest || messageInteractionTest || messageHistoryTest || promptChoicesTest || scheduleSendTest || clipboardImageTest
-        || layoutRegressionTest || mediaPreviewTest || chatFilterTest || chatRowMenuTest || searchResultsTest || archivedListTest || profileRemovalTest
+        || layoutRegressionTest || mediaPreviewTest || chatFilterTest || chatRowMenuTest || searchResultsTest || archivedListTest || videoDownloadTest || profileRemovalTest
         || backendLifecycleTest || resizeRenderingTest || channelRowTest
         || messageLayoutTest || messageScrollTest || desktopIntegrationTest || contactInfoTest || statusStoriesTest
         || channelPostsTest || voiceSeekTest || stickerAnimationTest
@@ -785,7 +788,7 @@ int main(int argc, char *argv[])
     const auto fixtureChannel = QStringLiteral("120363421242390117@newsletter");
     int channelPostRequests = 0;
     if (searchResultsTest || composerDraftTest || messageScrollTest || bugReportTest
-            || channelPostsTest || channelRowTest || archivedListTest) {
+            || channelPostsTest || channelRowTest || archivedListTest || videoDownloadTest) {
         const auto stubPath = RpcClient::socketPathForProfile(initialProfile);
 #ifndef Q_OS_WIN
         QDir().mkpath(QFileInfo(stubPath).absolutePath());
@@ -5772,6 +5775,52 @@ QtObject {
             mainRoot->setProperty("showArchived", false);
             settle(50);
         }
+        return passed ? EXIT_SUCCESS : WHATSAPPGO_TEST_FAILURE();
+    }
+    if (videoDownloadTest) {
+        auto *mainRoot = engine.rootObjects().isEmpty() ? nullptr : engine.rootObjects().constFirst();
+        auto *mainWindow = qobject_cast<QQuickWindow *>(mainRoot);
+        auto *messages = qobject_cast<MessageListModel *>(backend.messages());
+        auto *playback = engine.singletonInstance<QObject *>(QStringLiteral("org.whatsappgo"), QStringLiteral("Playback"));
+        if (mainWindow == nullptr || messages == nullptr || playback == nullptr)
+            return WHATSAPPGO_TEST_FAILURE();
+        mainWindow->show();
+        QCoreApplication::processEvents();
+        // No file on disk, so Download asks the stub service for it, which
+        // never sends one: nothing is written to a Downloads folder.
+        const auto chat = QStringLiteral("123@s.whatsapp.net");
+        const auto id = QStringLiteral("video-download");
+        messages->reset(QVariantList{QVariantMap{
+            {QStringLiteral("id"), id},
+            {QStringLiteral("chat_jid"), chat},
+            {QStringLiteral("kind"), QStringLiteral("video")},
+            {QStringLiteral("from_me"), false},
+            {QStringLiteral("timestamp"), 1000},
+            {QStringLiteral("status"), QStringLiteral("received")},
+        }});
+        // The viewer opens only for a video with a path. The player fails on
+        // this one and closes the viewer, so no events run before the click.
+        const bool started = QMetaObject::invokeMethod(
+            playback, "start", Q_ARG(QVariant, QVariant(id)),
+            Q_ARG(QVariant, QVariant(QDir(QDir::tempPath()).filePath(QStringLiteral("whatsappgo-no-such-video.mp4")))),
+            Q_ARG(QVariant, QVariant(true)));
+        auto *download = qobject_cast<QQuickItem *>(mainRoot->findChild<QObject *>(QStringLiteral("videoDownload")));
+        bool passed = true;
+        const auto require = [&passed](bool condition, const QString &description) {
+            if (!condition) {
+                passed = false;
+                qInfo().noquote() << QStringLiteral("FAIL: ") + description;
+            }
+        };
+        require(started && download != nullptr, QStringLiteral("the video viewer did not open"));
+        if (download != nullptr) {
+            require(download->isVisible() && download->isEnabled(), QStringLiteral("the video viewer offers no Download"));
+            const bool clicked = QMetaObject::invokeMethod(download, "click");
+            require(clicked && backend.documentDownloads().contains(chat + QLatin1Char('/') + id),
+                    QStringLiteral("Download did not ask for the video"));
+            require(!download->isEnabled(), QStringLiteral("Download can be pressed again while the video is being saved"));
+        }
+        QMetaObject::invokeMethod(playback, "stop");
         return passed ? EXIT_SUCCESS : WHATSAPPGO_TEST_FAILURE();
     }
     if (searchResultsTest) {

@@ -4418,6 +4418,11 @@ void RpcClient::downloadPhoto(const QVariantMap &requested)
     downloadAttachment(requested, QStringLiteral("image"));
 }
 
+void RpcClient::downloadVideo(const QVariantMap &requested)
+{
+    downloadAttachment(requested, QStringLiteral("video"));
+}
+
 void RpcClient::downloadAttachment(const QVariantMap &requested, const QString &expectedKind, std::function<void(bool)> finished)
 {
     const auto id = requested.value(QStringLiteral("id")).toString();

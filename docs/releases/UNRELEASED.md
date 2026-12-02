@@ -10,7 +10,9 @@ use them; a rebuild does not replace an already running process.
 
 ## Changed
 
-- Nothing yet.
+- The video player has a Download button beside its close button. It saves
+  the video to the Downloads folder, as Download does for a photo, fetching
+  it first when it is not on this computer.
 
 ## Known issues
 
