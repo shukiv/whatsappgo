@@ -1006,6 +1006,14 @@ ApplicationWindow {
         function onMediaReady(messageId, path) {
             window.completeChatImageDownload(messageId, path)
         }
+        function onChatAvatarFetched(jid, path, error) {
+            if (!chatMediaViewer.previewActive || jid !== chatMediaViewer.avatarJid)
+                return
+            if (path)
+                chatMediaViewer.replaceImage(window.localMediaUrl(contactInfoDrawer.originalAvatarPath(path)))
+            else
+                chatMediaViewer.fullFailed(error)
+        }
     }
     Timer { id: errorTimer; interval: 5000; onTriggered: window.transientError = "" }
     Timer { id: noticeTimer; interval: 3000; onTriggered: window.transientNotice = "" }
@@ -3311,6 +3319,10 @@ ApplicationWindow {
                 onAvatarPreviewRequested: (path, title) => {
                     chatMediaViewer.openImage(window.localMediaUrl(path), title,
                                               window.localMediaUrl(path), "", "", "")
+                    // Asked for even inside the list's cooldown, so the viewer
+                    // always hears whether the full-size picture came.
+                    const jid = String(contactInfoDrawer.chat ? contactInfoDrawer.chat.jid || "" : "")
+                    chatMediaViewer.followAvatar(jid, backend.refreshChatAvatar(jid, true))
                 }
                 onDownloadRequested: messageId => backend.downloadMedia(messageId)
                 onOpenLinkRequested: url => {

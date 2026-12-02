@@ -6,7 +6,21 @@ use them; a rebuild does not replace an already running process.
 
 ## Fixed
 
-- Nothing yet.
+- A photo opened before its full file was on this computer showed the small
+  preview that comes inside the message, stretched to the window, and nothing
+  said so. The viewer asks for the full photo as it opens; when that failed -
+  as it can for a photo old enough to have expired on WhatsApp's servers - the
+  blurred preview stayed as if it were the photo. The viewer now says while it
+  is loading the full photo, and says when it could not be loaded, with the
+  reason and Retry.
+
+- A contact's profile picture opened from the contact's details could show
+  WhatsApp's 96-pixel preview, blurred to the window, for the rest of the
+  session. The viewer opened before the full-size picture arrived, and kept
+  the preview after it did: the full picture is saved under the preview's file
+  name, and the viewer's image cache answered with what it held. The viewer
+  now shows the full picture when it arrives, says while it is loading, and
+  says when WhatsApp sends only the preview.
 
 ## Changed
 

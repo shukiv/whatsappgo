@@ -1181,7 +1181,7 @@ int main(int argc, char *argv[])
         QCoreApplication::processEvents();
         return back != nullptr && back->width() >= 44 && back->height() >= 44
                 && avatarButton && avatarButton->width() >= 120 && avatarButton->height() >= 120
-                && resolvedOriginalAvatar && originalAvatarPath.toString() == QStringLiteral("/tmp/test-contact.jpg")
+                && resolvedOriginalAvatar && originalAvatarPath.toString() == QStringLiteral("/tmp/test-contact.jpg?v=123")
                 && avatarClicked
                 && drawerActionsPresent && blockShownForContact && blockHiddenForGroup
                 && drawer->property("sharedView").toBool()
@@ -4980,13 +4980,65 @@ QtObject {
                            << "clamped" << clampedAtEdge << limitX << limitY
                            << "gap" << noEmptyGapAtLimit << "click" << clickStillOpensMenu;
         }
+        // A preview the full file has not replaced says so, and says when the
+        // full file could not be fetched, instead of passing for the photo.
+        bool fullStateReady = false;
+        const auto avatarPath = QDir(QDir::tempPath()).filePath(QStringLiteral("whatsappgo-avatar-test.jpg"));
+        if (nativeViewer && nativeImage) {
+            auto *fullState = qobject_cast<QQuickItem *>(nativeViewer->findChild<QObject *>(QStringLiteral("chatMediaViewerFullState")));
+            auto *retry = qobject_cast<QQuickItem *>(nativeViewer->findChild<QObject *>(QStringLiteral("chatMediaViewerRetry")));
+            QFile::remove(avatarPath);
+            const bool avatarWritten = QFile::copy(receivedImagePath, avatarPath);
+            const auto avatarJid = QStringLiteral("avatar-test@lid");
+            const bool followed = QMetaObject::invokeMethod(nativeViewer, "followAvatar",
+                Q_ARG(QVariant, avatarJid), Q_ARG(QVariant, true));
+            QCoreApplication::processEvents();
+            const bool loadingShown = followed && fullState && fullState->isVisible() && retry && !retry->isVisible();
+            QMetaObject::invokeMethod(&backend, "chatAvatarFetched", Q_ARG(QString, avatarJid),
+                Q_ARG(QString, QString()), Q_ARG(QString, QStringLiteral("not-authorized")));
+            QCoreApplication::processEvents();
+            const bool refusalShown = fullState && retry
+                && nativeViewer->property("fullState").toString() == QStringLiteral("failed")
+                && nativeViewer->property("fullError").toString() == QStringLiteral("not-authorized")
+                && fullState->isVisible() && retry->isVisible();
+            // The full picture arrives under the round file's version, so the
+            // image cache cannot answer with the preview that name held before.
+            const auto roundPath = QDir(QDir::tempPath()).filePath(QStringLiteral("whatsappgo-avatar-test-round-42.png"));
+            QMetaObject::invokeMethod(&backend, "chatAvatarFetched", Q_ARG(QString, avatarJid),
+                Q_ARG(QString, roundPath), Q_ARG(QString, QString()));
+            QEventLoop avatarDecodeLoop;
+            QTimer::singleShot(200, &avatarDecodeLoop, &QEventLoop::quit);
+            avatarDecodeLoop.exec();
+            const auto avatarSource = nativeImage->property("source").toUrl();
+            const bool fullAvatarShown = avatarWritten && fullState
+                && nativeViewer->property("fullState").toString().isEmpty() && !fullState->isVisible()
+                && avatarSource.toLocalFile() == avatarPath && avatarSource.query() == QStringLiteral("v=42")
+                && nativeImage->property("status").toInt() == 1;
+            // A chat photo whose download failed says so too.
+            nativeViewer->setProperty("avatarJid", QString());
+            nativeViewer->setProperty("messageId", QStringLiteral("photo-full-test"));
+            nativeViewer->setProperty("fullState", QStringLiteral("loading"));
+            QMetaObject::invokeMethod(&backend, "mediaFailed", Q_ARG(QString, QStringLiteral("photo-full-test")),
+                Q_ARG(QString, QStringLiteral("media expired")));
+            QCoreApplication::processEvents();
+            const bool photoFailureShown = retry
+                && nativeViewer->property("fullState").toString() == QStringLiteral("failed")
+                && nativeViewer->property("fullError").toString() == QStringLiteral("media expired")
+                && retry->isVisible();
+            fullStateReady = loadingShown && refusalShown && fullAvatarShown && photoFailureShown;
+            if (!fullStateReady)
+                qWarning() << "Image viewer full-size state failed: loading" << loadingShown
+                           << "refusal" << refusalShown << "avatar" << fullAvatarShown << avatarSource
+                           << nativeImage->property("status").toInt() << "photo" << photoFailureShown;
+        }
         const bool nativeViewerClosed = nativeClose && QMetaObject::invokeMethod(nativeClose, "click");
         QCoreApplication::processEvents();
         QFile::remove(receivedImagePath);
         QFile::remove(thumbnailPath);
         QFile::remove(savedImagePath);
+        QFile::remove(avatarPath);
         if (!nativeViewerReady || !startedWithThumbnail || !completedDownload || !upgradedToFullImage
-                || !imageActionsReady || !viewerCopyWorked || !viewerSaveWorked
+                || !imageActionsReady || !viewerCopyWorked || !viewerSaveWorked || !fullStateReady
                 || !nativeZoomReady || !wheelLimitsReady || !dragPanReady || !nativeViewerClosed
                 || nativeViewer->property("previewActive").toBool())
             return WHATSAPPGO_TEST_FAILURE();
