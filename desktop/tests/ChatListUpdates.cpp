@@ -3,6 +3,7 @@
 #include "TestSupport.h"
 #include <QCoreApplication>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -145,9 +146,16 @@ int main(int argc, char **argv)
 
     // A picture the window went and fetched by itself failed. That belongs in
     // the caller, not across the bottom of the conversation.
+    // A slow CI runner answers later than any fixed pause, so each answer
+    // is waited for, up to five seconds.
+    const auto waitUntil = [&app](const auto &done) {
+        QElapsedTimer waited;
+        waited.start();
+        while (!done() && waited.elapsed() < 5000)
+            app.processEvents(QEventLoop::AllEvents, 20);
+    };
     client.refreshChatAvatar(QStringLiteral("ghost@lid"));
-    QTimer::singleShot(300, &app, &QCoreApplication::quit);
-    app.exec();
+    waitUntil([&] { return fetched.contains(QStringLiteral("ghost@lid")); });
     if (!reportedErrors.isEmpty())
         return testFatal("a background picture fetch interrupted the reader", reportedErrors.join(QStringLiteral("; ")));
     // The viewer is told how each fetch ended, the failures included.
@@ -163,8 +171,7 @@ int main(int argc, char **argv)
     if (!client.refreshChatAvatar(QStringLiteral("alice@lid"), true))
         return testFatal("a picture the reader asked for was not fetched");
     fetched.remove(QStringLiteral("alice@lid"));
-    QTimer::singleShot(300, &app, &QCoreApplication::quit);
-    app.exec();
+    waitUntil([&] { return fetched.contains(QStringLiteral("alice@lid")); });
     if (!fetched.contains(QStringLiteral("alice@lid")))
         return testFatal("the picture the reader asked for never reported back");
 

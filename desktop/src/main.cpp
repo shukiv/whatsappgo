@@ -5033,9 +5033,15 @@ QtObject {
             const auto roundPath = QDir(QDir::tempPath()).filePath(QStringLiteral("whatsappgo-avatar-test-round-42.png"));
             QMetaObject::invokeMethod(&backend, "chatAvatarFetched", Q_ARG(QString, avatarJid),
                 Q_ARG(QString, roundPath), Q_ARG(QString, QString()));
-            QEventLoop avatarDecodeLoop;
-            QTimer::singleShot(200, &avatarDecodeLoop, &QEventLoop::quit);
-            avatarDecodeLoop.exec();
+            // The picture decodes asynchronously; a slow CI runner takes
+            // longer than any fixed pause.
+            QElapsedTimer avatarDecode;
+            avatarDecode.start();
+            while (!(nativeImage->property("source").toUrl().query() == QStringLiteral("v=42")
+                     && nativeImage->property("status").toInt() == 1)
+                   && avatarDecode.elapsed() < 5000) {
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+            }
             const auto avatarSource = nativeImage->property("source").toUrl();
             const bool fullAvatarShown = avatarWritten && fullState
                 && nativeViewer->property("fullState").toString().isEmpty() && !fullState->isVisible()
