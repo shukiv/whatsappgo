@@ -942,9 +942,16 @@ int main(int argc, char *argv[])
     if (applicationWindow != nullptr)
         installResizeRepaintGuard(applicationWindow);
 
-    // Qt keeps a visible QSystemTrayIcon registered if a tray host appears
-    // after startup. Build it for every interactive run, but never for the
-    // offscreen test platform, whose widget teardown is not tray-safe.
+    // Built for every interactive run, but never for the offscreen test
+    // platform, whose widget teardown is not tray-safe.
+    //
+    // Qt decides how an icon reaches the tray when the icon is made. On X11 it
+    // uses the desktop's StatusNotifier watcher - what GNOME's AppIndicator
+    // extension provides - only if one is running at that moment; otherwise it
+    // waits for an X11 system tray, which GNOME never offers. An icon made
+    // before the extension was up never appeared, so a tray that becomes
+    // available later gets a new icon. On Wayland Qt always uses the watcher
+    // and registers the icon whenever one appears.
     std::unique_ptr<QMenu> trayMenu;
     std::unique_ptr<QSystemTrayIcon> trayIcon;
     QTimer trayAvailabilityTimer;
@@ -960,11 +967,6 @@ int main(int argc, char *argv[])
         trayMenu->addSeparator();
         auto *trayQuitAction = trayMenu->addAction(QStringLiteral("Quit WhatsAppGo"));
         trayQuitAction->setObjectName(QStringLiteral("trayQuitAction"));
-
-        trayIcon = std::make_unique<QSystemTrayIcon>(applicationIcon);
-        trayIcon->setObjectName(QStringLiteral("whatsappgoTrayIcon"));
-        trayIcon->setContextMenu(trayMenu.get());
-        trayIcon->setToolTip(QStringLiteral("WhatsAppGo"));
 
         const auto activateWindow = [applicationWindow] {
             if (applicationWindow == nullptr)
@@ -988,39 +990,53 @@ int main(int argc, char *argv[])
             updateToggleAction();
         });
         QObject::connect(trayQuitAction, &QAction::triggered, &app, &QApplication::quit);
-        QObject::connect(trayIcon.get(), &QSystemTrayIcon::activated, &app,
-                         [activateWindow](QSystemTrayIcon::ActivationReason reason) {
-                             if (reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick)
-                                 activateWindow();
-                         });
-        // Where the daemon has no notification service of its own - Windows and
-        // macOS both route notifications through the foreground application -
-        // it forwards the message and the tray icon presents it. The daemon
-        // marks the ones it already showed, so this never fires twice.
-        QObject::connect(&backend, &RpcClient::notificationRequested, &app,
-                         [icon = trayIcon.get(), applicationIcon, &lastNotifiedChat](const QString &chatJid, const QString &title, const QString &body) {
-                             lastNotifiedChat = chatJid;
-                             icon->showMessage(title, body, applicationIcon, 8000);
-                         });
-        QObject::connect(trayIcon.get(), &QSystemTrayIcon::messageClicked, &app,
-                         [&backend, activateWindow, &lastNotifiedChat] {
-                             const auto chatJid = lastNotifiedChat;
-                             activateWindow();
-                             if (!chatJid.isEmpty())
-                                 backend.openChat(chatJid, chatJid);
-                         });
-        const auto updateTrayStatus = [&backend, icon = trayIcon.get(), trayStatusAction] {
+        const auto updateTrayStatus = [&backend, &trayIcon, trayStatusAction] {
             const auto status = backend.status();
             const bool connected = status.value(QStringLiteral("connected")).toBool();
             const auto label = connected ? QStringLiteral("Connected") : QStringLiteral("Disconnected");
             trayStatusAction->setText(label);
-            icon->setToolTip(QStringLiteral("WhatsAppGo — %1").arg(label));
+            if (trayIcon)
+                trayIcon->setToolTip(QStringLiteral("WhatsAppGo — %1").arg(label));
         };
-        QObject::connect(&backend, &RpcClient::statusChanged, trayIcon.get(), updateTrayStatus);
-        QObject::connect(&backend, &RpcClient::daemonConnectedChanged, trayIcon.get(), updateTrayStatus);
-        QObject::connect(&app, &QCoreApplication::aboutToQuit, trayIcon.get(), &QSystemTrayIcon::hide);
-        const auto syncTrayAvailability = [&app, applicationWindow, activateWindow, icon = trayIcon.get(), &trayAvailable] {
+        // Everything that talks to the icon has the icon as its context, so
+        // replacing the icon takes its connections with it.
+        const auto makeTrayIcon = [&trayIcon, &backend, &app, &lastNotifiedChat, applicationIcon,
+                                   menu = trayMenu.get(), activateWindow, updateTrayStatus] {
+            trayIcon = std::make_unique<QSystemTrayIcon>(applicationIcon);
+            auto *icon = trayIcon.get();
+            icon->setObjectName(QStringLiteral("whatsappgoTrayIcon"));
+            icon->setContextMenu(menu);
+            QObject::connect(icon, &QSystemTrayIcon::activated, icon,
+                             [activateWindow](QSystemTrayIcon::ActivationReason reason) {
+                                 if (reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick)
+                                     activateWindow();
+                             });
+            // Where the daemon has no notification service of its own - Windows
+            // and macOS both route notifications through the foreground
+            // application - it forwards the message and the tray icon presents
+            // it. The daemon marks the ones it already showed, so this never
+            // fires twice.
+            QObject::connect(&backend, &RpcClient::notificationRequested, icon,
+                             [icon, applicationIcon, &lastNotifiedChat](const QString &chatJid, const QString &title, const QString &body) {
+                                 lastNotifiedChat = chatJid;
+                                 icon->showMessage(title, body, applicationIcon, 8000);
+                             });
+            QObject::connect(icon, &QSystemTrayIcon::messageClicked, icon,
+                             [&backend, activateWindow, &lastNotifiedChat] {
+                                 const auto chatJid = lastNotifiedChat;
+                                 activateWindow();
+                                 if (!chatJid.isEmpty())
+                                     backend.openChat(chatJid, chatJid);
+                             });
+            QObject::connect(&backend, &RpcClient::statusChanged, icon, updateTrayStatus);
+            QObject::connect(&backend, &RpcClient::daemonConnectedChanged, icon, updateTrayStatus);
+            QObject::connect(&app, &QCoreApplication::aboutToQuit, icon, &QSystemTrayIcon::hide);
+            updateTrayStatus();
+            icon->show();
+        };
+        const auto syncTrayAvailability = [&app, &trayIcon, applicationWindow, activateWindow, makeTrayIcon, &trayAvailable] {
             const bool availableNow = QSystemTrayIcon::isSystemTrayAvailable();
+            const bool trayAppeared = availableNow && !trayAvailable;
             if (!availableNow && trayAvailable && applicationWindow != nullptr && !applicationWindow->isVisible())
                 activateWindow();
             trayAvailable = availableNow;
@@ -1031,8 +1047,10 @@ int main(int argc, char *argv[])
                                                 trayAvailable)) {
                 QTimer::singleShot(0, applicationWindow, &QWindow::hide);
             }
-            if (!icon->isVisible())
-                icon->show();
+            if (trayAppeared && QGuiApplication::platformName() == QLatin1String("xcb"))
+                makeTrayIcon();
+            else if (trayIcon && !trayIcon->isVisible())
+                trayIcon->show();
         };
         if (applicationWindow != nullptr) {
             // The menu is destroyed before the QML window at shutdown. Scope
@@ -1046,11 +1064,10 @@ int main(int argc, char *argv[])
             });
         }
         trayAvailabilityTimer.setInterval(1500);
-        QObject::connect(&trayAvailabilityTimer, &QTimer::timeout, trayIcon.get(), syncTrayAvailability);
+        QObject::connect(&trayAvailabilityTimer, &QTimer::timeout, &trayAvailabilityTimer, syncTrayAvailability);
         trayAvailabilityTimer.start();
         updateToggleAction();
-        updateTrayStatus();
-        trayIcon->show();
+        makeTrayIcon();
         syncTrayAvailability();
     }
 

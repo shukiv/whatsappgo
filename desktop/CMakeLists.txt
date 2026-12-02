@@ -634,6 +634,16 @@ if(BUILD_TESTING)
     target_link_libraries(tray-behavior-test PRIVATE Qt6::Gui)
     add_test(NAME desktop-tray-behavior COMMAND tray-behavior-test)
     set_tests_properties(desktop-tray-behavior PROPERTIES TIMEOUT 10)
+    if(UNIX AND NOT APPLE)
+        add_test(NAME desktop-tray-late-watcher
+            COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/TrayLateWatcher.sh
+                $<TARGET_FILE:whatsappgo>
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/StatusNotifierWatcher.py
+                ${CMAKE_CURRENT_BINARY_DIR}/tray-late-watcher-test
+                ${WHATSAPPGO_TEST_RUNTIME_BASE}/tw
+        )
+        set_tests_properties(desktop-tray-late-watcher PROPERTIES TIMEOUT 40 SKIP_RETURN_CODE 77)
+    endif()
 
     add_test(NAME desktop-bundled-font COMMAND whatsappgo --bundled-font-test)
     set_tests_properties(desktop-bundled-font PROPERTIES
