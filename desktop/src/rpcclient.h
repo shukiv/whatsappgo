@@ -390,8 +390,9 @@ public:
     Q_INVOKABLE void downloadPhoto(const QVariantMap &message);
     Q_INVOKABLE void downloadVideo(const QVariantMap &message);
     QStringList documentDownloads() const;
-    // Fetches a picture that has no preview, a few at a time.
-    Q_INVOKABLE void ensureMedia(const QString &messageId);
+    // Fetches a picture that has no preview, a few at a time. True while the
+    // file is on its way; false when it could not be asked for just now.
+    Q_INVOKABLE bool ensureMedia(const QString &messageId);
     // The voice note that follows the given message, when the conversation
     // continues with one.
     Q_INVOKABLE QVariantMap nextAudioAfter(const QString &messageId) const;
@@ -406,7 +407,10 @@ public:
     Q_INVOKABLE void saveImage(const QString &path, const QString &destination);
     Q_INVOKABLE void copyText(const QString &text);
     Q_INVOKABLE void refreshStatuses();
-    Q_INVOKABLE void refreshChatAvatar(const QString &jid);
+    // Fetches the full-size picture. A reader asking for it skips the
+    // cooldown kept for rows scrolling into view. True while a fetch is on
+    // its way; chatAvatarFetched reports how it ended.
+    Q_INVOKABLE bool refreshChatAvatar(const QString &jid, bool userAsked = false);
     Q_INVOKABLE void fetchStatusAvatar(const QString &jid);
     Q_INVOKABLE void ensureStatusMedia(const QString &messageId);
     Q_INVOKABLE void refreshCalls();
@@ -499,6 +503,11 @@ signals:
     void bugReportFinished(bool success, const QString &message, const QString &url);
     // A message's file is cached and can be played or opened.
     void mediaReady(const QString &messageId, const QString &path);
+    // ensureMedia's download ended without a file.
+    void mediaFailed(const QString &messageId, const QString &message);
+    // A full-size picture fetch ended: the picture's path, or an error, or
+    // neither when WhatsApp sent no picture.
+    void chatAvatarFetched(const QString &jid, const QString &path, const QString &error);
     void documentDownloadsChanged();
     void stickersChanged();
     void expressionSendFinished(const QString &token, bool success);

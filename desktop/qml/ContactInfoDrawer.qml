@@ -122,7 +122,12 @@ Rectangle {
     }
 
     function originalAvatarPath(path) {
-        return String(path || "").replace(/-round(?:-[0-9]+)?\.png$/, ".jpg")
+        // The round picture's name carries the version of the file it was cut
+        // from. The original keeps one name, so the version goes on as a query:
+        // the viewer's image cache would otherwise show the picture that file
+        // held the first time, the small preview, for the rest of the session.
+        return String(path || "").replace(/-round(?:-([0-9]+))?\.png$/,
+            (match, version) => ".jpg" + (version ? "?v=" + version : ""))
     }
 
     function showShared(category) {

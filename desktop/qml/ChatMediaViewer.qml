@@ -24,6 +24,13 @@ FocusScope {
     property string ownerChat: ""
     property string ownerProfile: ""
     property int messageRevision: 0
+    // The full-size file behind a preview: "loading" while it is fetched,
+    // "failed" when it could not be. Without this a preview stretched to the
+    // window passed for the photo itself.
+    property string fullState: ""
+    property string fullError: ""
+    // The contact whose profile picture is open, when it is one.
+    property string avatarJid: ""
     readonly property bool previewActive: String(imageUrl).length > 0 || galleryIndex >= 0
     readonly property bool ownerCurrent: ownerChat !== "" && ownerChat === String(backend.selectedChat.jid || "")
         && ownerProfile === String(backend.profile)
@@ -57,6 +64,9 @@ FocusScope {
         ownerChat = ""
         ownerProfile = ""
         imageUrl = url
+        fullState = ""
+        fullError = ""
+        avatarJid = ""
         messageId = sourceMessageId || ""
         contactTitle = title || qsTr("Photo")
         contactAvatarSource = avatarSource || ""
@@ -79,6 +89,9 @@ FocusScope {
         ownerChat = ""
         ownerProfile = ""
         imageUrl = ""
+        fullState = ""
+        fullError = ""
+        avatarJid = ""
         messageId = ""
         zoomFactor = minimumZoom
         panX = 0
@@ -112,8 +125,40 @@ FocusScope {
         panY = 0
         messageRevision++
         thumbnails.positionViewAtIndex(index, ListView.Contain)
-        if (!item.message.media_path) backend.ensureMedia(messageId)
+        fullState = ""
+        fullError = ""
+        avatarJid = ""
+        // The gallery is built when it opens; the file may have arrived since.
+        const cached = String(backend.messageById(messageId).media_path || item.message.media_path || "")
+        if (cached) imageUrl = Theme.fileUrl(cached)
+        else fullState = backend.ensureMedia(messageId) ? "loading" : "failed"
         forceActiveFocus()
+    }
+
+    function followAvatar(jid, pending) {
+        avatarJid = jid || ""
+        fullError = ""
+        fullState = avatarJid && pending ? "loading" : ""
+    }
+
+    function fullFailed(message) {
+        if (fullState !== "loading")
+            return
+        fullState = "failed"
+        fullError = message || ""
+    }
+
+    function retryFull() {
+        fullError = ""
+        if (avatarJid) fullState = backend.refreshChatAvatar(avatarJid, true) ? "loading" : "failed"
+        else if (messageId) fullState = backend.ensureMedia(messageId) ? "loading" : "failed"
+    }
+
+    Connections {
+        target: backend
+        function onMediaFailed(failedId, message) {
+            if (!root.avatarJid && failedId === root.messageId) root.fullFailed(message)
+        }
     }
 
     function requestMessageAction(action) {
@@ -169,6 +214,8 @@ FocusScope {
     Shortcut { sequence: "Shift+Down"; enabled: root.inputReady; onActivated: root.panBy(0, -60) }
 
     function replaceImage(url) {
+        fullState = ""
+        fullError = ""
         if (!url || String(imageUrl) === String(url))
             return
         imageUrl = url
@@ -587,6 +634,62 @@ FocusScope {
             text: qsTr("This photo is not available yet. Use Download to fetch it.")
             color: Theme.textMuted
             font.pixelSize: 15
+        }
+
+        Rectangle {
+            objectName: "chatMediaViewerFullState"
+            visible: root.fullState !== "" && String(root.imageUrl) !== ""
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 12
+            width: Math.min(parent.width - 24, fullStateRow.implicitWidth + 28)
+            height: Math.max(40, fullStateRow.implicitHeight + 12)
+            radius: height / 2
+            color: "#D9000000"
+            RowLayout {
+                id: fullStateRow
+                anchors.centerIn: parent
+                width: parent.width - 28
+                spacing: 10
+                // A BusyIndicator takes its colour from the style, and the KDE
+                // style's is dark on this dark pill; a tinted icon is white in all.
+                TintedIcon {
+                    id: fullStateSpinner
+                    visible: root.fullState === "loading"
+                    Layout.preferredWidth: 18
+                    Layout.preferredHeight: 18
+                    source: Qt.resolvedUrl("icons/reconnect.svg")
+                    tint: "white"
+                    RotationAnimator on rotation {
+                        running: fullStateSpinner.visible
+                        from: 0
+                        to: 360
+                        duration: 900
+                        loops: Animation.Infinite
+                    }
+                }
+                Label {
+                    objectName: "chatMediaViewerFullStateText"
+                    Layout.fillWidth: true
+                    color: "white"
+                    elide: Text.ElideRight
+                    textFormat: Text.PlainText
+                    text: root.fullState === "loading"
+                        ? (root.avatarJid ? qsTr("Loading the full-size picture…") : qsTr("Loading the full photo…"))
+                        : (root.avatarJid ? qsTr("Only a small preview of this picture could be loaded.")
+                                          : qsTr("Couldn't load the full photo; this is a small preview."))
+                          + (root.fullError ? " (" + root.fullError + ")" : "")
+                    ToolTip.visible: truncated && fullStateHover.hovered
+                    ToolTip.text: text
+                    HoverHandler { id: fullStateHover }
+                }
+                Button {
+                    objectName: "chatMediaViewerRetry"
+                    visible: root.fullState === "failed"
+                    text: qsTr("Retry")
+                    onClicked: root.retryFull()
+                }
+            }
         }
     }
 

@@ -3,6 +3,7 @@
 #include "TestSupport.h"
 #include <QCoreApplication>
 #include <QDir>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -115,6 +116,11 @@ int main(int argc, char **argv)
     QStringList reportedErrors;
     QObject::connect(&client, &RpcClient::errorOccurred, &app,
                      [&](const QString &message) { reportedErrors.append(message); });
+    QHash<QString, QStringList> fetched;
+    QObject::connect(&client, &RpcClient::chatAvatarFetched, &app,
+                     [&](const QString &jid, const QString &path, const QString &error) {
+                         fetched.insert(jid, {path, error});
+                     });
     bool avatarRequested = false;
     bool avatarApplied = false;
     QTimer poll;
@@ -144,6 +150,23 @@ int main(int argc, char **argv)
     app.exec();
     if (!reportedErrors.isEmpty())
         return testFatal("a background picture fetch interrupted the reader", reportedErrors.join(QStringLiteral("; ")));
+    // The viewer is told how each fetch ended, the failures included.
+    if (fetched.value(QStringLiteral("alice@lid")) != QStringList{QStringLiteral("/tmp/alice-refreshed.png"), QString()})
+        return testFatal("a fetched picture was not reported", fetched.value(QStringLiteral("alice@lid")).join(QLatin1Char('|')));
+    if (!fetched.contains(QStringLiteral("ghost@lid")) || fetched.value(QStringLiteral("ghost@lid")).value(1).isEmpty())
+        return testFatal("a failed picture fetch was not reported with its reason");
+
+    // A row scrolling back into view inside the cooldown asks nothing; the
+    // reader opening the picture does.
+    if (client.refreshChatAvatar(QStringLiteral("alice@lid")))
+        return testFatal("a refresh inside the cooldown was sent");
+    if (!client.refreshChatAvatar(QStringLiteral("alice@lid"), true))
+        return testFatal("a picture the reader asked for was not fetched");
+    fetched.remove(QStringLiteral("alice@lid"));
+    QTimer::singleShot(300, &app, &QCoreApplication::quit);
+    app.exec();
+    if (!fetched.contains(QStringLiteral("alice@lid")))
+        return testFatal("the picture the reader asked for never reported back");
 
     // Something the reader asked for still says when it fails.
     client.createGroup(QStringLiteral("Test group"), {QStringLiteral("alice@lid")});
@@ -152,6 +175,6 @@ int main(int argc, char **argv)
     if (reportedErrors.isEmpty())
         return testFatal("a failure the reader asked for was swallowed");
 
-    return avatarApplied && avatarRequests == 1 && chatListRequests == 1 && resets == 0
+    return avatarApplied && avatarRequests == 2 && chatListRequests == 1 && resets == 0
         ? EXIT_SUCCESS : EXIT_FAILURE;
 }

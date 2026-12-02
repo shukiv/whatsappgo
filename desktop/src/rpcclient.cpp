@@ -4317,19 +4317,20 @@ bool RpcClient::openExternally(const QString &url)
 // message, so old photos can only be shown by downloading them. Requests are
 // limited to a few at a time: a conversation can hold thousands of pictures,
 // and the view asks for every one it shows.
-void RpcClient::ensureMedia(const QString &messageId)
+bool RpcClient::ensureMedia(const QString &messageId)
 {
     if (messageId.isEmpty() || m_selectedChat.isEmpty() || !daemonConnected())
-        return;
+        return false;
     if (m_requestedMedia.contains(messageId))
-        return;
+        return true;
     const auto key = m_selectedChat.value(QStringLiteral("jid")).toString() + QLatin1Char('/') + messageId;
     if (m_mediaRetryAt.value(key) > QDateTime::currentMSecsSinceEpoch())
-        return;
+        return false;
     m_mediaRetryAt.remove(key);
     m_requestedMedia.insert(messageId);
     m_mediaQueue.append(messageId);
     pumpMediaQueue();
+    return true;
 }
 
 void RpcClient::pumpMediaQueue()
@@ -4346,19 +4347,20 @@ void RpcClient::pumpMediaQueue()
             {{QStringLiteral("chat_jid"), chatJid}, {QStringLiteral("message_id"), messageId}},
             [this, messageId, chatJid, generation](const QJsonValue &result, const QJsonObject &error) {
                 --m_mediaInFlight;
-                if (!error.isEmpty() && generation == m_chatOpenGeneration) {
+                const auto message = error.isEmpty() ? result.toObject().toVariantMap() : QVariantMap{};
+                const auto path = message.value(QStringLiteral("media_path")).toString();
+                // An answer without a file is as much a failure as an error:
+                // left marked as requested, the picture was never asked for again.
+                if ((!error.isEmpty() || path.isEmpty()) && generation == m_chatOpenGeneration) {
                     m_requestedMedia.remove(messageId);
                     m_mediaRetryAt.insert(chatJid + QLatin1Char('/') + messageId,
                                          QDateTime::currentMSecsSinceEpoch() + 2000);
+                    emit mediaFailed(messageId, error.value(QStringLiteral("message")).toString());
                 }
-                if (error.isEmpty()) {
-                    const auto message = result.toObject().toVariantMap();
-                    if (belongsToOpenChat(message)) {
-                        upsertMessage(message);
-                        const auto path = message.value(QStringLiteral("media_path")).toString();
-                        if (!path.isEmpty())
-                            emit mediaReady(message.value(QStringLiteral("id")).toString(), path);
-                    }
+                if (error.isEmpty() && belongsToOpenChat(message)) {
+                    upsertMessage(message);
+                    if (!path.isEmpty())
+                        emit mediaReady(message.value(QStringLiteral("id")).toString(), path);
                 }
                 pumpMediaQueue();
             },
@@ -4711,27 +4713,31 @@ void RpcClient::refreshStatuses()
     });
 }
 
-void RpcClient::refreshChatAvatar(const QString &jid)
+bool RpcClient::refreshChatAvatar(const QString &jid, bool userAsked)
 {
-    if (jid.isEmpty() || m_pendingChatAvatars.contains(jid))
-        return;
+    if (jid.isEmpty())
+        return false;
+    if (m_pendingChatAvatars.contains(jid))
+        return true;
     const auto now = QDateTime::currentMSecsSinceEpoch();
     // Model refreshes can recreate every visible delegate. Keep visibility-
     // driven refreshes cheap while still revisiting avatars during a session.
     constexpr qint64 refreshCooldownMs = 30 * 1000;
-    if (now - m_chatAvatarRequestedAt.value(jid, 0) < refreshCooldownMs)
-        return;
+    if (!userAsked && now - m_chatAvatarRequestedAt.value(jid, 0) < refreshCooldownMs)
+        return false;
     m_chatAvatarRequestedAt.insert(jid, now);
     m_pendingChatAvatars.insert(jid);
     sendRequest(QStringLiteral("chat.avatar"),
                 {{QStringLiteral("chat_jid"), jid}, {QStringLiteral("refresh"), true}},
                 [this, jid](const QJsonValue &result, const QJsonObject &error) {
                     m_pendingChatAvatars.remove(jid);
-                    if (!error.isEmpty())
-                        return;
-                    applyChatAvatar(jid, result.toObject().value(QStringLiteral("path")).toString());
+                    const auto path = error.isEmpty() ? result.toObject().value(QStringLiteral("path")).toString() : QString();
+                    if (!path.isEmpty())
+                        applyChatAvatar(jid, path);
+                    emit chatAvatarFetched(jid, path, error.value(QStringLiteral("message")).toString());
                 },
                 OnFailure::StayQuiet);
+    return true;
 }
 
 void RpcClient::applyChatAvatar(const QString &jid, const QString &path, bool confirmedRemoval)

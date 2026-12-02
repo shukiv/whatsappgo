@@ -247,6 +247,36 @@ int main(int argc, char **argv)
     }
     held.clear();
 
+    // 1b. A picture the viewer waits for says when it cannot be fetched, is
+    // not asked for again at once, and an answer without a file is a failure
+    // too, not a picture on its way for ever.
+    QStringList failedMedia;
+    QObject::connect(&client, &RpcClient::mediaFailed, &app,
+                     [&](const QString &failedId, const QString &) { failedMedia.append(failedId); });
+    if (!client.ensureMedia(QStringLiteral("m1049")))
+        return testFatal("a picture the viewer needs was not asked for");
+    if (!waitFor([&] { return !held.isEmpty(); }))
+        return testFatal("the picture was never asked of the daemon");
+    connection->write(QJsonDocument(QJsonObject{
+        {QStringLiteral("version"), 1},
+        {QStringLiteral("id"), held.keys().constFirst()},
+        {QStringLiteral("error"), QJsonObject{{QStringLiteral("message"), QStringLiteral("media expired")}}},
+    }).toJson(QJsonDocument::Compact) + '\n');
+    held.clear();
+    if (!waitFor([&] { return failedMedia.count(QStringLiteral("m1049")) == 1; }))
+        return testFatal("a failed picture download was not reported");
+    if (client.ensureMedia(QStringLiteral("m1049")))
+        return testFatal("a failed picture was asked for again at once");
+    settle(2100);
+    if (!client.ensureMedia(QStringLiteral("m1049")))
+        return testFatal("a failed picture could not be asked for again after the backoff");
+    if (!waitFor([&] { return !held.isEmpty(); }))
+        return testFatal("the second attempt never reached the daemon");
+    reply(held.keys().constFirst(), message(QStringLiteral("m1049"), bob, 1049));
+    held.clear();
+    if (!waitFor([&] { return failedMedia.count(QStringLiteral("m1049")) == 2; }))
+        return testFatal("an answer without a file was not reported as a failure");
+
     // 2. A reaction updates one message and leaves every loaded page alone.
     const int before = client.messageList()->count();
     connection->write(QJsonDocument(QJsonObject{
