@@ -47,6 +47,8 @@ Rectangle {
     }
     readonly property string title: String(message.sender_name || backend.selectedChat.title || qsTr("Video"))
     readonly property string caption: String(message.body || message.media_name || "")
+    readonly property bool downloadBusy: (backend.documentDownloads || []).indexOf(
+        String(message.chat_jid) + "/" + String(message.id)) >= 0
     function clock(value) {
         const seconds = Math.max(0, Math.floor(value / 1000))
         return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0")
@@ -111,6 +113,19 @@ Rectangle {
         anchors.right: parent.right
         anchors.margins: 12
         Label { Layout.fillWidth: true; text: root.title; color: "white"; elide: Text.ElideRight; textFormat: Text.PlainText }
+        // Saves a copy to Downloads, as the photo viewer's Download does.
+        ThemedToolButton {
+            objectName: "videoDownload"
+            Layout.preferredWidth: 44; Layout.preferredHeight: 44
+            enabled: Boolean(root.message.id) && root.message.kind === "video" && !root.message.revoked && !root.downloadBusy
+            iconSource: Qt.resolvedUrl("icons/download.svg"); iconTint: "white"
+            iconSpinning: root.downloadBusy
+            Accessible.name: qsTr("Download")
+            ToolTip.visible: hovered
+            ToolTip.text: Accessible.name
+            onClicked: backend.downloadVideo(root.message)
+            background: Rectangle { radius: 22; color: parent.hovered ? "#33FFFFFF" : "transparent"; border.width: parent.activeFocus ? 2 : 0; border.color: Theme.primary }
+        }
         ThemedToolButton {
             objectName: "videoClose"
             Layout.preferredWidth: 44; Layout.preferredHeight: 44

@@ -388,6 +388,7 @@ public:
     // Save a document to Downloads without launching an external application.
     Q_INVOKABLE void downloadDocument(const QVariantMap &message);
     Q_INVOKABLE void downloadPhoto(const QVariantMap &message);
+    Q_INVOKABLE void downloadVideo(const QVariantMap &message);
     QStringList documentDownloads() const;
     // Fetches a picture that has no preview, a few at a time.
     Q_INVOKABLE void ensureMedia(const QString &messageId);
