@@ -1031,6 +1031,16 @@ int main(int argc, char *argv[])
             QObject::connect(&backend, &RpcClient::statusChanged, icon, updateTrayStatus);
             QObject::connect(&backend, &RpcClient::daemonConnectedChanged, icon, updateTrayStatus);
             QObject::connect(&app, &QCoreApplication::aboutToQuit, icon, &QSystemTrayIcon::hide);
+            // The same total as the account button's badge: every account's
+            // unread messages.
+            const auto showUnread = [icon, applicationIcon, &backend] {
+                int total = 0;
+                for (const auto &count : backend.profileUnreadCounts())
+                    total += count.toInt();
+                icon->setIcon(TrayBehavior::badgedIcon(applicationIcon, total));
+            };
+            QObject::connect(&backend, &RpcClient::profileUnreadCountsChanged, icon, showUnread);
+            showUnread();
             updateTrayStatus();
             icon->show();
         };

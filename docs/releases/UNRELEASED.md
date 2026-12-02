@@ -30,6 +30,9 @@ use them; a rebuild does not replace an already running process.
 
 ## Changed
 
+- The tray icon shows the number of unread messages, across all accounts,
+  in a red badge - the same total as the account button's badge.
+
 - The video player has a Download button beside its close button. It saves
   the video to the Downloads folder, as Download does for a photo, fetching
   it first when it is not on this computer.

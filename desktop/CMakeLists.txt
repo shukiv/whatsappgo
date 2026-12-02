@@ -633,7 +633,7 @@ if(BUILD_TESTING)
     target_include_directories(tray-behavior-test PRIVATE src)
     target_link_libraries(tray-behavior-test PRIVATE Qt6::Gui)
     add_test(NAME desktop-tray-behavior COMMAND tray-behavior-test)
-    set_tests_properties(desktop-tray-behavior PROPERTIES TIMEOUT 10)
+    set_tests_properties(desktop-tray-behavior PROPERTIES TIMEOUT 10 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     if(UNIX AND NOT APPLE)
         add_test(NAME desktop-tray-late-watcher
             COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/TrayLateWatcher.sh
