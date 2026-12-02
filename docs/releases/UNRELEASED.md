@@ -22,6 +22,12 @@ use them; a rebuild does not replace an already running process.
   now shows the full picture when it arrives, says while it is loading, and
   says when WhatsApp sends only the preview.
 
+- On GNOME in an X11 session, the WhatsAppGo icon never appeared in the top
+  bar when the window started before the AppIndicator extension was running,
+  as it can at login. Qt chooses how an icon reaches the tray when the icon is
+  made, and one made without the extension waits for a kind of tray GNOME does
+  not have. The window now makes a new icon when a tray comes up.
+
 ## Changed
 
 - The video player has a Download button beside its close button. It saves

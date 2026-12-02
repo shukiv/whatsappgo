@@ -60,7 +60,9 @@ jobs:
       # libwebp-devel is what decodes an animated sticker: without it the
       # build falls back to saying they are unavailable, which is what every
       # published build did.
-      - run: dnf -y install git cmake ninja-build gcc-c++ qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtmultimedia-devel qt6-qtsvg-devel qt6-qtquickcontrols2 libwebp-devel fontconfig google-noto-sans-fonts dejavu-sans-fonts
+      # Xvfb, a session bus and python3-gobject run desktop-tray-late-watcher,
+      # which skips without them.
+      - run: dnf -y install git cmake ninja-build gcc-c++ qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtmultimedia-devel qt6-qtsvg-devel qt6-qtquickcontrols2 libwebp-devel fontconfig google-noto-sans-fonts dejavu-sans-fonts /usr/bin/Xvfb /usr/bin/dbus-run-session python3-gobject-base
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v6
         with:
