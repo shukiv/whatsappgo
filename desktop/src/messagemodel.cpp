@@ -233,8 +233,16 @@ void MessageListModel::reset(const QVariantList &messages)
     emit countChanged();
 }
 
-void MessageListModel::prepend(const QVariantList &older)
+void MessageListModel::prepend(const QVariantList &olderPage)
 {
+    // A page asked for before a refresh can answer after it, holding messages
+    // the refresh already put on screen. Adding them again drew the
+    // conversation twice over.
+    QVariantList older;
+    for (const auto &message : olderPage) {
+        if (!m_rowById.contains(messageId(message.toMap())))
+            older.append(message);
+    }
     if (older.isEmpty())
         return;
     const int firstViewRow = count();
