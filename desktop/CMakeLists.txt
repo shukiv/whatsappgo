@@ -282,6 +282,7 @@ qt_add_qml_module(whatsappgo
         qml/icons/search.svg
         qml/icons/attach.svg
         qml/icons/send.svg
+        qml/icons/corner-down-left.svg
         qml/icons/mic.svg
         qml/icons/stop.svg
         qml/icons/close.svg

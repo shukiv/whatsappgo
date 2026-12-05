@@ -38,6 +38,10 @@ use them; a rebuild does not replace an already running process.
 
 ## Changed
 
+- Beside the message box, keycaps show which key sends: Ctrl ⏎ or ⏎. A click
+  switches between them. It is the same setting as "Enter is send" in
+  Settings, and Ctrl+Enter still sends either way.
+
 - The tray icon shows the number of unread messages, across all accounts,
   in a red badge - the same total as the account button's badge.
 
