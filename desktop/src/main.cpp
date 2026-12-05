@@ -4621,6 +4621,28 @@ QtObject {
         settle();
         require(newestAtBottom(), QStringLiteral("the sent row arrived below the viewport"));
 
+        // The keycap switch beside the composer makes Enter send, and back.
+        auto *sendKeySwitch = mainRoot->findChild<QObject *>(QStringLiteral("composerSendKeySwitch"));
+        if (!sendKeySwitch)
+            return WHATSAPPGO_TEST_FAILURE();
+        require(QMetaObject::invokeMethod(sendKeySwitch, "clicked"), QStringLiteral("the send-key switch could not be clicked"));
+        settle();
+        require(settingsPane->property("enterIsSend").toBool(), QStringLiteral("the send-key switch did not make Enter send"));
+        enterSent = false;
+        const auto switchedObservation = QObject::connect(&backend, &RpcClient::textSendFinished, &app,
+            [&enterSent](const QString &, const QString &, const QString &, const QString &, bool) { enterSent = true; });
+        composer->setProperty("text", QStringLiteral("Sent with Enter"));
+        composer->forceActiveFocus();
+        QKeyEvent switchedPress(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+        QCoreApplication::sendEvent(applicationWindow, &switchedPress);
+        settle();
+        QObject::disconnect(switchedObservation);
+        require(enterSent, QStringLiteral("Enter did not send after the switch turned it on"));
+        // Back off: the setting outlives this run in the test's config folder.
+        require(QMetaObject::invokeMethod(sendKeySwitch, "clicked"), QStringLiteral("the send-key switch could not be clicked back"));
+        settle();
+        require(!settingsPane->property("enterIsSend").toBool(), QStringLiteral("the send-key switch did not turn back to Ctrl+Enter"));
+
         browseOlder();
         backend.openChat(QStringLiteral("tail-send@lid"), QStringLiteral("Tail send"));
         settle();

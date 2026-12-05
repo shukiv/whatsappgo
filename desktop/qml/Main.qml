@@ -3128,6 +3128,58 @@ ApplicationWindow {
                                 }
                                 }
 
+                                // The key that sends, drawn as keycaps. A
+                                // click swaps Ctrl+Enter and Enter; it is
+                                // the same setting as "Enter is send".
+                                ToolButton {
+                                    id: sendKeySwitch
+                                    objectName: "composerSendKeySwitch"
+                                    Layout.preferredHeight: 32
+                                    focusPolicy: Qt.NoFocus
+                                    leftPadding: 6
+                                    rightPadding: 6
+                                    Accessible.name: settingsPane.enterIsSend
+                                        ? qsTr("Enter sends. Switch to Ctrl+Enter")
+                                        : qsTr("Ctrl+Enter sends. Switch to Enter")
+                                    onClicked: settingsPane.enterIsSend = !settingsPane.enterIsSend
+                                    background: Rectangle {
+                                        radius: 16
+                                        color: sendKeySwitch.hovered ? Theme.hoverRow : "transparent"
+                                    }
+                                    contentItem: Row {
+                                        spacing: 4
+                                        Repeater {
+                                            model: settingsPane.enterIsSend ? ["enter"] : ["Ctrl", "enter"]
+                                            Rectangle {
+                                                required property string modelData
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: Math.max(22, keyLabel.implicitWidth + 10)
+                                                height: 22
+                                                radius: 5
+                                                color: "transparent"
+                                                border.color: Theme.textMuted
+                                                Text {
+                                                    id: keyLabel
+                                                    anchors.centerIn: parent
+                                                    text: modelData === "enter" ? "" : modelData
+                                                    color: Theme.textMuted
+                                                    font.pixelSize: 12
+                                                }
+                                                TintedIcon {
+                                                    anchors.centerIn: parent
+                                                    visible: modelData === "enter"
+                                                    width: 14
+                                                    height: 14
+                                                    source: Qt.resolvedUrl("icons/corner-down-left.svg")
+                                                    tint: Theme.textMuted
+                                                }
+                                            }
+                                        }
+                                    }
+                                    ToolTip.visible: hovered
+                                    ToolTip.text: Accessible.name
+                                }
+
                                 ThemedToolButton {
                                     id: scheduleButton
                                     objectName: "messageScheduleButton"
