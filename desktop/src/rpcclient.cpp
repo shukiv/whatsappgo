@@ -3064,8 +3064,15 @@ void RpcClient::loadRemoteHistoryPage()
 		return;
 	m_loadingOlder = true;
 	const auto chatJid = m_selectedChat.value(QStringLiteral("jid")).toString();
+	// Older than what is on screen. The cursor from the opening page is 0 when
+	// that page was empty, and a conversation that has since been written in
+	// then got its newest messages back and drew them a second time.
+	const auto oldest = m_messages.oldest();
 	sendRequest(QStringLiteral("messages.list"),
-		{{QStringLiteral("chat_jid"), chatJid}, {QStringLiteral("before"), m_nextBefore}, {QStringLiteral("before_id"), m_nextBeforeId}, {QStringLiteral("limit"), 50}},
+		{{QStringLiteral("chat_jid"), chatJid},
+		 {QStringLiteral("before"), oldest.isEmpty() ? m_nextBefore : oldest.value(QStringLiteral("timestamp")).toLongLong()},
+		 {QStringLiteral("before_id"), oldest.isEmpty() ? m_nextBeforeId : oldest.value(QStringLiteral("id")).toString()},
+		 {QStringLiteral("limit"), 50}},
 		[this, chatJid](const QJsonValue &result, const QJsonObject &error) {
 			m_loadingOlder = false;
 			m_waitingRemoteHistory = false;

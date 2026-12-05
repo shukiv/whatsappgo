@@ -81,6 +81,10 @@ int main(int argc, char **argv)
 
     const QString alice = QStringLiteral("alice@lid");
     const QString bob = QStringLiteral("bob@lid");
+    // A conversation that starts empty: what it holds is what was written since.
+    const QString carol = QStringLiteral("carol@lid");
+    QJsonArray carolStored;
+    QList<qint64> carolBefores;
 
     QPointer<QLocalSocket> connection;
     QByteArray input;
@@ -142,6 +146,10 @@ int main(int argc, char **argv)
                     // Refused the way the daemon refuses a page it is already
                     // fetching for somebody else.
                     ++historyRequests;
+                    if (params.value(QStringLiteral("chat_jid")).toString() == carol) {
+                        reply(id, QJsonObject{});
+                        continue;
+                    }
                     if (connection) {
                         connection->write(QJsonDocument(QJsonObject{
                             {QStringLiteral("version"), 1},
@@ -151,6 +159,23 @@ int main(int argc, char **argv)
                                 {QStringLiteral("message"), QStringLiteral("a history page for this anchor was already requested")}}},
                         }).toJson(QJsonDocument::Compact) + '\n');
                     }
+                    continue;
+                }
+                if (method == QStringLiteral("messages.list")
+                        && params.value(QStringLiteral("chat_jid")).toString() == carol) {
+                    ++listRequests;
+                    const auto before = params.value(QStringLiteral("before")).toVariant().toLongLong();
+                    carolBefores.append(before);
+                    QJsonArray page;
+                    for (const auto &stored : std::as_const(carolStored)) {
+                        if (before <= 0 || stored.toObject().value(QStringLiteral("timestamp")).toVariant().toLongLong() < before)
+                            page.append(stored);
+                    }
+                    const auto first = page.isEmpty() ? QJsonObject{} : page.first().toObject();
+                    reply(id, QJsonObject{{QStringLiteral("messages"), page},
+                                          {QStringLiteral("has_more"), false},
+                                          {QStringLiteral("next_before"), first.value(QStringLiteral("timestamp")).toInteger(0)},
+                                          {QStringLiteral("next_before_id"), first.value(QStringLiteral("id")).toString()}});
                     continue;
                 }
                 if (method == QStringLiteral("message.send_media"))
@@ -341,7 +366,9 @@ int main(int argc, char **argv)
     for (int page = 0; page < 5; ++page) {
         const int before = client.messageList()->count();
         client.loadOlderMessages();
-        if (!waitFor([&] { return client.messageList()->count() >= before + 50; }))
+        // Not always a full 50: m1049 is already on screen from 1b, and a
+        // message shown once is not added a second time.
+        if (!waitFor([&] { return client.messageList()->count() >= before + 49; }))
             return testFatal("an older page was never added",
                              QString::number(client.messageList()->count()));
     }
@@ -378,6 +405,44 @@ int main(int argc, char **argv)
         return testFatal("a refused history page was shouted at the reader",
                          shouted.join(QStringLiteral(" | ")));
     QObject::disconnect(&client, &RpcClient::errorOccurred, &app, nullptr);
+
+    // 5c. A conversation that opened empty and was then written in asks for
+    // history older than what it shows. Its opening cursor was 0, so the page
+    // that came back was the newest one and every message was drawn twice.
+    client.openChat(carol, QStringLiteral("Carol"));
+    if (!waitFor([&] { return carolBefores.size() == 1; }))
+        return testFatal("the empty conversation never asked for its first page");
+    settle();
+    for (qint64 stamp : {3000, 3001}) {
+        const auto sent = message(QStringLiteral("carol-%1").arg(stamp), carol, stamp, true);
+        carolStored.append(sent);
+        connection->write(QJsonDocument(QJsonObject{
+            {QStringLiteral("version"), 1},
+            {QStringLiteral("event"), QStringLiteral("message.upsert")},
+            {QStringLiteral("data"), sent},
+        }).toJson(QJsonDocument::Compact) + '\n');
+    }
+    if (!waitFor([&] { return client.messageList()->count() == 2; }))
+        return testFatal("the sent messages never reached the empty conversation");
+    historyRequests = 0;
+    client.loadOlderMessages();
+    if (!waitFor([&] { return historyRequests == 1; }))
+        return testFatal("the empty conversation never asked the phone for history");
+    settle();
+    connection->write(QJsonDocument(QJsonObject{
+        {QStringLiteral("version"), 1},
+        {QStringLiteral("event"), QStringLiteral("history.synced")},
+        {QStringLiteral("data"), QJsonObject{{QStringLiteral("chat_jids"), QJsonArray{carol}}}},
+    }).toJson(QJsonDocument::Compact) + '\n');
+    if (!waitFor([&] { return carolBefores.size() >= 3; }))
+        return testFatal("synced history never asked for the older page");
+    settle(200);
+    if (carolBefores.last() != 3000)
+        return testFatal("the older page was not asked for from the oldest message shown",
+                         QString::number(carolBefores.last()));
+    if (client.messageList()->count() != 2)
+        return testFatal("synced history drew the conversation's messages twice",
+                         QString::number(client.messageList()->count()));
 
     // 6. The sidebar asks for the conversations after its first page, and a
     // refresh keeps them: a message arriving used to scroll the reader back to

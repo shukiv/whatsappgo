@@ -27,7 +27,8 @@ ColumnLayout {
 
     // Local preferences live with the pane that owns them; the composer reads
     // them through this pane rather than keeping a second copy.
-    readonly property alias enterIsSend: composerSettings.enterSends
+    // Writable: the composer's send-key switch flips it too.
+    property alias enterIsSend: composerSettings.enterSends
     readonly property alias replaceEmoticons: composerSettings.replaceEmoticons
     readonly property alias showWallpaper: composerSettings.showWallpaper
     readonly property alias photoQuality: composerSettings.photoQuality
