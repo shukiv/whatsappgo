@@ -91,6 +91,11 @@ int main(int argc, char **argv)
     model.prepend({});
     require(insertions.size() == 1, QStringLiteral("an empty page changes nothing"));
 
+    // A late page can repeat what a refresh already shows; it was drawn twice.
+    model.prepend({message(QStringLiteral("x")), message(QStringLiteral("a"))});
+    require(insertions.size() == 1 && model.count() == 4,
+            QStringLiteral("a page of messages already shown adds nothing"));
+
     auto edited = message(QStringLiteral("b"), QStringLiteral("edited"));
     model.upsert(edited);
     require(insertions.size() == 1, QStringLiteral("editing a message inserts no row"));

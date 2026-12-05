@@ -6,6 +6,14 @@ use them; a rebuild does not replace an already running process.
 
 ## Fixed
 
+- A conversation that was empty when opened - a new chat - could show every
+  message written in it twice, one block after the other, while the phone
+  showed each once. Writing in it asked the phone for older history, and when
+  that history arrived the window fetched the page before a cursor that was
+  still 0 from the empty opening, which is the newest page, and put it above
+  the messages already shown. It now asks for what is older than the oldest
+  message on screen, and never adds a message that is already shown.
+
 - A photo opened before its full file was on this computer showed the small
   preview that comes inside the message, stretched to the window, and nothing
   said so. The viewer asks for the full photo as it opens; when that failed -
