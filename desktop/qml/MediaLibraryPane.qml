@@ -141,6 +141,16 @@ ColumnLayout {
         return Theme.fileUrl(value)
     }
 
+    // A tile shows the stored photo. The preview that comes inside the message
+    // is about 33 by 60 pixels, and stretched over a tile it is a blur that
+    // looks like nothing was downloaded. The preview is the fallback while
+    // nothing is stored, or when the stored file cannot be read (fullFailed).
+    function tilePath(item, fullFailed) {
+        if ((item.kind === "image" || item.kind === "sticker") && item.media_path && !fullFailed)
+            return String(item.media_path)
+        return String(item.media_thumbnail || "")
+    }
+
     function itemLabel(item) {
         return String(item.chat_title || item.sender_name || item.chat_jid || "")
     }
@@ -510,11 +520,14 @@ ColumnLayout {
                         Image {
                             id: tileImage
                             objectName: "mediaLibraryTile"
+                            property bool fullFailed: false
                             anchors.fill: parent
                             fillMode: Image.PreserveAspectCrop
                             asynchronous: true
                             cache: false
-                            source: root.localUrl(tile.modelData.media_thumbnail || tile.modelData.media_path)
+                            sourceSize: Qt.size(Math.ceil(mediaDays.cellSize * 2), Math.ceil(mediaDays.cellSize * 2))
+                            source: root.localUrl(root.tilePath(tile.modelData, fullFailed))
+                            onStatusChanged: if (status === Image.Error) fullFailed = true
                         }
 
                         TintedIcon {
