@@ -1,5 +1,5 @@
 Name:           whatsappgo
-Version:        0.1.16
+Version:        0.1.17
 Release:        1%{?dist}
 Summary:        Low-memory native WhatsApp client for Linux
 License:        GPL-3.0-or-later
@@ -46,6 +46,12 @@ install -Dm644 packaging/metainfo/org.whatsappgo.Desktop.metainfo.xml %{buildroo
 %{_metainfodir}/org.whatsappgo.Desktop.metainfo.xml
 
 %changelog
+* Sun Dec 06 2026 WhatsAppGo Contributors <maintainers@whatsappgo.org> - 0.1.17-1
+- Show each message once in a chat that had no messages when it was opened
+- Show beside the message box which key sends, and switch between Enter and Ctrl+Enter with a click
+- Show the unread count on the tray icon, and show the icon on GNOME's top bar when its extension starts late
+- Add a Download button to the video player, and say when a photo or picture viewer shows only a preview
+
 * Wed Nov 25 2026 WhatsAppGo Contributors <maintainers@whatsappgo.org> - 0.1.16-1
 - Show the archived chats in the archive, not chats reused from the list after scrolling
 - Send a video from the window with a still of its first frame, its length and its size
