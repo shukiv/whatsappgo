@@ -15,6 +15,14 @@
   <url type="bugtracker">https://github.com/shukiv/whatsappgo/issues</url>
   <provides><binary>whatsappgo</binary></provides>
   <releases>
+    <release version="0.1.17" date="2026-12-06">
+      <description>
+        <p>A chat that had no messages when it was opened no longer shows every message written in it twice.</p>
+        <p>Keycaps beside the message box show which key sends. A click switches between Enter and Ctrl+Enter.</p>
+        <p>The tray icon shows the number of unread messages, and it appears in GNOME's top bar when the AppIndicator extension starts after the window.</p>
+        <p>The video player has a Download button, and the photo and picture viewers say when they show only a preview.</p>
+      </description>
+    </release>
     <release version="0.1.16" date="2026-11-25">
       <description>
         <p>The archive shows the archived chats, not other chats, after the chat list has been scrolled.</p>
