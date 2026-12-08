@@ -86,6 +86,8 @@ func (c *Client) handleEvent(raw any) {
 		}()
 	case *waEvents.Disconnected:
 		c.setStatus(func(s *model.ConnectionStatus) { s.State = "disconnected"; s.Connected = false })
+	case *waEvents.ClientOutdated:
+		go c.handleClientOutdated()
 	case *waEvents.LoggedOut:
 		c.setStatus(func(s *model.ConnectionStatus) {
 			s.State = "logged_out"
