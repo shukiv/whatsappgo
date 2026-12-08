@@ -21,7 +21,23 @@ const (
 	mediaScanPageSize     = 50
 	// Anything larger is left for the reader to ask for explicitly.
 	mediaSizeCeiling = 50 << 20
+	// The phone is asked again for photos and stickers WhatsApp no longer
+	// serves: of 13 asked for on 2026-12-07 the phone still had 7, while it
+	// had none of 24 voice notes and videos. Each is asked for once ever, and
+	// at most this many in one run.
+	mediaPhoneAsksPerRun  = 100
+	mediaPhoneAskedPrefix = "media_phone_asked:"
 )
+
+// mayAskPhoneFor reports whether the sweep may ask the phone for this
+// attachment: a photo or a sticker it has never asked for.
+func (c *Client) mayAskPhoneFor(ctx context.Context, item localstore.PendingMedia) bool {
+	if item.Kind != "image" && item.Kind != "sticker" {
+		return false
+	}
+	_, asked, err := c.store.Metadata(ctx, mediaPhoneAskedPrefix+item.ChatJID+"|"+item.MessageID)
+	return err == nil && !asked
+}
 
 func formatMediaCursor(cursor localstore.MessageCursor) string {
 	return strconv.FormatInt(cursor.Timestamp, 10) + "|" + cursor.MessageID
@@ -51,7 +67,7 @@ func (c *Client) storedMediaCursor(ctx context.Context) localstore.MessageCursor
 // first, and stores them in the attachment database.
 func (c *Client) collectMedia(ctx context.Context) {
 	cursor := c.storedMediaCursor(ctx)
-	collected := 0
+	collected, phoneAsks := 0, 0
 	for collected < mediaFilesPerRun {
 		if ctx.Err() != nil {
 			return
@@ -88,12 +104,25 @@ func (c *Client) collectMedia(ctx context.Context) {
 			if item.Size > mediaSizeCeiling || !c.store.AutoDownloadAllowed(ctx, item.Kind) {
 				continue
 			}
-			if _, err := c.collectStoredMedia(ctx, item.ChatJID, item.MessageID); err != nil {
-				// Attachments that WhatsApp no longer serves are common in old
-				// history. That is expected and must not stop the scan.
-				continue
+			askPhone := phoneAsks < mediaPhoneAsksPerRun && c.mayAskPhoneFor(ctx, item)
+			if askPhone {
+				// Written down before asking, so that whatever the answer, and
+				// however often the sweep comes back, it is asked for once.
+				if err := c.store.SetMetadata(ctx, mediaPhoneAskedPrefix+item.ChatJID+"|"+item.MessageID, "1"); err != nil {
+					askPhone = false
+				} else {
+					phoneAsks++
+				}
 			}
-			collected++
+			if _, err := c.collectStoredMedia(ctx, item.ChatJID, item.MessageID, askPhone); err != nil {
+				if !askPhone {
+					// Attachments that WhatsApp no longer serves are common in
+					// old history. That is expected and must not stop the scan.
+					continue
+				}
+			} else {
+				collected++
+			}
 			select {
 			case <-ctx.Done():
 				return

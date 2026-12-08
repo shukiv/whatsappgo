@@ -1317,7 +1317,17 @@ func (c *Client) downloadMedia(ctx context.Context, msg model.Message, media wha
 				return model.Message{}, resetErr
 			}
 			if retryErr := downloadFresh(ctx, freshPath, media, tmp); retryErr != nil {
-				return model.Message{}, retryErr
+				if !errors.Is(retryErr, whatsmeow.ErrInvalidMediaEncSHA256) && !errors.Is(retryErr, whatsmeow.ErrInvalidMediaSHA256) {
+					return model.Message{}, retryErr
+				}
+				// The phone sent its own copy, which the message's hashes
+				// do not describe. Its key still has to open it.
+				if resetErr := emptyFile(tmp); resetErr != nil {
+					return model.Message{}, resetErr
+				}
+				if openErr := c.openReupload(ctx, freshPath, media, tmp); openErr != nil {
+					return model.Message{}, fmt.Errorf("could not fetch this attachment again: %w", openErr)
+				}
 			}
 			// Only now is the refreshed path known to be the attachment this
 			// message describes. Writing it down before the download proved
