@@ -1,5 +1,5 @@
 Name:           whatsappgo
-Version:        0.1.17
+Version:        0.1.18
 Release:        1%{?dist}
 Summary:        Low-memory native WhatsApp client for Linux
 License:        GPL-3.0-or-later
@@ -46,6 +46,11 @@ install -Dm644 packaging/metainfo/org.whatsappgo.Desktop.metainfo.xml %{buildroo
 %{_metainfodir}/org.whatsappgo.Desktop.metainfo.xml
 
 %changelog
+* Mon Dec 07 2026 WhatsAppGo Contributors <maintainers@whatsappgo.org> - 0.1.18-1
+- Connect with the client version WhatsApp Web serves, after WhatsApp refused the built-in one
+- Draw the stored photo in shared-content and media-library tiles, not the blurred preview
+- Accept photos and stickers the phone sends again when the message's key opens them, and ask the phone for old ones
+
 * Sun Dec 06 2026 WhatsAppGo Contributors <maintainers@whatsappgo.org> - 0.1.17-1
 - Show each message once in a chat that had no messages when it was opened
 - Show beside the message box which key sends, and switch between Enter and Ctrl+Enter with a click

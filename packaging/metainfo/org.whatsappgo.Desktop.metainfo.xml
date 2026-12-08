@@ -15,6 +15,13 @@
   <url type="bugtracker">https://github.com/shukiv/whatsappgo/issues</url>
   <provides><binary>whatsappgo</binary></provides>
   <releases>
+    <release version="0.1.18" date="2026-12-07">
+      <description>
+        <p>WhatsAppGo connects again after WhatsApp began refusing the client version it was built with.</p>
+        <p>Photos in a chat's shared content and in the media library show the stored photo, not a blurred preview.</p>
+        <p>Photos and stickers that WhatsApp's servers no longer have can come back from the phone.</p>
+      </description>
+    </release>
     <release version="0.1.17" date="2026-12-06">
       <description>
         <p>A chat that had no messages when it was opened no longer shows every message written in it twice.</p>
