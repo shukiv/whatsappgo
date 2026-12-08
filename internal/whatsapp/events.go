@@ -1318,22 +1318,38 @@ func (c *Client) downloadMedia(ctx context.Context, msg model.Message, media wha
 			if resetErr := emptyFile(tmp); resetErr != nil {
 				return model.Message{}, resetErr
 			}
+			phoneCopy := false
 			if retryErr := downloadFresh(ctx, freshPath, media, tmp); retryErr != nil {
-				return model.Message{}, retryErr
+				if !errors.Is(retryErr, whatsmeow.ErrInvalidMediaEncSHA256) && !errors.Is(retryErr, whatsmeow.ErrInvalidMediaSHA256) {
+					return model.Message{}, retryErr
+				}
+				// The phone sent its own copy, which the message's hashes
+				// do not describe. Its key still has to open it.
+				if resetErr := emptyFile(tmp); resetErr != nil {
+					return model.Message{}, resetErr
+				}
+				if openErr := c.openReupload(ctx, freshPath, media, tmp); openErr != nil {
+					return model.Message{}, fmt.Errorf("could not fetch this attachment again: %w", openErr)
+				}
+				// Stored, but this path is not the attachment the message's
+				// hashes describe, so it is not written into the message.
+				phoneCopy = true
 			}
 			// Only now is the refreshed path known to be the attachment this
 			// message describes. Writing it down before the download proved
 			// it would replace an address that works with one that does not,
 			// and the message carries no third address to fall back to.
-			if !setMediaDirectPath(raw, freshPath) {
-				return model.Message{}, errors.New("could not fetch this attachment again: unsupported message type")
-			}
-			payload, marshalErr := proto.Marshal(raw)
-			if marshalErr != nil {
-				return model.Message{}, fmt.Errorf("save refreshed media path: %w", marshalErr)
-			}
-			if saveErr := c.store.SaveMediaPayload(ctx, msg.ChatJID, msg.ID, payload); saveErr != nil {
-				return model.Message{}, fmt.Errorf("save refreshed media path: %w", saveErr)
+			if !phoneCopy {
+				if !setMediaDirectPath(raw, freshPath) {
+					return model.Message{}, errors.New("could not fetch this attachment again: unsupported message type")
+				}
+				payload, marshalErr := proto.Marshal(raw)
+				if marshalErr != nil {
+					return model.Message{}, fmt.Errorf("save refreshed media path: %w", marshalErr)
+				}
+				if saveErr := c.store.SaveMediaPayload(ctx, msg.ChatJID, msg.ID, payload); saveErr != nil {
+					return model.Message{}, fmt.Errorf("save refreshed media path: %w", saveErr)
+				}
 			}
 		}
 	}
