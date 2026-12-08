@@ -554,6 +554,7 @@ private:
     void rememberMessages(const QString &chatJid, const QVariantList &messages);
     void forgetMessages(const QString &chatJid);
     void performChatRefresh();
+    void fetchChatSnapshot(QVariantList snapshot, int wanted);
     void upgradeSmallLinkPreviews(const QVariantList &messages);
     void requestRemoteHistory();
     void loadRemoteHistoryPage();

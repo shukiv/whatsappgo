@@ -445,7 +445,7 @@ int main(int argc, char *argv[])
     parser.addOption(chatRowMenuTestOption);
     QCommandLineOption searchResultsTestOption(QStringLiteral("search-results-test"), QStringLiteral("Verify the sidebar search swaps the chat list for grouped results"));
     parser.addOption(searchResultsTestOption);
-    QCommandLineOption archivedListTestOption(QStringLiteral("archived-list-test"), QStringLiteral("Verify the archive shows only archived chats after the chat list was scrolled"));
+    QCommandLineOption archivedListTestOption(QStringLiteral("archived-list-test"), QStringLiteral("Verify the chat list moves a fixed step per wheel notch, and the archive shows only archived chats after it was scrolled"));
     parser.addOption(archivedListTestOption);
     QCommandLineOption videoDownloadTestOption(QStringLiteral("video-download-test"), QStringLiteral("Verify the video viewer's Download button saves the video"));
     parser.addOption(videoDownloadTestOption);
@@ -836,7 +836,10 @@ int main(int argc, char *argv[])
                                              {QStringLiteral("state"), QStringLiteral("connected")}};
                     }
                     // Sixty chats, enough to scroll, and two archived ones.
+                    // Each answer moves one more chat from the bottom to the
+                    // top, the way a message arriving in it does.
                     if (archivedListTest && method == QStringLiteral("chats.list")) {
+                        static int mainListAnswers = 0;
                         const auto params = request.value(QStringLiteral("params")).toObject();
                         QJsonArray chats;
                         if (params.value(QStringLiteral("archived")).toBool()) {
@@ -845,10 +848,13 @@ int main(int argc, char *argv[])
                                                          {QStringLiteral("title"), QStringLiteral("Archived %1").arg(i)},
                                                          {QStringLiteral("archived"), true}});
                         } else if (params.value(QStringLiteral("offset")).toInt() == 0) {
-                            for (int i = 0; i < 60; ++i)
+                            const int moved = qMin(mainListAnswers++, 30);
+                            for (int row = 0; row < 60; ++row) {
+                                const int i = (row + 60 - moved) % 60;
                                 chats.append(QJsonObject{{QStringLiteral("jid"), QStringLiteral("main-%1@s.whatsapp.net").arg(i)},
                                                          {QStringLiteral("title"), QStringLiteral("Main %1").arg(i)},
-                                                         {QStringLiteral("last_message_at"), 1790000000000LL - i}});
+                                                         {QStringLiteral("last_message_at"), 1790000000000LL - row}});
+                            }
                         }
                         result = chats;
                     }
@@ -6081,9 +6087,64 @@ QtObject {
             }
             return titles;
         };
+        bool passed = true;
+        // A quick turn of a mouse wheel moves the list one fixed step per notch.
+        // Qt's own handling built up speed from notches that close together and
+        // threw the list far past them, still moving after the wheel stopped.
+        {
+            chatList->setProperty("contentY", 0);
+            settle(100);
+            const QPointF local = chatList->mapToScene(QPointF(chatList->width() / 2.0, chatList->height() / 2.0));
+            const QPointF global = QPointF(mainWindow->mapToGlobal(local.toPoint()));
+            for (int notch = 0; notch < 3; ++notch) {
+                qt_handleWheelEvent(mainWindow, local, global, QPoint(), QPoint(0, -120),
+                                    Qt::NoModifier, Qt::NoScrollPhase);
+                settle(10);
+            }
+            settle(100);
+            const qreal afterWheel = chatList->property("contentY").toReal();
+            settle(400);
+            const qreal later = chatList->property("contentY").toReal();
+            if (qAbs(afterWheel - 180.0) > 1.0 || later != afterWheel) {
+                qInfo().noquote() << QStringLiteral("FAIL: three wheel notches moved the chat list to %1, then %2, not 180")
+                                         .arg(afterWheel).arg(later);
+                passed = false;
+            }
+        }
+        // A chat moving to the top while the reader is further down grows the
+        // list upward, so originY goes negative. A scroll bar dragged to the
+        // bottom has to stop on the last row: it used to leave out originY and
+        // park past it, on an empty list.
+        {
+            chatList->setProperty("contentY", 1500);
+            settle(100);
+            QElapsedTimer moving;
+            moving.start();
+            while (chatList->property("originY").toReal() > -3 * 74.0 && moving.elapsed() < 5000) {
+                QMetaObject::invokeMethod(&backend, "refreshChats");
+                settle(150);
+            }
+            auto *bar = mainRoot->findChild<QQuickItem *>(QStringLiteral("chatListScrollBar"));
+            const qreal originY = chatList->property("originY").toReal();
+            const qreal end = originY + chatList->property("contentHeight").toReal() - chatList->height();
+            if (bar == nullptr || originY > -3 * 74.0) {
+                qInfo().noquote() << QStringLiteral("FAIL: chats moving to the top left originY at %1").arg(originY);
+                passed = false;
+            } else {
+                bar->setProperty("pressed", true);
+                bar->setProperty("position", 1.0 - bar->property("size").toReal());
+                settle(50);
+                const qreal dragged = chatList->property("contentY").toReal();
+                bar->setProperty("pressed", false);
+                if (dragged > end + 1.0) {
+                    qInfo().noquote() << QStringLiteral("FAIL: the scroll bar dragged to the bottom left the list at %1, past its end at %2")
+                                             .arg(dragged).arg(end);
+                    passed = false;
+                }
+            }
+        }
         // Rows scrolled out of sight go into a pool the archive takes its rows
         // from. Each round scrolls differently, so the pool holds other chats.
-        bool passed = true;
         for (int round = 0; round < 3; ++round) {
             chatList->setProperty("contentY", 3000);
             settle(100);
