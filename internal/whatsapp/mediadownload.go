@@ -45,6 +45,11 @@ func (c *Client) openReupload(ctx context.Context, directPath string, media what
 	if err := download(ctx, directPath, nil, nil, nil, mediaType, true, file); err != nil {
 		return err
 	}
+	if info, err := file.Stat(); err != nil {
+		return err
+	} else if info.Size() > mediaSizeCeiling {
+		return errors.New("the attachment the phone sent again is too large to open in memory")
+	}
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
 		return err
 	}

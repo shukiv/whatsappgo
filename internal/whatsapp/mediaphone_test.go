@@ -76,6 +76,19 @@ func TestThePhonesOwnCopyIsOpenedWithTheMessagesKey(t *testing.T) {
 	if data, err := os.ReadFile(result.MediaPath); err != nil || !bytes.Equal(data, phoneCopy) {
 		t.Fatalf("wrong file on disk: %q err=%v", data, err)
 	}
+	// The copy's path is not what the message's hashes describe, so it must
+	// not replace the message's own address.
+	payload, _, err := c.store.MediaPayload(ctx, msg.ChatJID, msg.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stored waE2E.Message
+	if err := proto.Unmarshal(payload, &stored); err != nil {
+		t.Fatal(err)
+	}
+	if got := stored.GetImageMessage().GetDirectPath(); got != "/expired" {
+		t.Fatalf("stored path = %q, want the message's own /expired kept", got)
+	}
 }
 
 func TestACopyTheMessagesKeyDoesNotOpenIsRefused(t *testing.T) {
