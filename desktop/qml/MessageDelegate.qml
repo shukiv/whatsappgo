@@ -25,6 +25,10 @@ Item {
     signal forwardRequested(string messageId)
     signal imagePreviewRequested(var message)
     property bool animationSelected: false
+    // A GIF plays by itself while it is on screen, as it does in WhatsApp.
+    // Main says when that is allowed and whether the reader paused this one;
+    // an animated sticker still waits for a click.
+    property bool gifAutoplay: false
     signal animationRequested(string messageId)
     signal animationFailed(string message)
     signal quotedMessageRequested(string messageId)
@@ -109,7 +113,8 @@ Item {
         if (!Qt.isQtObject(view)) return false
         return root.y + root.height > view.contentY && root.y < view.contentY + view.height
     }
-    readonly property bool animationRunning: animationSelected && animatedKind && inViewport && visible && actionsEnabled && !selectionActive && !modelData.revoked
+    readonly property bool animationRunning: (animationSelected && animatedKind || gifKind && hasMedia && gifAutoplay)
+        && inViewport && visible && actionsEnabled && !selectionActive && !modelData.revoked
     readonly property bool visualKind: ["image", "video", "sticker"].indexOf(modelData.kind) >= 0
     readonly property bool framedVisualKind: modelData.kind === "image" || modelData.kind === "video"
     readonly property bool audioKind: modelData.kind === "audio"
@@ -325,6 +330,11 @@ Item {
     }
 
     function openVisualMedia() {
+        // A GIF not on this computer yet is fetched, and plays once it is.
+        if (gifKind && !hasMedia) {
+            backend.downloadMedia(modelData.id)
+            return
+        }
         if (animatedKind) {
             animationRequested(String(modelData.id || ""))
             if (!hasMedia) backend.downloadMedia(modelData.id)
@@ -1025,6 +1035,7 @@ Item {
 
                 Loader {
                     id: animationLoader
+                    objectName: "messageAnimation"
                     anchors.fill: parent
                     active: root.animationRunning && root.hasMedia
                     sourceComponent: InlineAnimation {

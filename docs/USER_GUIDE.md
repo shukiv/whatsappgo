@@ -89,7 +89,10 @@ WhatsApp, and are not sent through the backend or included in diagnostics.
 
 Provider search words and your IP are shared with the chosen provider; chat
 contents, contact names and account identifiers are not. Search results are not
-kept after closing the picker. A selected GIF is downloaded to a temporary file;
+kept after closing the picker. The results move in the grid: each tile downloads
+the provider's small GIF rendition (at most 4 MiB) to a temporary file, and shows
+the provider's still image when that cannot be read. A selected GIF is
+downloaded to a temporary file;
 sent media is then kept as part of normal message history. Each search loads up
 to 24 results; **Load more** adds another page, up to 120 per search.
 
@@ -376,11 +379,13 @@ Switching accounts stops active playback and prevents a pending download from
 starting playback in the next account. A video viewer closes if its source
 chat/account changes or the source message is revoked or removed.
 
-Click a **GIF** or an animated sticker to play it directly in the conversation;
-click again to stop it. GIFs loop silently. Only one chat animation runs at a
-time, and it unloads when scrolled out of view, when another page/picker is
-shown, or when the app loses focus. There is no automatic animation of every
-message in a long chat. GIF identification is retained for newly received,
+A **GIF** plays by itself, looping silently, while it is in view and its file
+is on this computer; click it to pause it and again to play it. A GIF not yet
+downloaded shows its preview with a play button, and a click downloads it.
+An animated sticker plays when clicked and stops on a second click; only one
+sticker plays at a time. Every chat animation stops when it is scrolled out of
+view, when another page or the picker is shown, when a video plays, or when the
+app loses focus. A GIF that cannot be played keeps its preview. GIF identification is retained for newly received,
 sent and forwarded messages; old records without that flag still use the video
 viewer unless history supplies it again.
 

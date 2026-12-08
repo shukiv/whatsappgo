@@ -4,6 +4,7 @@
 #include "lucideprovider.h"
 #include "uninstall.h"
 #include "stickeranimation.h"
+#include "gifcatalog.h"
 
 #include <QApplication>
 #include <QAction>
@@ -416,6 +417,8 @@ int main(int argc, char *argv[])
     parser.addOption(stickerAnimationTestOption);
     QCommandLineOption stickerGridTestOption(QStringLiteral("sticker-grid-test"), QStringLiteral("Verify the sticker picker plays an animated sticker in its grid"));
     parser.addOption(stickerGridTestOption);
+    QCommandLineOption gifGridTestOption(QStringLiteral("gif-grid-test"), QStringLiteral("Verify the GIF picker plays a moving GIF in its grid"));
+    parser.addOption(gifGridTestOption);
     QCommandLineOption stickerAnimationFileOption(QStringLiteral("sticker-animation-file"), QStringLiteral("The animated sticker --sticker-animation-test plays"), QStringLiteral("path"));
     parser.addOption(stickerAnimationFileOption);
     QCommandLineOption bundledFontTestOption(QStringLiteral("bundled-font-test"), QStringLiteral("Verify the bundled Roboto faces load and drive the interface font"));
@@ -691,6 +694,7 @@ int main(int argc, char *argv[])
     const bool voiceSeekTest = parser.isSet(voiceSeekTestOption);
     const bool stickerAnimationTest = parser.isSet(stickerAnimationTestOption);
     const bool stickerGridTest = parser.isSet(stickerGridTestOption);
+    const bool gifGridTest = parser.isSet(gifGridTestOption);
     const bool presenceDisplayTest = parser.isSet(presenceDisplayTestOption);
     const auto screenshotPath = parser.value(screenshotOption);
     const auto openDialogName = parser.value(openDialogOption);
@@ -1569,6 +1573,105 @@ int main(int argc, char *argv[])
             && stillImagesShown == 2
             ? EXIT_SUCCESS
             : EXIT_FAILURE;
+    }
+    if (gifGridTest) {
+        // GIF results move in the picker's grid, as they do in WhatsApp's.
+        // The tile's bytes go through the same step a download does, so no
+        // provider or network is involved.
+        static const unsigned char moving[] = { // 2x2, two frames, 100 ms each
+            0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x02, 0x00, 0x02, 0x00, 0xF0, 0x00, 0x00, 0xFF,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x21, 0xFF, 0x0B, 0x4E, 0x45, 0x54, 0x53, 0x43, 0x41,
+            0x50, 0x45, 0x32, 0x2E, 0x30, 0x03, 0x01, 0x00, 0x00, 0x00, 0x21, 0xF9, 0x04, 0x00,
+            0x0A, 0x00, 0x00, 0x00, 0x2C, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x02, 0x00, 0x00,
+            0x02, 0x02, 0x84, 0x51, 0x00, 0x21, 0xF9, 0x04, 0x00, 0x0A, 0x00, 0x00, 0x00, 0x2C,
+            0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x02, 0x00, 0x80, 0x00, 0x00, 0xFF, 0x00, 0x00,
+            0x00, 0x02, 0x02, 0x84, 0x51, 0x00, 0x3B,
+        };
+        static const unsigned char still[] = { // 2x2, one frame
+            0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x02, 0x00, 0x02, 0x00, 0xF0, 0x00, 0x00, 0xFF,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x21, 0xF9, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x2C,
+            0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x02, 0x00, 0x00, 0x02, 0x02, 0x84, 0x51, 0x00,
+            0x3B,
+        };
+        QQmlComponent component(&engine);
+        component.setData(R"QML(
+            import QtQuick
+            import QtQuick.Controls
+            import org.whatsappgo
+            ApplicationWindow {
+                width: 520
+                height: 640
+                visible: true
+                ExpressionPanel {
+                    objectName: "gifGridPanel"
+                    anchors.fill: parent
+                    kind: "gif"
+                    client: null
+                }
+            }
+        )QML", QUrl(QStringLiteral("qrc:/gif-grid-test.qml")));
+        std::unique_ptr<QObject> harness(component.create());
+        auto *window = qobject_cast<QQuickWindow *>(harness.get());
+        auto *catalog = harness ? harness->findChild<GifCatalog *>() : nullptr;
+        if (!window || !catalog) {
+            qWarning().noquote() << component.errorString();
+            return WHATSAPPGO_TEST_FAILURE();
+        }
+        window->requestActivate();
+        for (const auto &title : {QStringLiteral("moving"), QStringLiteral("still"), QStringLiteral("broken")})
+            catalog->addResult({{QStringLiteral("title"), title}, {QStringLiteral("image"), QString()},
+                                {QStringLiteral("animation"), QString()}, {QStringLiteral("mp4"), QString()},
+                                {QStringLiteral("loading"), true}});
+        const bool movingStored = catalog->storeTile(0, QByteArray(reinterpret_cast<const char *>(moving), sizeof(moving)));
+        const bool stillStored = catalog->storeTile(1, QByteArray(reinterpret_cast<const char *>(still), sizeof(still)));
+        // An error page in place of a GIF is refused, so the caller can fall
+        // back to the provider's still.
+        const bool brokenStored = catalog->storeTile(2, QByteArrayLiteral("<html>not a gif</html>"));
+        const auto results = catalog->results();
+        const auto field = [&](int index, const char *name) { return results.at(index).toMap().value(QLatin1String(name)).toString(); };
+        const bool movingKept = !field(0, "animation").isEmpty() && !field(0, "image").isEmpty()
+            && QFileInfo::exists(QUrl(field(0, "animation")).toLocalFile());
+        // A single frame is not worth a decoder: it gets a still and no file.
+        const bool stillOnly = field(1, "animation").isEmpty() && !field(1, "image").isEmpty();
+
+        const auto collect = [](auto &&self, QQuickItem *parent, const QString &name, QList<QQuickItem *> &found) -> void {
+            if (parent == nullptr)
+                return;
+            if (parent->objectName() == name)
+                found.append(parent);
+            for (auto *child : parent->childItems())
+                self(self, child, name, found);
+        };
+        const auto gather = [&](const QString &name) {
+            QList<QQuickItem *> found;
+            collect(collect, window->contentItem(), name, found);
+            return found;
+        };
+        // The animation decodes off the interface thread: wait for it to show
+        // a frame and then move on to the next one.
+        int animating = 0, firstFrame = -1;
+        bool advanced = false;
+        for (int elapsed = 0; elapsed < 5000 && !advanced; elapsed += 50) {
+            const auto animations = gather(QStringLiteral("gifTileAnimation"));
+            animating = animations.size();
+            if (animating == 1 && animations.first()->property("hasFrame").toBool()) {
+                const int frame = animations.first()->property("currentFrame").toInt();
+                if (firstFrame < 0) firstFrame = frame;
+                else advanced = frame != firstFrame;
+            }
+            QEventLoop loop;
+            QTimer::singleShot(50, &loop, &QEventLoop::quit);
+            loop.exec();
+        }
+        qInfo().noquote() << QStringLiteral("gif grid: movingStored=%1 stillStored=%2 brokenStored=%3 movingKept=%4 stillOnly=%5 animating=%6 advanced=%7 active=%8")
+                                 .arg(movingStored).arg(stillStored).arg(brokenStored).arg(movingKept).arg(stillOnly)
+                                 .arg(animating).arg(advanced).arg(window->isActive());
+        return movingStored && stillStored && !brokenStored && movingKept && stillOnly
+            // Only the moving result gets a decoder, and it draws more than
+            // its first frame.
+            && animating == 1 && advanced
+            ? EXIT_SUCCESS
+            : WHATSAPPGO_TEST_FAILURE();
     }
     if (stickerAnimationTest) {
         // An animated sticker is decoded here rather than by an optional Qt
@@ -3843,6 +3946,56 @@ QtObject {
                 QStringLiteral("video thumbnail is not displayed"));
         require(playBadge != nullptr && playBadge->isVisible(),
                 QStringLiteral("video play badge is missing"));
+
+        // A GIF in view plays by itself, as in WhatsApp, with no click. One
+        // whose file is not here yet keeps its play badge, and none plays
+        // while chat animations are not allowed. What is checked is that its
+        // player is asked for, not that it draws: a frame from a video
+        // decoder is not something every machine running this can give.
+        QQmlComponent gifListComponent(&engine);
+        gifListComponent.setData(R"QML(
+            import QtQuick
+            import org.whatsappgo
+            ListView {
+                id: list
+                width: 1000
+                height: 2000
+                property bool allowed: true
+                delegate: MessageDelegate { width: list.width; gifAutoplay: list.allowed }
+            }
+        )QML", QUrl(QStringLiteral("qrc:/gif-autoplay-test.qml")));
+        QVariantMap storedGif = video;
+        storedGif[QStringLiteral("id")] = QStringLiteral("gif-stored");
+        storedGif[QStringLiteral("gif_playback")] = true;
+        storedGif[QStringLiteral("media_path")] = QStringLiteral("/nonexistent/whatsappgo-gif-test.mp4");
+        QVariantMap remoteGif = video;
+        remoteGif[QStringLiteral("id")] = QStringLiteral("gif-remote");
+        remoteGif[QStringLiteral("gif_playback")] = true;
+        std::unique_ptr<QObject> gifList(gifListComponent.create());
+        if (!gifList) {
+            qWarning().noquote() << gifListComponent.errorString();
+            return WHATSAPPGO_TEST_FAILURE();
+        }
+        gifList->setProperty("model", QVariantList{storedGif, remoteGif});
+        QMetaObject::invokeMethod(gifList.get(), "forceLayout");
+        QCoreApplication::processEvents();
+        const auto gifPart = [&](int index, const QString &name) -> QQuickItem * {
+            QQuickItem *row = nullptr;
+            QMetaObject::invokeMethod(gifList.get(), "itemAtIndex", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, index));
+            return row ? qobject_cast<QQuickItem *>(row->findChild<QObject *>(name)) : nullptr;
+        };
+        const auto gifPlays = [&](int index) {
+            auto *loader = gifPart(index, QStringLiteral("messageAnimation"));
+            return loader != nullptr && loader->property("active").toBool();
+        };
+        require(gifPlays(0), QStringLiteral("a stored GIF in view does not play by itself"));
+        require(!gifPlays(1), QStringLiteral("a GIF with no file asked for a player"));
+        auto *remoteBadge = gifPart(1, QStringLiteral("mediaPlayBadge"));
+        require(remoteBadge != nullptr && remoteBadge->isVisible(),
+                QStringLiteral("a GIF with no file lost its play badge"));
+        gifList->setProperty("allowed", false);
+        QCoreApplication::processEvents();
+        require(!gifPlays(0), QStringLiteral("a GIF kept playing while chat animations were not allowed"));
 
         // WhatsApp Web draws a sticker straight onto the conversation: no
         // panel behind it, no border, and no tail. Ours arrived in a bubble,

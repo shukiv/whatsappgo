@@ -172,6 +172,30 @@ ApplicationWindow {
     property int pendingMessageJumpAttempts: 0
     property string highlightedMessageId: ""
     property string currentAnimationId: ""
+    // Chat animations stop while the window is in the background, another
+    // section or the picker is shown, or a video is playing.
+    readonly property bool chatAnimationsAllowed: window.active && window.activeSection === "chats"
+        && !emojiPicker.opened && !Playback.videoActive
+    // GIFs the reader paused, or that could not be played. Every other GIF in
+    // view plays by itself. Replaced, never mutated, so bindings see changes.
+    property var stoppedGifs: ({})
+    // The GIF the reader last asked to play: only its failure is reported.
+    property string resumedGifId: ""
+    function toggleGif(messageId) {
+        const stopped = Object.assign({}, stoppedGifs)
+        if (stopped[messageId]) {
+            delete stopped[messageId]
+            resumedGifId = messageId
+        } else {
+            stopped[messageId] = true
+        }
+        stoppedGifs = stopped
+    }
+    function stopGif(messageId) {
+        const stopped = Object.assign({}, stoppedGifs)
+        stopped[messageId] = true
+        stoppedGifs = stopped
+    }
     onActiveChanged: if (!active) currentAnimationId = ""
     onActiveSectionChanged: currentAnimationId = ""
     property string chatFilter: "all"
@@ -2429,13 +2453,27 @@ ApplicationWindow {
                         delegate: MessageDelegate {
                             animationSelected: window.currentAnimationId !== ""
                                 && window.currentAnimationId === String(modelData.id || "")
-                                && window.active && window.activeSection === "chats"
-                                && !emojiPicker.opened && !Playback.videoActive
+                                && window.chatAnimationsAllowed
+                            gifAutoplay: window.chatAnimationsAllowed
+                                && !window.stoppedGifs[String(modelData.id || "")]
                             onAnimationRequested: messageId => {
-                                window.currentAnimationId = window.currentAnimationId === messageId ? "" : messageId
+                                if (gifKind)
+                                    window.toggleGif(messageId)
+                                else
+                                    window.currentAnimationId = window.currentAnimationId === messageId ? "" : messageId
                             }
                             onAnimationFailed: message => {
-                                window.currentAnimationId = ""
+                                if (gifKind) {
+                                    // A GIF that started by itself falls back
+                                    // to its still quietly; one the reader
+                                    // asked for says why it did not play.
+                                    const messageId = String(modelData.id || "")
+                                    window.stopGif(messageId)
+                                    if (messageId !== window.resumedGifId)
+                                        return
+                                } else {
+                                    window.currentAnimationId = ""
+                                }
                                 window.transientError = message
                                 errorTimer.restart()
                             }
