@@ -1,6 +1,6 @@
 # Unreleased changes
 
-These changes are committed after the `v0.1.18` tag and are not in any
+These changes are committed after the `v0.1.19` tag and are not in any
 published artifact. Build from source containing them and restart that build to
 use them; a rebuild does not replace an already running process.
 

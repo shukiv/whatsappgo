@@ -1,5 +1,5 @@
 Name:           whatsappgo
-Version:        0.1.18
+Version:        0.1.19
 Release:        1%{?dist}
 Summary:        Low-memory native WhatsApp client for Linux
 License:        GPL-3.0-or-later
@@ -46,6 +46,9 @@ install -Dm644 packaging/metainfo/org.whatsappgo.Desktop.metainfo.xml %{buildroo
 %{_metainfodir}/org.whatsappgo.Desktop.metainfo.xml
 
 %changelog
+* Tue Dec 08 2026 WhatsAppGo Contributors <maintainers@whatsappgo.org> - 0.1.19-1
+- Build the AppImage on Ubuntu 24.04 so it starts on systems with glibc 2.39 or newer
+
 * Mon Dec 07 2026 WhatsAppGo Contributors <maintainers@whatsappgo.org> - 0.1.18-1
 - Connect with the client version WhatsApp Web serves, after WhatsApp refused the built-in one
 - Draw the stored photo in shared-content and media-library tiles, not the blurred preview
