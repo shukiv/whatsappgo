@@ -27,6 +27,7 @@ import (
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/appstate"
 	"go.mau.fi/whatsmeow/proto/waE2E"
+	waStore "go.mau.fi/whatsmeow/store"
 	"go.mau.fi/whatsmeow/store/sqlstore"
 	"go.mau.fi/whatsmeow/types"
 
@@ -78,8 +79,11 @@ type Client struct {
 	downloadPathToFile  mediaPathDownloader
 	sendReactionMessage func(context.Context, types.JID, types.JID, types.MessageID, string) (whatsmeow.SendResponse, error)
 	sendPeerMessage     func(context.Context, *waE2E.Message) (whatsmeow.SendResponse, error)
-	fetchAppState       func(context.Context, appstate.WAPatchName, bool, bool) error
-	sendAppState        func(context.Context, appstate.PatchInfo) error
+	// latestWAVersion asks WhatsApp Web which client version it serves now;
+	// nil means whatsmeow.GetLatestVersion.
+	latestWAVersion func(context.Context) (waStore.WAVersionContainer, error)
+	fetchAppState   func(context.Context, appstate.WAPatchName, bool, bool) error
+	sendAppState    func(context.Context, appstate.PatchInfo) error
 	// lookupIdentity answers with a user's other address. It stands in for
 	// whatsmeow's mapping table, which a test has no way to populate.
 	lookupIdentity func(context.Context, types.JID) types.JID
@@ -167,6 +171,11 @@ func (c *Client) Connect(ctx context.Context) error {
 		return nil
 	}
 	c.setStatus(func(s *model.ConnectionStatus) { s.State = "connecting"; s.LastError = "" })
+	c.refreshWAVersion(ctx)
+	return c.connectNow(ctx)
+}
+
+func (c *Client) connectNow(ctx context.Context) error {
 	if err := c.wa.Connect(); err != nil {
 		c.setStatus(func(s *model.ConnectionStatus) { s.State = "error"; s.LastError = err.Error() })
 		return err
