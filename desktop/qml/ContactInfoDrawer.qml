@@ -108,6 +108,16 @@ Rectangle {
         return Theme.fileUrl(value)
     }
 
+    // A tile shows the stored photo. The preview that comes inside the message
+    // is about 33 by 60 pixels, and stretched over a tile it is a blur that
+    // looks like nothing was downloaded. The preview is the fallback while
+    // nothing is stored, or when the stored file cannot be read (fullFailed).
+    function tilePath(item, fullFailed) {
+        if ((item.kind === "image" || item.kind === "sticker") && item.media_path && !fullFailed)
+            return String(item.media_path)
+        return String(item.media_thumbnail || "")
+    }
+
     function messageUrl(message) {
         if (message && message.link_url)
             return String(message.link_url)
@@ -440,10 +450,13 @@ Rectangle {
                                 clip: true
                                 Image {
                                     id: previewImage
+                                    property bool fullFailed: false
                                     anchors.fill: parent
-                                    source: root.localUrl(modelData.media_thumbnail || modelData.media_path || modelData.link_thumbnail)
+                                    source: root.localUrl(root.tilePath(modelData, fullFailed) || modelData.link_thumbnail)
+                                    sourceSize: Qt.size(192, 192)
                                     fillMode: Image.PreserveAspectCrop
                                     asynchronous: true
+                                    onStatusChanged: if (status === Image.Error) fullFailed = true
                                     visible: source !== "" && status !== Image.Error
                                 }
                                 TintedIcon {
@@ -846,12 +859,13 @@ Rectangle {
                                     Image {
                                         id: mediaImage
                                         objectName: "contactMediaImage"
+                                        property bool fullFailed: false
                                         anchors.fill: parent
-                                        source: root.localUrl(tile.modelData.media_thumbnail
-                                            || (tile.modelData.kind === "video" ? "" : tile.modelData.media_path))
+                                        source: root.localUrl(root.tilePath(tile.modelData, fullFailed))
                                         fillMode: Image.PreserveAspectCrop
                                         sourceSize: Qt.size(Math.ceil(grid.cellWidth * 2), Math.ceil(grid.cellWidth * 2))
                                         asynchronous: true
+                                        onStatusChanged: if (status === Image.Error) fullFailed = true
                                     }
                                     TintedIcon {
                                         anchors.centerIn: parent

@@ -1122,13 +1122,20 @@ int main(int argc, char *argv[])
             {QStringLiteral("link_count"), 1},
             {QStringLiteral("preview"), QVariantList{}},
         };
+        // Both photos carry the small preview that comes inside a message. The
+        // first is stored; the second's stored file is gone.
+        const auto storedPhoto = QStringLiteral("qrc:/qt/qml/org/whatsappgo/qml/assets/chat-background.png");
+        const auto messagePreview = QStringLiteral("qrc:/qt/qml/org/whatsappgo/qml/icons/gallery.svg");
+        const auto missingPhoto = QDir(QDir::tempPath()).filePath(QStringLiteral("whatsappgo-no-such-photo.jpg"));
         const QVariantList sharedContent{
             QVariantMap{{QStringLiteral("id"), QStringLiteral("photo-1")},
                         {QStringLiteral("kind"), QStringLiteral("image")},
-                        {QStringLiteral("media_path"), QStringLiteral("qrc:/qt/qml/org/whatsappgo/qml/assets/chat-background.png")}},
+                        {QStringLiteral("media_path"), storedPhoto},
+                        {QStringLiteral("media_thumbnail"), messagePreview}},
             QVariantMap{{QStringLiteral("id"), QStringLiteral("photo-2")},
                         {QStringLiteral("kind"), QStringLiteral("image")},
-                        {QStringLiteral("media_path"), QStringLiteral("qrc:/qt/qml/org/whatsappgo/qml/assets/chat-background.png")}},
+                        {QStringLiteral("media_path"), missingPhoto},
+                        {QStringLiteral("media_thumbnail"), messagePreview}},
         };
         std::unique_ptr<QObject> drawer(component.createWithInitialProperties({
             {QStringLiteral("opened"), true},
@@ -1158,6 +1165,62 @@ int main(int argc, char *argv[])
         const auto gridCount = grid ? grid->property("count").toInt() : -1;
         qInfo().noquote() << QStringLiteral("contact shared grid top=%1 height=%2 count=%3")
                                 .arg(gridTop).arg(gridHeight).arg(gridCount);
+
+        // A tile draws the stored photo, not the preview inside the message:
+        // stretched over a tile the preview is a blur that looks like nothing
+        // was downloaded. When the stored file is gone the preview comes back.
+        // The month list builds its rows only in a shown window.
+        QQuickWindow tileWindow;
+        tileWindow.resize(440, 800);
+        if (drawerItem)
+            drawerItem->setParentItem(tileWindow.contentItem());
+        tileWindow.show();
+        QCoreApplication::processEvents();
+        if (grid) {
+            for (auto *view : grid->findChildren<QQuickItem *>()) {
+                if (view->inherits("QQuickListView"))
+                    QMetaObject::invokeMethod(view, "forceLayout");
+            }
+        }
+        // Repeater tiles are not QObject children of the drawer; the visual
+        // tree is walked instead.
+        const auto findVisual = [](auto &&self, QQuickItem *from, const QString &name) -> QQuickItem * {
+            if (from == nullptr)
+                return nullptr;
+            if (from->objectName() == name)
+                return from;
+            for (auto *child : from->childItems()) {
+                if (auto *found = self(self, child, name))
+                    return found;
+            }
+            return nullptr;
+        };
+        const auto tileImage = [&](const QString &id) -> QObject * {
+            auto *tile = findVisual(findVisual, drawerItem, QStringLiteral("contactSharedItem_") + id);
+            return findVisual(findVisual, tile, QStringLiteral("contactMediaImage"));
+        };
+        const auto shows = [](QObject *image, const QString &url) {
+            return image && image->property("source").toUrl().toString() == url
+                && image->property("status").toInt() == 1; // Image.Ready
+        };
+        auto *storedTile = tileImage(QStringLiteral("photo-1"));
+        auto *missingTile = tileImage(QStringLiteral("photo-2"));
+        QElapsedTimer tilesWaited;
+        tilesWaited.start();
+        while (tilesWaited.elapsed() < 5000
+               && !(shows(storedTile, storedPhoto) && shows(missingTile, messagePreview)))
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        const bool tilesShowStoredPhotos = shows(storedTile, storedPhoto) && shows(missingTile, messagePreview);
+        if (drawerItem)
+            drawerItem->setParentItem(nullptr);
+        tileWindow.hide();
+        if (!tilesShowStoredPhotos) {
+            qWarning().noquote() << QStringLiteral("contact media tiles: stored=%1 (%2) missing=%3 (%4)")
+                .arg(storedTile ? storedTile->property("source").toUrl().toString() : QStringLiteral("no tile"))
+                .arg(storedTile ? storedTile->property("status").toInt() : -1)
+                .arg(missingTile ? missingTile->property("source").toUrl().toString() : QStringLiteral("no tile"))
+                .arg(missingTile ? missingTile->property("status").toInt() : -1);
+        }
 
         drawer->setProperty("activeCategory", QStringLiteral("links"));
         QCoreApplication::processEvents();
@@ -1214,7 +1277,7 @@ int main(int argc, char *argv[])
                 && drawer->property("sharedView").toBool()
                 && drawer->property("activeCategory").toString() == QStringLiteral("links")
                 && drawer->property("width").toReal() >= 320
-                && gridCount == 2
+                && gridCount == 2 && tilesShowStoredPhotos
                 && gridTop >= 120.0 && gridTop <= 150.0 && gridHeight >= 600.0
                 && list != nullptr && list->property("count").toInt() == 2
                 && listTop >= 120.0 && listTop <= 150.0 && list->height() >= 600.0
