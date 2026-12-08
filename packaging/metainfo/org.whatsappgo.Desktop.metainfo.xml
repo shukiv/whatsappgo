@@ -15,6 +15,12 @@
   <url type="bugtracker">https://github.com/shukiv/whatsappgo/issues</url>
   <provides><binary>whatsappgo</binary></provides>
   <releases>
+    <release version="0.1.19" date="2026-12-08">
+      <description>
+        <p>The Linux AppImage starts again on Debian 13, Ubuntu 24.04 and other systems with glibc 2.39 or newer.</p>
+        <p>It carries the changes of 0.1.18, which was withdrawn: WhatsAppGo connects again, shared photos are sharp, and old photos and stickers can come back from the phone.</p>
+      </description>
+    </release>
     <release version="0.1.18" date="2026-12-07">
       <description>
         <p>WhatsAppGo connects again after WhatsApp began refusing the client version it was built with.</p>
