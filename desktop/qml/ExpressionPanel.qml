@@ -306,6 +306,9 @@ ColumnLayout {
                 // decoder cannot read this one.
                 readonly property bool tileAnimated: root.kind === "sticker"
                     && Boolean(modelData.sticker_animated) && Boolean(modelData.sticker_source)
+                // GIF results move too, as they do in WhatsApp's picker: a
+                // small GIF rendition the catalog downloaded for this tile.
+                readonly property bool gifTileAnimated: root.kind === "gif" && Boolean(modelData.animation)
                 property bool tileAnimationFailed: false
                 contentItem: Item {
                     Image {
@@ -327,14 +330,30 @@ ColumnLayout {
                         // Only while the panel is on screen and the window has
                         // focus: a grid of decoders left running behind another
                         // window costs the reader battery for nothing.
-                        active: tile.tileAnimated && !tile.tileAnimationFailed
+                        active: (tile.tileAnimated || tile.gifTileAnimated) && !tile.tileAnimationFailed
                             && root.visible && root.Window.active
-                        sourceComponent: InlineAnimation {
+                        sourceComponent: tile.gifTileAnimated ? gifTileAnimation : stickerTileAnimation
+                    }
+                    Component {
+                        id: stickerTileAnimation
+                        InlineAnimation {
                             source: Theme.fileUrl(tile.modelData.sticker_source)
                             sticker: true
                             // One tile that will not decode falls back to its
                             // still image; the rest of the grid keeps moving.
                             onFailed: tile.tileAnimationFailed = true
+                        }
+                    }
+                    Component {
+                        id: gifTileAnimation
+                        AnimatedImage {
+                            objectName: "gifTileAnimation"
+                            readonly property bool hasFrame: status === AnimatedImage.Ready && frameCount > 0
+                            source: tile.modelData.animation
+                            fillMode: Image.PreserveAspectFit
+                            cache: false
+                            playing: true
+                            onStatusChanged: if (status === AnimatedImage.Error) tile.tileAnimationFailed = true
                         }
                     }
                     Label {

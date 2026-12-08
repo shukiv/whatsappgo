@@ -98,7 +98,7 @@ void GifCatalog::clear()
     const auto requests = m_requests;
     for (const auto &request : requests) if (request) request->abort();
     m_requests.clear();
-    m_results.clear(); m_thumbnailQueue.clear(); m_thumbnails = 0;
+    m_results.clear(); m_thumbnailQueue.clear(); m_thumbnails = 0; m_tileAnimations.clear();
     m_prepared.reset(); m_busy = false; m_preparing = false; m_hasMore = false;
     m_next.clear(); m_query.clear(); m_error.clear();
     emit changed();
@@ -154,12 +154,18 @@ void GifCatalog::search(const QString &query, bool more)
             if (m_results.size() >= 120 || m_results.size() - initial >= 24) break;
             const auto item = value.toObject();
             const auto media = item.value(giphy ? QStringLiteral("images") : QStringLiteral("media_formats")).toObject();
-            QString thumb, mp4;
+            // The grid plays a small GIF rendition: GIPHY's 200-pixel-wide one
+            // with fewer frames, or its 100-pixel one, and KLIPY's tinygif. The
+            // still is what a tile shows when that cannot be fetched or read.
+            QString thumb, animated, mp4;
             if (giphy) {
+                animated = media.value(QStringLiteral("fixed_width_downsampled")).toObject().value(QStringLiteral("url")).toString();
+                if (animated.isEmpty()) animated = media.value(QStringLiteral("fixed_width_small")).toObject().value(QStringLiteral("url")).toString();
                 thumb = media.value(QStringLiteral("fixed_width_still")).toObject().value(QStringLiteral("url")).toString();
                 mp4 = media.value(QStringLiteral("original")).toObject().value(QStringLiteral("mp4")).toString();
                 if (mp4.isEmpty()) mp4 = media.value(QStringLiteral("fixed_height")).toObject().value(QStringLiteral("mp4")).toString();
             } else {
+                animated = media.value(QStringLiteral("tinygif")).toObject().value(QStringLiteral("url")).toString();
                 thumb = media.value(QStringLiteral("preview")).toObject().value(QStringLiteral("url")).toString();
                 if (thumb.isEmpty()) thumb = media.value(QStringLiteral("tinygif")).toObject().value(QStringLiteral("url")).toString();
                 mp4 = media.value(QStringLiteral("mp4")).toObject().value(QStringLiteral("url")).toString();
@@ -169,7 +175,8 @@ void GifCatalog::search(const QString &query, bool more)
             const auto index = m_results.size();
             m_results.append(QVariantMap{{QStringLiteral("title"), item.value(QStringLiteral("title")).toString().left(300)},
                 {QStringLiteral("image"), QString()}, {QStringLiteral("thumbnail"), mediaURL(QUrl(thumb)) ? thumb : QString()},
-                {QStringLiteral("mp4"), mediaURL(QUrl(mp4)) ? mp4 : QString()}, {QStringLiteral("loading"), !thumb.isEmpty()}});
+                {QStringLiteral("animated"), mediaURL(QUrl(animated)) ? animated : QString()}, {QStringLiteral("animation"), QString()},
+                {QStringLiteral("mp4"), mediaURL(QUrl(mp4)) ? mp4 : QString()}, {QStringLiteral("loading"), !thumb.isEmpty() || !animated.isEmpty()}});
             m_thumbnailQueue.append(index);
         }
         const auto pagination = obj.value(QStringLiteral("pagination")).toObject();
@@ -186,29 +193,57 @@ void GifCatalog::loadThumbnails()
     while (m_thumbnails < 3 && !m_thumbnailQueue.isEmpty()) {
         const int index = m_thumbnailQueue.takeFirst();
         auto item = m_results.at(index).toMap();
-        const auto url = QUrl(item.value(QStringLiteral("thumbnail")).toString());
+        // The moving rendition first; its first frame is the still as well.
+        const auto animatedUrl = QUrl(item.value(QStringLiteral("animated")).toString());
+        const bool animated = mediaURL(animatedUrl);
+        const auto url = animated ? animatedUrl : QUrl(item.value(QStringLiteral("thumbnail")).toString());
         if (!mediaURL(url)) { item[QStringLiteral("loading")] = false; m_results[index] = item; emit changed(); continue; }
         ++m_thumbnails;
         const auto generation = m_generation;
-        fetch(url, 2 << 20, false, [this, generation, index](QByteArray bytes, int) {
+        fetch(url, animated ? 4 << 20 : 2 << 20, false, [this, generation, index, animated](QByteArray bytes, int) {
             if (generation != m_generation) return;
             --m_thumbnails;
+            const bool stored = storeTile(index, bytes);
             auto item = m_results.at(index).toMap();
-            QBuffer input(&bytes); input.open(QIODevice::ReadOnly);
-            QImageReader reader(&input);
-            const auto size = reader.size();
-            if (size.isValid() && size.width() <= 4096 && size.height() <= 4096 && qint64(size.width()) * size.height() <= 8 * 1024 * 1024) {
-                reader.setScaledSize(size.scaled(240, 180, Qt::KeepAspectRatio));
-                const auto image = reader.read();
-                QByteArray png;
-                QBuffer output(&png); output.open(QIODevice::WriteOnly);
-                if (!image.isNull() && image.save(&output, "PNG"))
-                    item[QStringLiteral("image")] = QStringLiteral("data:image/png;base64,") + QString::fromLatin1(png.toBase64());
+            item.remove(QStringLiteral("animated"));
+            // A GIF that failed or was too big still leaves a still on the tile.
+            if (!stored && animated && mediaURL(QUrl(item.value(QStringLiteral("thumbnail")).toString()))) {
+                m_results[index] = item; m_thumbnailQueue.prepend(index); loadThumbnails(); return;
             }
             item[QStringLiteral("loading")] = false; item.remove(QStringLiteral("thumbnail")); m_results[index] = item;
             emit changed(); loadThumbnails();
         });
     }
+}
+
+bool GifCatalog::storeTile(int index, const QByteArray &bytes)
+{
+    if (index < 0 || index >= m_results.size()) return false;
+    auto item = m_results.at(index).toMap();
+    QByteArray data = bytes;
+    QBuffer input(&data); input.open(QIODevice::ReadOnly);
+    QImageReader reader(&input);
+    const auto size = reader.size();
+    // Bounds every frame the grid decodes, not only the first.
+    if (!size.isValid() || size.width() > 4096 || size.height() > 4096 || qint64(size.width()) * size.height() > 8 * 1024 * 1024) return false;
+    const bool moving = reader.format() == "gif" && reader.imageCount() != 1;
+    reader.setScaledSize(size.scaled(240, 180, Qt::KeepAspectRatio));
+    const auto image = reader.read();
+    QByteArray png;
+    QBuffer output(&png); output.open(QIODevice::WriteOnly);
+    if (image.isNull() || !image.save(&output, "PNG")) return false;
+    item[QStringLiteral("image")] = QStringLiteral("data:image/png;base64,") + QString::fromLatin1(png.toBase64());
+    if (moving) {
+        auto file = std::make_shared<QTemporaryFile>(QDir::tempPath() + QStringLiteral("/whatsappgo-gif-tile-XXXXXX.gif"));
+        if (file->open() && file->write(bytes) == bytes.size() && file->flush()) {
+            file->close();
+            m_tileAnimations.insert(index, file);
+            item[QStringLiteral("animation")] = QUrl::fromLocalFile(file->fileName()).toString();
+        }
+    }
+    m_results[index] = item;
+    emit changed();
+    return true;
 }
 
 QString GifCatalog::preparedUrl() const

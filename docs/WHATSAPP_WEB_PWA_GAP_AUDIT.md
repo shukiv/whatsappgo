@@ -866,6 +866,13 @@ pause controls. Chat animation is limited to one selection and stops offscreen
 or when the window loses focus. Static PNG sticker fallbacks remain available.
 The native WebP decoder is optional at build time and enabled in the local build.
 
+Later (2026-12-08), GIFs moved closer to WhatsApp Web: picker tiles play the
+provider's small GIF rendition (`fixed_width_downsampled`, then
+`fixed_width_small`, on GIPHY; `tinygif` on KLIPY), downloaded through the same
+capped fetch to a temporary file, with the still kept underneath. In the
+conversation a GIF plays by itself while in view and stored locally, and a
+click pauses it. Animated stickers stay click-to-play.
+
 Verification: all 44 existing desktop checks, Go tests/vet, targeted Go race
 checks and Linux/Windows/macOS backend compile checks passed. Disposable local
 fixtures exercised actual light/dark chat playback, different WebP frames,

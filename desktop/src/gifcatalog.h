@@ -45,6 +45,12 @@ public:
     // picker closes or the user changes accounts during the request.
     Q_INVOKABLE QString holdPrepared();
     Q_INVOKABLE void release(const QString &url);
+    // Takes a downloaded tile: its first frame becomes the still the grid
+    // shows, and an animated GIF is kept in a temporary file the grid plays.
+    // Returns false when the bytes are not an image this build can read.
+    bool storeTile(int index, const QByteArray &bytes);
+    // Public so a test can put a result in the grid without a provider.
+    void addResult(const QVariantMap &result) { m_results.append(result); emit changed(); }
 signals:
     void changed();
 private:
@@ -63,5 +69,6 @@ private:
     QList<int> m_thumbnailQueue;
     qint64 m_retryAt = 0;
     std::shared_ptr<QTemporaryFile> m_prepared;
+    QHash<int, std::shared_ptr<QTemporaryFile>> m_tileAnimations;
     QHash<QString, std::shared_ptr<QTemporaryFile>> m_uploads;
 };
