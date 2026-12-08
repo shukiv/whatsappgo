@@ -2,14 +2,97 @@ package whatsapp
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"io"
 	"net/url"
 	"strings"
 
 	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/util/cbcutil"
+	"go.mau.fi/whatsmeow/util/hkdfutil"
 )
+
+// errReuploadNotOurs is a file the phone uploaded again that this message's
+// key does not open: not the attachment, or not one this message can read.
+var errReuploadNotOurs = errors.New("the phone sent a file this message's key does not open")
+
+// mediaMACLength is the tail of an encrypted attachment that authenticates it.
+const mediaMACLength = 10
+
+// openReupload reads an attachment the phone uploaded again when the hashes
+// the message carries disagree with it. The phone encrypts its own copy with
+// the message's key, and that copy is not always byte for byte the file first
+// sent - which is all the hashes check. Of 13 photos and stickers asked for
+// again on 2026-12-07, 7 came back like that and were thrown away. The message
+// authentication code is what proves the bytes came from someone holding this
+// message's key, and it is checked, in constant time, before anything is
+// decrypted.
+func (c *Client) openReupload(ctx context.Context, directPath string, media whatsmeow.DownloadableMessage, file whatsmeow.File) error {
+	download := c.downloadPathToFile
+	if download == nil {
+		if c.wa == nil {
+			return errors.New("WhatsApp is disconnected")
+		}
+		download = func(ctx context.Context, directPath string, encFileHash, fileHash, mediaKey []byte, mediaType whatsmeow.MediaType, allowNoHash bool, file whatsmeow.File) error {
+			return c.wa.DownloadMediaWithPathToFile(ctx, directPath, encFileHash, fileHash, mediaKey, mediaType, "", allowNoHash, file)
+		}
+	}
+	mediaType := whatsmeow.GetMediaType(media)
+	// No key and no hashes: the one request the library hands back untouched.
+	if err := download(ctx, directPath, nil, nil, nil, mediaType, true, file); err != nil {
+		return err
+	}
+	if info, err := file.Stat(); err != nil {
+		return err
+	} else if info.Size() > mediaSizeCeiling {
+		return errors.New("the attachment the phone sent again is too large to open in memory")
+	}
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	sealed, err := io.ReadAll(io.LimitReader(file, mediaSizeCeiling+1))
+	if err != nil {
+		return err
+	}
+	if len(sealed) > mediaSizeCeiling {
+		return errors.New("the attachment the phone sent again is too large to open in memory")
+	}
+	plain, err := openWithMediaKey(sealed, media.GetMediaKey(), mediaType)
+	if err != nil {
+		return err
+	}
+	if err := emptyFile(file); err != nil {
+		return err
+	}
+	_, err = file.Write(plain)
+	return err
+}
+
+// openWithMediaKey checks and decrypts an attachment the way whatsmeow does:
+// the key expands into an IV, a cipher key and a MAC key, and the last ten
+// bytes are the MAC of the IV and the ciphertext.
+func openWithMediaKey(sealed, mediaKey []byte, mediaType whatsmeow.MediaType) ([]byte, error) {
+	if len(mediaKey) == 0 || len(sealed) <= mediaMACLength {
+		return nil, errReuploadNotOurs
+	}
+	expanded := hkdfutil.SHA256(mediaKey, nil, []byte(mediaType), 112)
+	iv, cipherKey, macKey := expanded[:16], expanded[16:48], expanded[48:80]
+	ciphertext, mac := sealed[:len(sealed)-mediaMACLength], sealed[len(sealed)-mediaMACLength:]
+	check := hmac.New(sha256.New, macKey)
+	check.Write(iv)
+	check.Write(ciphertext)
+	if !hmac.Equal(check.Sum(nil)[:mediaMACLength], mac) {
+		return nil, errReuploadNotOurs
+	}
+	plain, err := cbcutil.Decrypt(cipherKey, iv, ciphertext)
+	if err != nil {
+		return nil, fmt.Errorf("decrypt the attachment the phone sent again: %w", err)
+	}
+	return plain, nil
+}
 
 // mediaPathDownloader fetches one attachment from a known path on the media
 // host. It mirrors whatsmeow's own signature so the library method can stand in
