@@ -160,6 +160,8 @@ qt_add_qml_module(whatsappgo
         src/appsettings.h
         src/gifcatalog.cpp
         src/gifcatalog.h
+        src/videoposters.cpp
+        src/videoposters.h
         src/stickermaker.cpp
         src/stickermaker.h
         src/composertext.cpp
@@ -607,9 +609,11 @@ if(BUILD_TESTING)
         tests/VideoPreview.cpp
         src/videopreview.cpp
         src/videopreview.h
+        src/videoposters.cpp
+        src/videoposters.h
     )
     target_include_directories(video-preview-test PRIVATE src)
-    target_link_libraries(video-preview-test PRIVATE Qt6::Core Qt6::Gui Qt6::Multimedia)
+    target_link_libraries(video-preview-test PRIVATE Qt6::Core Qt6::Gui Qt6::Multimedia Qt6::Qml)
     add_test(NAME desktop-video-preview COMMAND video-preview-test)
     set_tests_properties(desktop-video-preview PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 20)
     add_test(NAME desktop-notification-routing COMMAND notification-routing-test)
@@ -830,7 +834,7 @@ if(BUILD_TESTING)
     # its own. The budget is generous on purpose: a timeout here has never
     # been a real failure, only a slow machine.
     set_tests_properties(desktop-resize-rendering desktop-message-layout desktop-message-scroll PROPERTIES
-        ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;XDG_CACHE_HOME=${CMAKE_CURRENT_BINARY_DIR}/message-layout-test/cache"
         TIMEOUT 30
     )
     # Kept away from the developer's own account, which it had been reaching:

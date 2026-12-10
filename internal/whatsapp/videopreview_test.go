@@ -2,11 +2,13 @@ package whatsapp
 
 import (
 	"bytes"
+	"os"
 	"testing"
 
 	"go.mau.fi/whatsmeow"
 
 	"github.com/shukiv/whatsappgo/internal/gateway"
+	"github.com/shukiv/whatsappgo/internal/model"
 )
 
 // A video sent without a still, a length and a size is a grey box on the
@@ -24,6 +26,14 @@ func TestVideoPreviewGoesOnTheVideoMessage(t *testing.T) {
 	video := payload.GetVideoMessage()
 	if video.GetSeconds() != 12 || video.GetWidth() != 1280 || video.GetHeight() != 720 {
 		t.Fatalf("length or size missing: %d s, %dx%d", video.GetSeconds(), video.GetWidth(), video.GetHeight())
+	}
+
+	// The sender keeps the same still for its own record, which is all it has
+	// to draw the video with.
+	client := &Client{mediaDir: t.TempDir()}
+	sent := client.withCachedThumbnail(model.Message{ChatJID: "123@s.whatsapp.net", ID: "SENT", Kind: "video", FromMe: true}, payload)
+	if stored, err := os.ReadFile(sent.MediaThumbnail); err != nil || !bytes.Equal(stored, thumbnail) {
+		t.Fatalf("the sent video kept no still: %q, %v", sent.MediaThumbnail, err)
 	}
 }
 

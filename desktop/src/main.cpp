@@ -5,6 +5,7 @@
 #include "uninstall.h"
 #include "stickeranimation.h"
 #include "gifcatalog.h"
+#include "videoposters.h"
 
 #include <QApplication>
 #include <QAction>
@@ -3952,6 +3953,81 @@ QtObject {
                 QStringLiteral("video thumbnail is not displayed"));
         require(playBadge != nullptr && playBadge->isVisible(),
                 QStringLiteral("video play badge is missing"));
+        // Its length sits in the corner, as in WhatsApp; a video with no
+        // known length shows none.
+        auto *noLength = qobject_cast<QQuickItem *>(videoDelegate->findChild<QObject *>(QStringLiteral("videoDuration")));
+        require(noLength != nullptr && !noLength->isVisible(), QStringLiteral("a video with no length shows one"));
+        video[QStringLiteral("media_duration")] = 60;
+        videoDelegate->setProperty("modelData", video);
+        QCoreApplication::processEvents();
+        auto *length = qobject_cast<QQuickItem *>(videoDelegate->findChild<QObject *>(QStringLiteral("videoDuration")));
+        QStringList lengthTexts;
+        if (length != nullptr) {
+            for (auto *child : length->findChildren<QQuickItem *>())
+                if (child->property("text").isValid())
+                    lengthTexts << child->property("text").toString();
+        }
+        require(length != nullptr && length->isVisible() && lengthTexts.contains(QStringLiteral("1:00")),
+                QStringLiteral("a one-minute video does not show 1:00: %1").arg(lengthTexts.join(QLatin1Char(','))));
+
+        // A stored video on screen is drawn from the poster made from its own
+        // file, at the poster's shape, even with no still in the message: a
+        // video this device sent had none and was an empty box. The poster is
+        // put in the cache here, since a decoder is not on every machine.
+        {
+            QTemporaryDir videoDir;
+            auto *posters = engine.singletonInstance<VideoPosters *>(QStringLiteral("org.whatsappgo"), QStringLiteral("VideoPosters"));
+            const auto storedVideo = videoDir.filePath(QStringLiteral("sent.mp4"));
+            QFile videoFile(storedVideo);
+            const bool written = videoDir.isValid() && videoFile.open(QIODevice::WriteOnly) && videoFile.write("not decoded here") > 0;
+            videoFile.close();
+            const auto posterPath = posters ? posters->cachePath(QFileInfo(storedVideo)) : QString();
+            QImage tallFrame(360, 640, QImage::Format_RGB32);
+            tallFrame.fill(Qt::darkCyan);
+            const bool seeded = written && !posterPath.isEmpty() && QDir().mkpath(QFileInfo(posterPath).path())
+                && tallFrame.save(posterPath, "JPEG");
+            require(seeded, QStringLiteral("the poster fixture could not be written"));
+            QQmlComponent posterListComponent(&engine);
+            posterListComponent.setData(R"QML(
+                import QtQuick
+                import org.whatsappgo
+                ListView {
+                    id: list
+                    width: 1000
+                    height: 2000
+                    delegate: MessageDelegate { width: list.width }
+                }
+            )QML", QUrl(QStringLiteral("qrc:/video-poster-test.qml")));
+            std::unique_ptr<QObject> posterList(posterListComponent.create());
+            QVariantMap sentVideo{
+                {QStringLiteral("id"), QStringLiteral("video-sent")},
+                {QStringLiteral("chat_jid"), QStringLiteral("123@s.whatsapp.net")},
+                {QStringLiteral("kind"), QStringLiteral("video")},
+                {QStringLiteral("from_me"), true},
+                {QStringLiteral("timestamp"), 1000},
+                {QStringLiteral("status"), QStringLiteral("read")},
+                {QStringLiteral("media_path"), storedVideo},
+                {QStringLiteral("media_duration"), 60},
+            };
+            if (posterList)
+                posterList->setProperty("model", QVariantList{sentVideo});
+            QCoreApplication::processEvents();
+            QQuickItem *row = nullptr;
+            if (posterList) {
+                QMetaObject::invokeMethod(posterList.get(), "forceLayout");
+                QMetaObject::invokeMethod(posterList.get(), "itemAtIndex", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, 0));
+            }
+            auto *posterImage = row ? qobject_cast<QQuickItem *>(row->findChild<QObject *>(QStringLiteral("messageMedia"))) : nullptr;
+            const auto shownSource = posterImage ? posterImage->property("source").toUrl().toLocalFile() : QString();
+            require(posterImage != nullptr && posterImage->isVisible() && shownSource == posterPath,
+                    QStringLiteral("a stored video is not drawn from its poster: %1").arg(shownSource));
+            // 170 is the height for a picture of unknown shape; a tall one
+            // takes the tallest frame the conversation allows.
+            require(posterImage != nullptr && posterImage->height() >= 300,
+                    QStringLiteral("a tall video is not drawn at the poster's shape: %1x%2")
+                        .arg(posterImage ? posterImage->width() : 0).arg(posterImage ? posterImage->height() : 0));
+            QFile::remove(posterPath);
+        }
 
         // A GIF in view plays by itself, as in WhatsApp, with no click. One
         // whose file is not here yet keeps its play badge, and none plays

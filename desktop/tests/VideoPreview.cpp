@@ -1,7 +1,11 @@
 #include "videopreview.h"
+#include "videoposters.h"
 
 #include "TestSupport.h"
 #include <QBuffer>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QElapsedTimer>
 #include <QGuiApplication>
 #include <QImageReader>
@@ -179,6 +183,53 @@ void checkUnreadableVideo(const QString &missing)
         QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
     check(!called, "no answer goes to a window that has closed");
 }
+// A stored video is drawn from a frame of its own file, fitted to 640 pixels.
+// One that cannot be read gets no poster and leaves the bubble as it was.
+void checkPosters(const QString &home, const QString &video)
+{
+    QImage tall(1080, 1920, QImage::Format_RGB32);
+    tall.fill(Qt::darkGreen);
+    check(decoded(VideoPosters::posterJpeg(tall)).size() == QSize(360, 640),
+          "a poster is not the frame fitted to 640 pixels");
+    QImage small(320, 240, QImage::Format_RGB32);
+    small.fill(Qt::darkGreen);
+    check(decoded(VideoPosters::posterJpeg(small)).size() == small.size(), "a small frame was enlarged");
+    check(VideoPosters::posterJpeg(QImage()).isEmpty(), "no frame made a poster");
+
+    VideoPosters posters;
+    int ready = 0;
+    QObject::connect(&posters, &VideoPosters::ready, [&ready] { ++ready; });
+    check(posters.poster(QDir(home).filePath(QStringLiteral("missing.mp4"))).isEmpty(),
+          "a video that is not downloaded has a poster");
+    const auto broken = QDir(home).filePath(QStringLiteral("broken.mp4"));
+    QFile file(broken);
+    if (file.open(QIODevice::WriteOnly)) {
+        file.write("not a video");
+        file.close();
+    }
+    check(posters.poster(broken).isEmpty(), "an unread video has a poster at once");
+    QElapsedTimer clock;
+    clock.start();
+    while (clock.elapsed() < 7000)
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+    check(ready == 0 && posters.poster(broken).isEmpty(), "a video that cannot be read got a poster");
+
+    // A real video, when one is given: video-preview-test --video clip.mp4
+    if (video.isEmpty())
+        return;
+    check(posters.poster(video).isEmpty(), "a new video has a poster before it was read");
+    clock.restart();
+    while (ready == 0 && clock.elapsed() < 10000)
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+    const auto made = posters.poster(video);
+    const auto path = made.value(QStringLiteral("path")).toString();
+    const QSize size(made.value(QStringLiteral("width")).toInt(), made.value(QStringLiteral("height")).toInt());
+    check(ready == 1 && !path.isEmpty() && QImageReader(path).read().size() == size, "the video got no poster");
+    check(qMax(size.width(), size.height()) <= VideoPosters::posterSide && !size.isEmpty(), "the poster is not fitted");
+    check(QFileInfo(path).permissions() == (QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ReadUser | QFileDevice::WriteUser),
+          "the poster can be read by other users");
+    qInfo("poster %dx%d at %s", size.width(), size.height(), qPrintable(path));
+}
 } // namespace
 
 int main(int argc, char **argv)
@@ -187,6 +238,7 @@ int main(int argc, char **argv)
     if (!home.isValid())
         return testFatal("could not make a temporary home", home.errorString());
     qputenv("HOME", home.path().toLocal8Bit());
+    qputenv("XDG_CACHE_HOME", home.filePath(QStringLiteral("cache")).toLocal8Bit());
     QGuiApplication app(argc, argv);
 
     checkThumbnail();
@@ -194,6 +246,9 @@ int main(int argc, char **argv)
     checkRequestFields();
     checkDiscovery();
     checkUnreadableVideo(home.filePath(QStringLiteral("missing.mp4")));
+    const auto arguments = QCoreApplication::arguments();
+    const auto videoFlag = arguments.indexOf(QStringLiteral("--video"));
+    checkPosters(home.path(), videoFlag > 0 && videoFlag + 1 < arguments.size() ? arguments.at(videoFlag + 1) : QString());
 
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }

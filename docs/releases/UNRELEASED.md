@@ -19,6 +19,14 @@ use them; a rebuild does not replace an already running process.
   which runs whenever a message arrives, asked for at most 500 and cut the rest
   off, leaving an empty list under the reader. It now asks in pieces of 500
   for everything loaded.
+- A video sent from WhatsAppGo shows its picture on the computer that sent it.
+  The still sent with the video was not kept for the sender's own copy, so
+  that computer drew the video as an empty dark box.
+- A stored video is drawn from a frame of its own file, as the phone draws it,
+  instead of from the still in the message, which is at most 160 pixels and
+  looked blurred. This also gives videos sent before this fix their picture.
+  The frames are kept in WhatsAppGo's cache, readable only by this user.
+- A video shows a camera and its length in the corner, as in WhatsApp.
 
 ## Changed
 

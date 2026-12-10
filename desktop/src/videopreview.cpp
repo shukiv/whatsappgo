@@ -74,6 +74,7 @@ private:
             return;
         m_result.thumbnail = thumbnailJpeg(image);
         m_result.size = image.size();
+        m_result.frame = image;
         takeDuration(m_player.duration());
         finish();
     }
