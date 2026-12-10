@@ -1819,13 +1819,33 @@ ApplicationWindow {
                             }
                         }
                         boundsBehavior: Flickable.StopAtBounds
+                        // Qt's own wheel handling flings: a quick turn of the
+                        // wheel builds up speed and throws the list hundreds of
+                        // rows. Move a fixed distance per notch instead, as the
+                        // conversation does.
+                        WheelHandler {
+                            target: null
+                            blocking: true
+                            onWheel: event => {
+                                chatList.cancelFlick()
+                                const pixels = event.pixelDelta.y !== 0
+                                    ? event.pixelDelta.y
+                                    : event.angleDelta.y * 0.5
+                                const end = chatList.originY + chatList.contentHeight - chatList.height
+                                chatList.contentY = Math.max(chatList.originY,
+                                    Math.min(end, chatList.contentY - pixels))
+                            }
+                        }
                         // The list arrives a page at a time. Nearing the end of
                         // what is loaded asks for the next page, so an account
                         // with more conversations than one page can be scrolled
-                        // through rather than stopping dead.
+                        // through rather than stopping dead. The end is measured
+                        // from originY: a chat that moves to the top while the
+                        // reader is further down grows the list upward, and
+                        // originY goes negative by a row each time.
                         onContentYChanged: {
                             if (!window.showArchived && contentHeight > 0
-                                    && contentY + height > contentHeight - 600)
+                                    && contentY + height > originY + contentHeight - 600)
                                 backend.loadMoreChats()
                         }
                         delegate: ChatListDelegate {
@@ -1881,9 +1901,12 @@ ApplicationWindow {
                         size: chatList.visibleArea.heightRatio
                         position: chatList.visibleArea.yPosition
                         active: chatList.moving
+                        // position counts from originY, which a chat moving to
+                        // the top makes negative. Leaving it out parked a drag
+                        // to the bottom past the last row, on an empty list.
                         onPositionChanged: {
                             if (pressed)
-                                chatList.contentY = position * chatList.contentHeight
+                                chatList.contentY = chatList.originY + position * chatList.contentHeight
                         }
                     }
 

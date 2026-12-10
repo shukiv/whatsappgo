@@ -1147,19 +1147,50 @@ void RpcClient::performChatRefresh()
     // A refresh asks for as much as the sidebar had scrolled to, or the pages
     // a reader had loaded would be replaced by the first one every time a
     // message arrived.
-    const int wanted = qBound(chatPageSize, static_cast<int>(m_chats.size()), chatListCeiling);
+    // The daemon answers at most chatListCeiling rows, so a sidebar scrolled
+    // past that is fetched in pieces. Asking for only the first 500 cut the
+    // rest off whenever a message arrived, and the rows under the reader went.
+    fetchChatSnapshot({}, qMax(chatPageSize, static_cast<int>(m_chats.size())));
+    // A conversation that changed while a search is open should move in the
+    // results too, so the query is replayed - coalesced, because refreshes
+    // come in bursts.
+    if (!m_chatQuery.trimmed().isEmpty())
+        m_searchReplayTimer.start();
+}
+
+void RpcClient::fetchChatSnapshot(QVariantList snapshot, int wanted)
+{
+    const int offset = static_cast<int>(snapshot.size());
+    const int limit = qMin(wanted - offset, chatListCeiling);
     sendRequest(QStringLiteral("chats.list"),
-                {{QStringLiteral("limit"), wanted}, {QStringLiteral("offset"), 0}, {QStringLiteral("query"), QString()}},
-                [this, wanted](const QJsonValue &result, const QJsonObject &error) {
+                {{QStringLiteral("limit"), limit}, {QStringLiteral("offset"), offset}, {QStringLiteral("query"), QString()}},
+                [this, snapshot, wanted, limit](const QJsonValue &result, const QJsonObject &error) mutable {
+                    if (error.isEmpty()) {
+                        const auto page = result.toArray().toVariantList();
+                        snapshot.append(page);
+                        if (page.size() >= limit && snapshot.size() < wanted) {
+                            fetchChatSnapshot(std::move(snapshot), wanted);
+                            return;
+                        }
+                    }
                     m_chatRefreshInFlight = false;
                     if (m_chatRefreshAgain && daemonConnected())
                         m_chatRefreshTimer.start();
                     if (!error.isEmpty())
                         return;
-                    m_chats = result.toArray().toVariantList();
                     // Whether there is another page to ask for: a full answer
                     // means there may be, a short one means this is the end.
-                    m_moreChats = static_cast<int>(m_chats.size()) >= wanted;
+                    m_moreChats = static_cast<int>(snapshot.size()) >= wanted;
+                    // A chat that moved up between two pieces is in both.
+                    QSet<QString> listed;
+                    m_chats.clear();
+                    for (const auto &entry : std::as_const(snapshot)) {
+                        const auto jid = entry.toMap().value(QStringLiteral("jid")).toString();
+                        if (listed.contains(jid))
+                            continue;
+                        listed.insert(jid);
+                        m_chats.append(entry);
+                    }
                     m_loadingChats = false;
                     syncChatListModel();
                     const auto selectedJid = m_selectedChat.value(QStringLiteral("jid")).toString();
@@ -1182,11 +1213,6 @@ void RpcClient::performChatRefresh()
                     }
                     emit chatsChanged();
                 });
-    // A conversation that changed while a search is open should move in the
-    // results too, so the query is replayed - coalesced, because refreshes
-    // come in bursts.
-    if (!m_chatQuery.trimmed().isEmpty())
-        m_searchReplayTimer.start();
 }
 
 // WhatsApp Web answers a sidebar query with three groups - matching chats,

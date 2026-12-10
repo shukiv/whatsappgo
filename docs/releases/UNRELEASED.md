@@ -6,7 +6,19 @@ use them; a rebuild does not replace an already running process.
 
 ## Fixed
 
-- Nothing yet.
+- The chat list no longer goes blank when its scroll bar is dragged down. A
+  chat moving to the top while the reader is further down grows the list
+  upward, and the drag left that out, so after a few messages it parked the
+  list past its last row. The same miscount stopped the list from loading its
+  next page.
+- Scrolling the chat list with a mouse wheel moves it a fixed step per notch,
+  as the conversation already did. Qt's own wheel handling sped up and slowed
+  down with how fast the wheel turned, moved uneven distances, and kept
+  drifting after the wheel stopped.
+- A chat list scrolled past its first 500 conversations keeps them. A refresh,
+  which runs whenever a message arrives, asked for at most 500 and cut the rest
+  off, leaving an empty list under the reader. It now asks in pieces of 500
+  for everything loaded.
 
 ## Changed
 

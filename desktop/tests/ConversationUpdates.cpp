@@ -198,9 +198,9 @@ int main(int argc, char **argv)
                         limit = 100;
                     chatLimits.append(limit);
                     QJsonArray page;
-                    // 250 conversations: the first page is full, the second is
-                    // the remainder, and there is nothing after that.
-                    for (int index = offset; index < qMin(offset + limit, 250); ++index) {
+                    // 650 conversations: three full pages of 200, then the
+                    // remainder, which is more than one answer can carry.
+                    for (int index = offset; index < qMin(offset + limit, 650); ++index) {
                         page.append(QJsonObject{{QStringLiteral("jid"), QStringLiteral("chat%1@lid").arg(index)},
                                                 {QStringLiteral("title"), QStringLiteral("Chat %1").arg(index)},
                                                 {QStringLiteral("last_message_at"), 5000 - index}});
@@ -446,22 +446,32 @@ int main(int argc, char **argv)
 
     // 6. The sidebar asks for the conversations after its first page, and a
     // refresh keeps them: a message arriving used to scroll the reader back to
-    // the first two hundred conversations.
-    const int listedBefore = client.chats().size();
-    client.loadMoreChats();
-    if (!waitFor([&] { return client.chats().size() > listedBefore; }))
-        return testFatal("the sidebar never asked for the conversations after its first page");
+    // the first two hundred conversations, and later cut a sidebar scrolled
+    // past five hundred back to five hundred, leaving the reader on nothing.
+    for (int page = 0; page < 3; ++page) {
+        const int listed = client.chats().size();
+        client.loadMoreChats();
+        if (!waitFor([&] { return client.chats().size() > listed; }))
+            return testFatal("the sidebar never asked for the conversations after its first page",
+                             QString::number(listed));
+    }
     const int listedAfterPaging = client.chats().size();
+    if (listedAfterPaging != 650)
+        return testFatal("the sidebar did not page through every conversation",
+                         QString::number(listedAfterPaging));
     chatLimits.clear();
     client.refreshChats();
+    if (!waitFor([&] { return chatLimits.size() >= 2; }))
+        return testFatal("the refresh never asked for the conversations after the first five hundred",
+                         QString::number(chatLimits.size()));
     settle(300);
-    if (client.chats().size() < listedAfterPaging)
-        return testFatal("a refresh threw away the conversations the sidebar had loaded",
+    if (client.chats().size() != listedAfterPaging)
+        return testFatal("a refresh changed how many conversations the sidebar had loaded",
                          QStringLiteral("%1 -> %2").arg(listedAfterPaging).arg(client.chats().size()));
-    if (chatLimits.isEmpty() || chatLimits.constFirst() < listedAfterPaging)
-        return testFatal("the refresh asked for fewer conversations than were loaded",
-                         chatLimits.isEmpty() ? QStringLiteral("nothing was asked")
-                                              : QString::number(chatLimits.constFirst()));
+    for (const int limit : std::as_const(chatLimits)) {
+        if (limit > 500)
+            return testFatal("the refresh asked for more than one answer carries", QString::number(limit));
+    }
 
     // 7. Coming back finds the conversation again by itself: anything that
     // arrived while the connection was down is missing until it does, and the
