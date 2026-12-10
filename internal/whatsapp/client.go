@@ -765,7 +765,10 @@ func (c *Client) SendMedia(ctx context.Context, req gateway.MediaRequest) (model
 			c.emit(gateway.Event{Name: "daemon.error", Data: map[string]string{"message": "store sent attachment: " + err.Error()}})
 		}
 	}
-	return c.withReplyPreview(ctx, model.Message{ID: string(resp.ID), ChatJID: chat.String(), SenderJID: c.selfJID(), Timestamp: resp.Timestamp.UnixMilli(), Kind: kind, Body: req.Caption, FromMe: true, Status: "sent", ReplyTo: req.ReplyTo, MediaMIME: mimeType, MediaName: filepath.Base(req.Path), MediaPath: localPath, MediaSize: stat.Size(), MediaDuration: duration, ForwardingScore: req.ForwardingScore, GIFPlayback: req.GIF}), nil
+	sent := model.Message{ID: string(resp.ID), ChatJID: chat.String(), SenderJID: c.selfJID(), Timestamp: resp.Timestamp.UnixMilli(), Kind: kind, Body: req.Caption, FromMe: true, Status: "sent", ReplyTo: req.ReplyTo, MediaMIME: mimeType, MediaName: filepath.Base(req.Path), MediaPath: localPath, MediaSize: stat.Size(), MediaDuration: duration, ForwardingScore: req.ForwardingScore, GIFPlayback: req.GIF}
+	// The still sent with a video is kept here too, as a received one is: the
+	// device that sent the video otherwise drew it as an empty box.
+	return c.withReplyPreview(ctx, c.withCachedThumbnail(sent, payload)), nil
 }
 
 // applyVideoPreview adds what a phone shows of a video before downloading it:

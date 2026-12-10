@@ -209,7 +209,26 @@ Item {
     readonly property string previewPath: {
         if ((modelData.kind === "image" || modelData.kind === "sticker") && modelData.media_path)
             return String(modelData.media_path)
+        if (videoPoster.path)
+            return String(videoPoster.path)
         return String(modelData.media_thumbnail || "")
+    }
+    // A stored video is drawn from a frame of its own file, the way the phone
+    // draws it. The still a message carries is 160 pixels at most, and one this
+    // device sent used to keep none. Only rows on screen ask for one.
+    property var videoPoster: ({})
+    readonly property bool videoPosterWanted: modelData.kind === "video" && !gifKind && hasMedia && inViewport
+    function requestVideoPoster() {
+        if (videoPosterWanted)
+            videoPoster = VideoPosters.poster(String(modelData.media_path))
+    }
+    onVideoPosterWantedChanged: requestVideoPoster()
+    Connections {
+        target: VideoPosters
+        function onReady(mediaPath) {
+            if (mediaPath === String(root.modelData.media_path || ""))
+                root.requestVideoPoster()
+        }
     }
     readonly property bool hasPreview: visualKind && previewPath !== ""
     readonly property bool previewIsThumbnail: hasPreview && previewPath !== String(modelData.media_path || "")
@@ -232,8 +251,8 @@ Item {
     readonly property real mediaWidth: Math.min(contentMaxWidth + 2 * mediaOutset,
         modelData.kind === "sticker" ? 160 : 328)
     readonly property real mediaDisplayHeight: {
-        const previewWidth = Number(modelData.preview_width || 0)
-        const previewHeight = Number(modelData.preview_height || 0)
+        const previewWidth = Number(modelData.preview_width || videoPoster.width || 0)
+        const previewHeight = Number(modelData.preview_height || videoPoster.height || 0)
         if (previewWidth <= 0 || previewHeight <= 0)
             return modelData.kind === "sticker" ? 160 : 170
         const natural = mediaWidth * (previewHeight / previewWidth)
@@ -662,11 +681,17 @@ Item {
                 ++root.stickerRevision
         }
     }
-    Component.onCompleted: fetchMediaIfNeeded()
+    Component.onCompleted: {
+        fetchMediaIfNeeded()
+        requestVideoPoster()
+    }
     onModelDataChanged: {
         if (actionMessageId !== "" && actionMessageId !== String(modelData.id || ""))
             releaseActions()
         fetchMediaIfNeeded()
+        // A reused row must not keep the poster of the message it showed before.
+        videoPoster = ({})
+        requestVideoPoster()
     }
 
     Rectangle {
@@ -1070,6 +1095,34 @@ Item {
                     width: 32; height: 20; radius: 4
                     color: "#99000000"
                     Label { anchors.centerIn: parent; text: "GIF"; color: "white"; font.pixelSize: 11; font.bold: true }
+                }
+
+                // WhatsApp marks a video with a camera and its length in the
+                // corner of the picture.
+                Rectangle {
+                    objectName: "videoDuration"
+                    visible: root.modelData.kind === "video" && !root.gifKind
+                        && Number(root.modelData.media_duration || 0) > 0
+                    anchors.left: parent.left; anchors.bottom: parent.bottom; anchors.margins: 8
+                    width: videoDurationRow.implicitWidth + 12; height: 20; radius: 4
+                    color: "#99000000"
+                    Row {
+                        id: videoDurationRow
+                        anchors.centerIn: parent
+                        spacing: 4
+                        TintedIcon {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 14; height: 14
+                            source: Qt.resolvedUrl("icons/video.svg")
+                            tint: "#FFFFFF"
+                        }
+                        Label {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: root.formatClock(Number(root.modelData.media_duration || 0) * 1000)
+                            color: "white"
+                            font.pixelSize: 11
+                        }
+                    }
                 }
 
                 Button {

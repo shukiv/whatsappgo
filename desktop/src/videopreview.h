@@ -24,6 +24,8 @@ struct Result {
     int seconds = 0;
     // The picture as it is watched, upright; empty when unknown.
     QSize size;
+    // That first frame at full size, upright; null when none was read.
+    QImage frame;
 };
 
 // The still a video message embeds: the frame scaled to fit 160 pixels on its
