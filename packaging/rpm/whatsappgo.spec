@@ -1,5 +1,5 @@
 Name:           whatsappgo
-Version:        0.1.19
+Version:        0.1.20
 Release:        1%{?dist}
 Summary:        Low-memory native WhatsApp client for Linux
 License:        GPL-3.0-or-later
@@ -46,6 +46,11 @@ install -Dm644 packaging/metainfo/org.whatsappgo.Desktop.metainfo.xml %{buildroo
 %{_metainfodir}/org.whatsappgo.Desktop.metainfo.xml
 
 %changelog
+* Thu Dec 10 2026 WhatsAppGo Contributors <maintainers@whatsappgo.org> - 0.1.20-1
+- Play GIFs by themselves in chats and in the GIF picker
+- Keep the chat list from going blank after a scroll-bar drag, and scroll it a fixed step per wheel notch
+- Draw videos from a frame of their own file, with their length, and keep the still of a sent video
+
 * Tue Dec 08 2026 WhatsAppGo Contributors <maintainers@whatsappgo.org> - 0.1.19-1
 - Build the AppImage on Ubuntu 24.04 so it starts on systems with glibc 2.39 or newer
 
