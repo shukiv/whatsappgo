@@ -165,7 +165,7 @@ on Windows or macOS is covered there too: the steps below are for Linux.
 - a compact desktop shell measured against the installed WhatsApp Web PWA,
   including 64 px navigation/header geometry, responsive filter overflow, and
   menus that reposition inside the window instead of being clipped
-- native system notifications with sender avatars and message sounds, independent of the tray; minimize-to-tray with
+- native system notifications with sender avatars and message sounds, independent of the tray; close-to-tray with
   late GNOME AppIndicator discovery, light/dark/system
   appearance, RTL text, selectable message text, clickable links, and
   accessible controls

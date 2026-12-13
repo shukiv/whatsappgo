@@ -987,14 +987,15 @@ int main(int argc, char *argv[])
             applicationWindow->requestActivate();
         };
         const auto updateToggleAction = [applicationWindow, trayToggleAction] {
-            trayToggleAction->setText(applicationWindow != nullptr && applicationWindow->isVisible()
+            trayToggleAction->setText(applicationWindow != nullptr
+                                              && TrayBehavior::isOnScreen(applicationWindow->visibility())
                                           ? QStringLiteral("Hide WhatsAppGo")
                                           : QStringLiteral("Open WhatsAppGo"));
         };
         QObject::connect(trayToggleAction, &QAction::triggered, &app, [applicationWindow, activateWindow, updateToggleAction] {
             if (applicationWindow == nullptr)
                 return;
-            if (applicationWindow->isVisible())
+            if (TrayBehavior::isOnScreen(applicationWindow->visibility()))
                 applicationWindow->hide();
             else
                 activateWindow();
@@ -1062,12 +1063,6 @@ int main(int argc, char *argv[])
                 activateWindow();
             trayAvailable = availableNow;
             app.setQuitOnLastWindowClosed(!TrayBehavior::shouldKeepRunning(trayAvailable));
-            if (TrayBehavior::shouldHideWindow(applicationWindow == nullptr
-                                                    ? QWindow::Hidden
-                                                    : applicationWindow->visibility(),
-                                                trayAvailable)) {
-                QTimer::singleShot(0, applicationWindow, &QWindow::hide);
-            }
             if (trayAppeared && QGuiApplication::platformName() == QLatin1String("xcb"))
                 makeTrayIcon();
             else if (trayIcon && !trayIcon->isVisible())
@@ -1077,12 +1072,10 @@ int main(int argc, char *argv[])
             // The menu is destroyed before the QML window at shutdown. Scope
             // this callback to its action, not QApplication, so destruction's
             // visibilityChanged cannot dereference an already-freed action.
-            QObject::connect(applicationWindow, &QWindow::visibilityChanged, trayToggleAction,
-                             [applicationWindow, updateToggleAction, &trayAvailable](QWindow::Visibility visibility) {
-                updateToggleAction();
-                if (TrayBehavior::shouldHideWindow(visibility, trayAvailable))
-                    QTimer::singleShot(0, applicationWindow, &QWindow::hide);
-            });
+            // A minimized window is left to the window manager: hiding it
+            // made GNOME re-minimize it on every show, so the tray could
+            // never bring it back.
+            QObject::connect(applicationWindow, &QWindow::visibilityChanged, trayToggleAction, updateToggleAction);
         }
         trayAvailabilityTimer.setInterval(1500);
         QObject::connect(&trayAvailabilityTimer, &QTimer::timeout, &trayAvailabilityTimer, syncTrayAvailability);

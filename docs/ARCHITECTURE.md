@@ -100,9 +100,11 @@ sometimes install `notification-daemon` without activating it; in that case the
 backend starts only a trusted system copy and waits for it to own the service.
 The desktop portal remains the fallback for sandboxed environments. Tray
 availability affects only window lifecycle: the desktop registers an icon
-eagerly, polls for a late tray host, and hides a minimized window only while
-that icon is actually available. This prevents losing the window on GNOME
-installations without an AppIndicator host.
+eagerly, polls for a late tray host, and keeps running after its window
+closes only while that icon is actually available. This prevents losing the
+window on GNOME installations without an AppIndicator host. A minimized window
+is left to the window manager: hiding it made GNOME minimize it again on every
+show, so the tray could never bring it back.
 
 Notification text is escaped for a server that advertises `body-markup`, and a
 refused notification is re-emitted as `notification.received` with `handled=0`
