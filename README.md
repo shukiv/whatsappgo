@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/whatsappgo-logo.svg" alt="WhatsAppGo logo" width="360">
+</p>
+
 # WhatsAppGo
 
 WhatsAppGo is an unofficial, native WhatsApp client for Linux, Windows, and

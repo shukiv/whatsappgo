@@ -15,7 +15,11 @@ use them; a rebuild does not replace an already running process.
 
 ## Changed
 
-- Nothing yet.
+- WhatsAppGo has a new logo: a laptop sending a chat bubble. The window, the
+  tray, the dock and the application menu use it, and the README shows it
+  with the name. The icon installed under `~/.local/share/icons` is replaced
+  the next time the app starts; some desktops show the new one only after the
+  next sign-in.
 
 ## Known issues
 
