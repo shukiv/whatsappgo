@@ -7,9 +7,9 @@
 
 namespace TrayBehavior {
 
-bool shouldHideWindow(QWindow::Visibility visibility, bool trayAvailable)
+bool isOnScreen(QWindow::Visibility visibility)
 {
-    return trayAvailable && visibility == QWindow::Minimized;
+    return visibility != QWindow::Hidden && visibility != QWindow::Minimized;
 }
 
 bool shouldKeepRunning(bool trayAvailable)

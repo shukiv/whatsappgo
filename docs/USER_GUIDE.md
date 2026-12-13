@@ -817,8 +817,10 @@ Long names are shortened in the header; hover over the header to read the full
 status. One-to-one chats keep the usual typing, recording and last-seen labels.
 Status-broadcast updates stay quiet unless enabled in **Notifications → Status**.
 
-With a tray available, minimizing or closing the window hides it and keeps notifications and
-the linked-device connection active. Use **Quit WhatsAppGo** in the tray menu to
+With a tray available, closing the window hides it and keeps notifications and
+the linked-device connection active. Minimizing works as in any other app: the
+window stays in the dock and the window switcher, and the tray's **Open
+WhatsAppGo** brings it back too. Use **Quit WhatsAppGo** in the tray menu to
 stop the application and its backend. Without a tray host, closing the window
 still quits normally. Neither action unlinks the device.
 

@@ -26,12 +26,12 @@ int badgePixelsInRow(const QIcon &icon, int size, int row, QRgb base)
 int main(int argc, char **argv)
 {
     QGuiApplication app(argc, argv);
-    const bool minimizesBehindAvailableTray =
-        TrayBehavior::shouldHideWindow(QWindow::Minimized, true);
-    const bool neverHidesWithoutTray =
-        !TrayBehavior::shouldHideWindow(QWindow::Minimized, false);
-    const bool normalWindowStaysVisible =
-        !TrayBehavior::shouldHideWindow(QWindow::Windowed, true);
+    // The tray offers Open for a minimized window, so a click brings it back
+    // instead of hiding it.
+    const bool minimizedIsNotOnScreen = !TrayBehavior::isOnScreen(QWindow::Minimized)
+        && !TrayBehavior::isOnScreen(QWindow::Hidden);
+    const bool shownWindowIsOnScreen = TrayBehavior::isOnScreen(QWindow::Windowed)
+        && TrayBehavior::isOnScreen(QWindow::Maximized) && TrayBehavior::isOnScreen(QWindow::FullScreen);
     const bool lifecycleMatchesAvailability =
         TrayBehavior::shouldKeepRunning(true) && !TrayBehavior::shouldKeepRunning(false);
 
@@ -53,8 +53,7 @@ int main(int argc, char **argv)
     const bool longerCountWidensBadge =
         badgePixelsInRow(many, 22, row, greenRgb) > badgePixelsInRow(three, 22, row, greenRgb);
 
-    return minimizesBehindAvailableTray && neverHidesWithoutTray
-            && normalWindowStaysVisible && lifecycleMatchesAvailability
+    return minimizedIsNotOnScreen && shownWindowIsOnScreen && lifecycleMatchesAvailability
             && nothingUnreadIsPlain && badgeAtEverySize && longerCountWidensBadge
         ? EXIT_SUCCESS
         : EXIT_FAILURE;
