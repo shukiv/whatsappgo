@@ -15,6 +15,12 @@
   <url type="bugtracker">https://github.com/shukiv/whatsappgo/issues</url>
   <provides><binary>whatsappgo</binary></provides>
   <releases>
+    <release version="0.1.21" date="2026-12-13">
+      <description>
+        <p>A minimized window comes back on GNOME: it stays in the dock and the window switcher, and the tray opens it again.</p>
+        <p>WhatsAppGo has a new logo.</p>
+      </description>
+    </release>
     <release version="0.1.20" date="2026-12-10">
       <description>
         <p>GIFs move by themselves in chats and in the GIF picker.</p>
