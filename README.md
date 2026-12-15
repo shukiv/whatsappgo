@@ -72,11 +72,14 @@ is worth running. On a system without FUSE, start it with
 `./WhatsAppGo-x86_64.AppImage --appimage-extract-and-run`.
 
 The same file holds a terminal client. `./WhatsAppGo-x86_64.AppImage --tui`
-opens it in place of the window. It talks to the background service the
-window starts, so the window has to be running on the same machine; the
-terminal client itself needs no display, so it also works over ssh into that
-machine. Anything else on the line goes to it, such as `--profile <name>` for
-another account.
+opens it in place of the window. It needs no display, so it also works over
+ssh and on a machine with no desktop at all. If the window is running on the
+same machine, the terminal client shares its background service; otherwise it
+starts one itself and stops it again when it quits. A profile with no phone
+linked yet opens on a linking screen: scan the QR code, which needs a terminal
+of about 70 by 43, or press `p` to get a code to type on the phone instead.
+Anything else on the line goes to the terminal client, such as
+`--profile <name>` for another account.
 
 The published binaries are **unsigned**: the checksum confirms that the download
 arrived intact, not who built it. Building from source avoids the question.

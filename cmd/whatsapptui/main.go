@@ -38,7 +38,10 @@ func run(profile, socket string) error {
 	if !validProfile.MatchString(profile) {
 		return fmt.Errorf("not a profile name: %q", profile)
 	}
-	if socket == "" {
+	// Only the profile's own socket is this program's to start a daemon for.
+	// One named with --socket belongs to whoever is meant to be listening on it.
+	named := socket != ""
+	if !named {
 		paths, err := config.ResolveProfile(profile)
 		if err != nil {
 			return err
@@ -51,7 +54,17 @@ func run(profile, socket string) error {
 
 	connection, err := dialDaemon(ctx, socket)
 	if err != nil {
-		return fmt.Errorf("connect to %s: %w (start WhatsAppGo, or pick another profile with --profile)", socket, err)
+		if named {
+			return fmt.Errorf("connect to %s: %w", socket, err)
+		}
+		// No window is running this profile, so the terminal runs it
+		// itself: over ssh, or on a machine with no desktop at all.
+		var started *startedDaemon
+		connection, started, err = startDaemon(ctx, profile, socket)
+		if err != nil {
+			return fmt.Errorf("start whatsappd for profile %q: %w", profile, err)
+		}
+		defer started.stop()
 	}
 	defer connection.Close()
 
