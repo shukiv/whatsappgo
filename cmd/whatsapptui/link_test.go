@@ -166,3 +166,26 @@ func TestLinkingEndsInTheConversations(t *testing.T) {
 		t.Fatalf("the conversations were not read after linking: %v", fake.calls(""))
 	}
 }
+
+// A phone code belongs to the exchange the QR codes started. When they run
+// out, WhatsApp drops the connection and the code stops working, so the
+// screen stops showing it and offers a new one.
+func TestAPhoneCodeThatStoppedWorkingIsTakenAway(t *testing.T) {
+	fake := newFakeDaemon().answer("pairing.phone", map[string]string{"code": "ABCD-EFGH"})
+	current := driveFake(t, fake, unlinked, press("p"), press("33612345678"), press("enter"),
+		eventMsg(rpc.Event{Event: "pairing.state", Data: map[string]any{"state": "timeout"}}))
+	view := current.View()
+	if strings.Contains(view, "ABCD-EFGH") || !strings.Contains(view, "Press p for a new one") {
+		t.Fatalf("a dead phone code is still shown:\n%s", view)
+	}
+}
+
+// A profile that already has a phone - started over ssh, with no window -
+// opens on its conversations and never asks to link again.
+func TestALinkedProfileNeverAsksToLink(t *testing.T) {
+	fake := newFakeDaemon()
+	current := driveFake(t, fake, statusMsg(status{LoggedIn: true, State: "connecting"}))
+	if current.linking() || len(fake.calls("pairing.start")) != 0 {
+		t.Fatalf("a linked profile was asked to link: %v", fake.calls(""))
+	}
+}
