@@ -1457,6 +1457,10 @@ void RpcClient::openChat(const QString &jid, const QString &title)
         emit statusPageRequested();
         return;
     }
+    // Which channels this account runs decides whether a channel gets a
+    // composer, and nothing may have loaded that list yet.
+    if (jid.endsWith(QStringLiteral("@newsletter")))
+        refreshChannels();
     const auto generation = ++m_chatOpenGeneration;
     m_deferredReadPage = false;
     m_openingMessages = true;
@@ -3153,6 +3157,19 @@ void RpcClient::sendMessage(const QString &text, const QString &replyTo, const Q
     setBusy(true);
     const auto sentProfile = m_profile;
     const auto chatJid = m_selectedChat.value(QStringLiteral("jid")).toString();
+    // A channel takes a post, which is text alone: no reply, no mentions and
+    // no preview. The daemon checks that this account runs the channel.
+    if (chatJid.endsWith(QStringLiteral("@newsletter"))) {
+        sendRequest(QStringLiteral("channel.post"),
+                    {{QStringLiteral("jid"), chatJid}, {QStringLiteral("text"), text}},
+                    [this, sentProfile, chatJid, text, replyTo](const QJsonValue &, const QJsonObject &error) {
+                        setBusy(false);
+                        emit textSendFinished(sentProfile, chatJid, text, replyTo, error.isEmpty());
+                        if (error.isEmpty())
+                            emit messageSent();
+                    });
+        return;
+    }
     QJsonObject params{
         {QStringLiteral("chat_jid"), m_selectedChat.value(QStringLiteral("jid")).toString()},
         {QStringLiteral("text"), mentions.isEmpty() ? text : mentionText},

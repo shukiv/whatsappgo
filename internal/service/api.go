@@ -82,6 +82,7 @@ var apiMethods = []MethodDescription{
 	method("group.join_link", "Join a group from its invite link", true, map[string]any{"link": "https://chat.whatsapp.com/CODE"}),
 	method("channel.follow", "Follow or leave a channel", true, map[string]any{"jid": "123@newsletter", "value": true}),
 	method("channel.mute", "Mute or unmute a channel", true, map[string]any{"jid": "123@newsletter", "value": true}),
+	method("channel.post", "Post text in a channel this account owns or administers", true, map[string]any{"jid": "123@newsletter", "text": "Hello"}),
 	method("status.post", "Publish a status update, as text or as a photo or video", true, map[string]any{"text": "Hello", "background": 0}),
 	method("privacy.get", "Read the account's privacy settings", false, map[string]any{}),
 	method("profile.get", "Read your WhatsApp name, About text and profile photo", false, map[string]any{}),

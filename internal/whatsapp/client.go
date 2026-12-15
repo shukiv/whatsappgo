@@ -91,6 +91,7 @@ type Client struct {
 	// them. A test has no server to ask.
 	fetchNewsletterMessages func(context.Context, types.JID, *whatsmeow.GetNewsletterMessagesParams) ([]*types.NewsletterMessage, error)
 	newsletterInfo          func(context.Context, types.JID) (*types.NewsletterMetadata, error)
+	sendChannelPost         func(context.Context, types.JID, *waE2E.Message) (whatsmeow.SendResponse, error)
 	joinedGroups            func(context.Context) ([]*types.GroupInfo, error)
 	groupInfo               func(context.Context, types.JID) (*types.GroupInfo, error)
 }
@@ -592,6 +593,7 @@ func (c *Client) ListChannels(ctx context.Context) ([]model.Channel, error) {
 		}
 		if item.ViewerMeta != nil {
 			channel.Muted = item.ViewerMeta.Mute == types.NewsletterMuteOn
+			channel.Role = string(item.ViewerMeta.Role)
 		}
 		result = append(result, channel)
 	}

@@ -32,13 +32,14 @@ covers it.
 
 - [ ] `calls.list` — List synchronized call records
 
-## channel (5)
+## channel (6)
 
 - [ ] `channel.create` — Create a channel
 - [ ] `channel.follow` — Follow or leave a channel
 - [ ] `channel.follow_link` — Follow a channel from its invite link
 - [ ] `channel.messages` — Read and store a channel's recent posts
 - [ ] `channel.mute` — Mute or unmute a channel
+- [ ] `channel.post` — Post text in a channel this account owns or administers
 
 ## channels (1)
 
@@ -234,5 +235,5 @@ covers it.
 - [ ] `update.download` — Download and check this platform's artifact for the newer release
 - [ ] `update.status` — Report the installed version and any newer release
 
-**119 methods in all.**
+**120 methods in all.**
 

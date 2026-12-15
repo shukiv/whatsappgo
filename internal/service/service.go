@@ -918,6 +918,32 @@ func (s *Service) handle(ctx context.Context, method string, raw json.RawMessage
 			return nil, errors.New("jid is required")
 		}
 		return s.gateway.ChannelMessages(ctx, p.JID, p.Count)
+	case "channel.post":
+		var p struct {
+			JID  string `json:"jid"`
+			Text string `json:"text"`
+		}
+		if err := decode(raw, &p); err != nil {
+			return nil, err
+		}
+		// A post goes only to a channel; message.send keeps refusing these
+		// addresses, so nothing that sends a message can reach one by mistake.
+		if !strings.HasSuffix(strings.TrimSpace(p.JID), "@newsletter") {
+			return nil, errors.New("jid must be a channel address such as 123@newsletter")
+		}
+		if strings.TrimSpace(p.Text) == "" {
+			return nil, errors.New("text is required")
+		}
+		msg, err := s.gateway.PostToChannel(ctx, p.JID, p.Text)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.store.UpsertMessage(ctx, msg, "", false); err != nil {
+			return nil, fmt.Errorf("save the post: %w", err)
+		}
+		s.events.Publish(events.Event{Name: "message.upsert", Data: msg})
+		s.playOutgoingSound()
+		return msg, nil
 	case "communities.list":
 		return s.gateway.ListCommunities(ctx)
 	case "messages.list":

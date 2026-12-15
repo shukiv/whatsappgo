@@ -238,3 +238,66 @@ func TestACommunityWhoseDetailsCannotBeReadIsStillListed(t *testing.T) {
 		t.Fatalf("the community is listed with nothing to identify it: %+v", got[0])
 	}
 }
+
+// Only a channel's owner or an admin may post in it. Anybody else is told so
+// before anything is sent, and the post never leaves this computer.
+func TestPostingInAChannelNeedsToRunIt(t *testing.T) {
+	jid := channelJID(t)
+	for role, allowed := range map[types.NewsletterRole]bool{
+		types.NewsletterRoleOwner:      true,
+		types.NewsletterRoleAdmin:      true,
+		types.NewsletterRoleSubscriber: false,
+		types.NewsletterRoleGuest:      false,
+		"":                             false,
+	} {
+		c := newConflictClient(t)
+		c.newsletterInfo = func(context.Context, types.JID) (*types.NewsletterMetadata, error) {
+			return &types.NewsletterMetadata{ID: jid, ViewerMeta: &types.NewsletterViewerMetadata{Role: role}}, nil
+		}
+		var sentTo types.JID
+		var sent *waE2E.Message
+		c.sendChannelPost = func(_ context.Context, to types.JID, message *waE2E.Message) (whatsmeow.SendResponse, error) {
+			sentTo, sent = to, message
+			return whatsmeow.SendResponse{ID: "POSTED1", Timestamp: time.Unix(1790000000, 0)}, nil
+		}
+		got, err := c.PostToChannel(context.Background(), jid.String(), "Opening hours change on Monday")
+		if !allowed {
+			if !errors.Is(err, errNotRunningChannel) || sent != nil {
+				t.Fatalf("role %q: posted (%v) or gave the wrong reason: %v", role, sent != nil, err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatalf("role %q: %v", role, err)
+		}
+		if sentTo != jid || sent.GetConversation() != "Opening hours change on Monday" {
+			t.Fatalf("role %q: sent %q to %s", role, sent.GetConversation(), sentTo)
+		}
+		// Described as the channel's own, the way a fetched post is, so that
+		// fetching it again replaces it.
+		if got.ID != "POSTED1" || got.ChatJID != jid.String() || got.SenderJID != jid.String() || got.FromMe || got.Body != "Opening hours change on Monday" {
+			t.Fatalf("role %q: the post was described as %#v", role, got)
+		}
+	}
+}
+
+// A post goes to a channel and nowhere else, and an empty one is not sent.
+func TestPostingRefusesAnythingButAChannel(t *testing.T) {
+	c := newConflictClient(t)
+	c.newsletterInfo = func(context.Context, types.JID) (*types.NewsletterMetadata, error) {
+		t.Fatal("asked WhatsApp about something that is not a channel")
+		return nil, nil
+	}
+	c.sendChannelPost = func(context.Context, types.JID, *waE2E.Message) (whatsmeow.SendResponse, error) {
+		t.Fatal("sent something that should have been refused")
+		return whatsmeow.SendResponse{}, nil
+	}
+	for _, target := range []string{"15551234567@s.whatsapp.net", "120363000000000000@g.us", "status@broadcast"} {
+		if _, err := c.PostToChannel(context.Background(), target, "hello"); err == nil {
+			t.Fatalf("posted to %s", target)
+		}
+	}
+	if _, err := c.PostToChannel(context.Background(), channelJID(t).String(), "  "); err == nil {
+		t.Fatal("posted an empty update")
+	}
+}
