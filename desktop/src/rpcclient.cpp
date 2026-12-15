@@ -3705,6 +3705,10 @@ void RpcClient::saveContact(const QString &phone, const QString &name)
 
 void RpcClient::setTyping(bool typing)
 {
+    // Nobody watches a channel being written in, and WhatsApp refuses to be
+    // told; the refusal would show as an error on every keystroke.
+    if (m_selectedChat.value(QStringLiteral("jid")).toString().endsWith(QStringLiteral("@newsletter")))
+        return;
     if (!m_selectedChat.isEmpty())
         sendRequest(QStringLiteral("chat.typing"), {{QStringLiteral("chat_jid"), m_selectedChat.value(QStringLiteral("jid")).toString()}, {QStringLiteral("typing"), typing}});
 }

@@ -708,7 +708,8 @@ ApplicationWindow {
     }
 
     function prepareClipboardPaste() {
-        if (mediaPreview.sending)
+        // A post in a channel is text alone, for now.
+        if (mediaPreview.sending || window.selectedIsChannel)
             return
         const imageUrl = backend.prepareClipboardImage()
         if (!imageUrl)
@@ -2533,6 +2534,9 @@ ApplicationWindow {
                                 deleteDialog.open()
                             }
                             onReplyRequested: (messageId, body) => {
+                                // A post answers nothing: the reply would be dropped.
+                                if (window.selectedIsChannel)
+                                    return
                                 window.replyTargetId = messageId
                                 window.replyPreview = body
                                 composer.forceActiveFocus()
@@ -3592,6 +3596,8 @@ ApplicationWindow {
                 window.jumpToMessage(message.id)
             } else if (action === "reply") {
                 chatMediaViewer.closePreview()
+                if (window.selectedIsChannel)
+                    return
                 window.replyTargetId = message.id
                 window.replyPreview = message.body || qsTr("Photo")
                 composer.forceActiveFocus()
@@ -5090,7 +5096,8 @@ ApplicationWindow {
         id: fileDropArea
         objectName: "fileDropArea"
         anchors.fill: parent
-        enabled: Boolean(backend.selectedChat.jid)
+        // Nothing can be sent to a channel but a text post.
+        enabled: Boolean(backend.selectedChat.jid) && !window.selectedIsChannel
 
         onEntered: drag => {
             if (!drag.hasUrls) {

@@ -797,6 +797,7 @@ int main(int argc, char *argv[])
     const auto ownedChannel = QStringLiteral("120363000000000002@newsletter");
     QJsonObject lastChannelPost;
     int channelMessageSends = 0;
+    int channelTypingReports = 0;
     if (searchResultsTest || composerDraftTest || messageScrollTest || bugReportTest
             || channelPostsTest || channelRowTest || archivedListTest || videoDownloadTest) {
         const auto stubPath = RpcClient::socketPathForProfile(initialProfile);
@@ -809,9 +810,9 @@ int main(int argc, char *argv[])
                                         .arg(stubPath, stubDaemon.errorString());
             return WHATSAPPGO_TEST_FAILURE();
         }
-        QObject::connect(&stubDaemon, &QLocalServer::newConnection, &app, [&stubDaemon, composerDraftTest, messageScrollTest, channelPostsTest, channelRowTest, archivedListTest, fixtureChannel, ownedChannel, &channelPostRequests, &rejectedDraftSends, &lastChannelPost, &channelMessageSends] {
+        QObject::connect(&stubDaemon, &QLocalServer::newConnection, &app, [&stubDaemon, composerDraftTest, messageScrollTest, channelPostsTest, channelRowTest, archivedListTest, fixtureChannel, ownedChannel, &channelPostRequests, &rejectedDraftSends, &lastChannelPost, &channelMessageSends, &channelTypingReports] {
             auto *socket = stubDaemon.nextPendingConnection();
-            QObject::connect(socket, &QLocalSocket::readyRead, socket, [socket, composerDraftTest, messageScrollTest, channelPostsTest, channelRowTest, archivedListTest, fixtureChannel, ownedChannel, &channelPostRequests, &rejectedDraftSends, &lastChannelPost, &channelMessageSends] {
+            QObject::connect(socket, &QLocalSocket::readyRead, socket, [socket, composerDraftTest, messageScrollTest, channelPostsTest, channelRowTest, archivedListTest, fixtureChannel, ownedChannel, &channelPostRequests, &rejectedDraftSends, &lastChannelPost, &channelMessageSends, &channelTypingReports] {
                 while (socket->canReadLine()) {
                     const auto request = QJsonDocument::fromJson(socket->readLine()).object();
                     const auto method = request.value(QStringLiteral("method")).toString();
@@ -901,6 +902,9 @@ int main(int argc, char *argv[])
                         } else if (method == QStringLiteral("message.send")
                                    && params.value(QStringLiteral("chat_jid")).toString().endsWith(QStringLiteral("@newsletter"))) {
                             ++channelMessageSends;
+                        } else if (method == QStringLiteral("chat.typing")
+                                   && params.value(QStringLiteral("chat_jid")).toString().endsWith(QStringLiteral("@newsletter"))) {
+                            ++channelTypingReports;
                         } else if (method == QStringLiteral("channel.messages")) {
                             if (params.value(QStringLiteral("jid")).toString() == fixtureChannel)
                                 ++channelPostRequests;
@@ -1931,6 +1935,15 @@ int main(int argc, char *argv[])
         if (!send->property("visible").toBool() || !QMetaObject::invokeMethod(send, "clicked"))
             return WHATSAPPGO_TEST_FAILURE();
         settle(500);
+        // Nothing but the text goes to a channel: no file can be dropped in,
+        // and no typing is reported.
+        auto *dropArea = applicationWindow->findChild<QObject *>(QStringLiteral("fileDropArea"));
+        if (dropArea == nullptr || dropArea->property("enabled").toBool())
+            return WHATSAPPGO_TEST_FAILURE();
+        if (channelTypingReports != 0) {
+            qWarning("typing was reported to a channel %d times", channelTypingReports);
+            return WHATSAPPGO_TEST_FAILURE();
+        }
         if (lastChannelPost.value(QStringLiteral("jid")).toString() != ownedChannel
                 || lastChannelPost.value(QStringLiteral("text")).toString() != QStringLiteral("Open on Monday from nine")
                 || channelMessageSends != 0) {
