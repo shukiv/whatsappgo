@@ -17,7 +17,14 @@ import (
 // TestMain gives every test an empty home folder of its own. Choosing a file
 // starts in the home folder, and a test that types into the wrong box would
 // otherwise walk the folders of whoever runs it.
+// standIn, when a test file sets it, lets this test binary stand in for
+// whatsappd. See start_test.go.
+var standIn func() int
+
 func TestMain(m *testing.M) {
+	if standIn != nil && os.Getenv("WHATSAPPTUI_TEST_DAEMON") != "" {
+		os.Exit(standIn())
+	}
 	home, err := os.MkdirTemp("", "whatsapptui-home-")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)

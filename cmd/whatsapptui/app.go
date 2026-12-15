@@ -117,6 +117,10 @@ type app struct {
 	// Whether the daemon failed to say how the account is, which turns the
 	// account's disc at the top of the list red.
 	statusFailed bool
+	// Whether the daemon has said how the account is at all, and how far
+	// linking a phone has got while it has none.
+	statusKnown bool
+	link        linkState
 
 	// The voice note playing, if one is.
 	playing playback
@@ -194,8 +198,30 @@ func (a *app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		a.width, a.height = msg.Width, msg.Height
 	case statusMsg:
+		wasLinking := a.linking()
 		a.status = status(msg)
-		a.statusFailed = false
+		a.statusKnown, a.statusFailed = true, false
+		// A profile with no phone shows the QR code straight away, as the
+		// window does; once linked, the conversations it now has are read.
+		if a.linking() && !a.link.asked {
+			a.link.asked = true
+			return a, a.startLinking()
+		}
+		if wasLinking && a.status.LoggedIn {
+			a.link = linkState{}
+			return a, tea.Batch(a.loadChats(), a.counts())
+		}
+	case linkStartedMsg:
+		if msg.err != nil {
+			a.link.asked = false
+			a.link.note = "WhatsApp gave no QR code: " + safeLine(msg.err.Error()) + ". Press c to try again."
+		}
+	case phoneCodeMsg:
+		if msg.err != nil {
+			a.link.note = "No code for that number: " + safeLine(msg.err.Error())
+		} else {
+			a.link.phone, a.link.note = msg.code, ""
+		}
 	case statusFailedMsg:
 		a.statusFailed = true
 		a.failure = safeLine(msg.err.Error())
@@ -287,6 +313,10 @@ func (a *app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyMsg:
 		return a, a.key(msg)
 	case tea.MouseMsg:
+		// The linking screen has nothing to click; its keys are on the footer.
+		if a.linking() {
+			return a, nil
+		}
 		return a, a.mouse(msg)
 	}
 	return a, nil
@@ -331,6 +361,9 @@ func (a *app) page(msg pageMsg) tea.Cmd {
 // announcement is what the daemon says happened, which is the same stream the
 // desktop client follows, so both windows answer to the same moment.
 func (a *app) announcement(evt rpc.Event) tea.Cmd {
+	if strings.HasPrefix(evt.Event, "pairing.") {
+		a.linkAnnouncement(evt)
+	}
 	switch evt.Event {
 	case "message.upsert":
 		var message model.Message
@@ -419,6 +452,9 @@ func (a *app) key(msg tea.KeyMsg) tea.Cmd {
 	// it rather than through what is behind it.
 	if a.prompt != nil {
 		return a.promptKey(msg)
+	}
+	if a.linking() {
+		return a.linkKey(msg)
 	}
 	if a.chooser != nil {
 		return a.chooserKey(msg)
@@ -557,10 +593,15 @@ func (a *app) layout() (listWidth, paneWidth, paneHeight int) {
 
 func (a *app) View() string {
 	listWidth, paneWidth, paneHeight := a.layout()
-	body := lipgloss.JoinHorizontal(lipgloss.Top,
-		stylePane.Width(listWidth).Height(paneHeight).Render(anchored(fitted(a.sidebar(listWidth, paneHeight), listWidth))),
-		lipgloss.NewStyle().Width(paneWidth).Height(paneHeight).Render(anchored(fitted(a.conversation(paneWidth, paneHeight), paneWidth))),
-	)
+	var body string
+	if a.linking() {
+		body = lipgloss.NewStyle().Width(a.width).Height(paneHeight).Render(anchored(fitted(a.linkingLines(a.width, paneHeight), a.width)))
+	} else {
+		body = lipgloss.JoinHorizontal(lipgloss.Top,
+			stylePane.Width(listWidth).Height(paneHeight).Render(anchored(fitted(a.sidebar(listWidth, paneHeight), listWidth))),
+			lipgloss.NewStyle().Width(paneWidth).Height(paneHeight).Render(anchored(fitted(a.conversation(paneWidth, paneHeight), paneWidth))),
+		)
+	}
 	// A line wider than the terminal is wrapped by the terminal, which pushes
 	// every row below it down and the title off the top.
 	return strings.Join([]string{
@@ -670,6 +711,9 @@ func (a *app) footer() string {
 	}
 	if a.prompt != nil {
 		return styleMuted.Render("enter accept · esc back")
+	}
+	if a.linking() {
+		return styleMuted.Render("p phone number · c QR code · q quit")
 	}
 	if a.chooser != nil {
 		if a.chooser.footer != "" {

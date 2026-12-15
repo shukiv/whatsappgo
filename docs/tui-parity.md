@@ -181,8 +181,8 @@ covers it.
 
 ## pairing (2)
 
-- [ ] `pairing.phone` — Request a phone pairing code
-- [ ] `pairing.start` — Start QR-code pairing
+- [x] `pairing.phone` — Request a phone pairing code
+- [x] `pairing.start` — Start QR-code pairing
 
 ## poll (3)
 
