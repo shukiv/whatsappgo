@@ -400,10 +400,22 @@ ApplicationWindow {
     }
     // The sidebar swaps the chat list for grouped results while a query is
     // live, which several rows below need to know about.
-    // Only a channel's owner may post to one, and the daemon refuses a send to
-    // this address. A composer that always fails is worse than none.
+    // Only the people who run a channel - its owner and its admins - may post
+    // in it. A composer that always fails is worse than none, so a channel
+    // this account only follows has none.
     readonly property bool selectedIsChannel:
         String(backend.selectedChat.jid || "").endsWith("@newsletter")
+    readonly property bool runsSelectedChannel: {
+        if (!selectedIsChannel)
+            return false
+        const jid = String(backend.selectedChat.jid || "")
+        const channels = backend.channels || []
+        for (let i = 0; i < channels.length; ++i) {
+            if (String(channels[i].jid || "") === jid)
+                return channels[i].role === "owner" || channels[i].role === "admin"
+        }
+        return false
+    }
     readonly property bool searching: String(backend.chatQuery || "").trim().length > 0
     function clearChatSearch() {
         searchField.clear()
@@ -795,7 +807,7 @@ ApplicationWindow {
     // A channel is read in the conversation view, because that is where a
     // message with a picture, a link preview or a reply already draws
     // correctly. Nothing else has to know it is a channel except the composer,
-    // which is not offered: only the people who own a channel may post to one.
+    // which is offered only in a channel this account runs.
     function openChannelConversation(jid, name) {
         if (String(jid || "") === "")
             return false
@@ -2829,7 +2841,7 @@ ApplicationWindow {
                 Rectangle {
                     objectName: "channelReadOnlyBar"
                     Layout.fillWidth: true
-                    visible: window.selectedIsChannel
+                    visible: window.selectedIsChannel && !window.runsSelectedChannel
                     implicitHeight: 56
                     color: "transparent"
                     Label {
@@ -2846,7 +2858,7 @@ ApplicationWindow {
                 Rectangle {
                     objectName: "composerBar"
                     Layout.fillWidth: true
-                    visible: !window.selectedIsChannel
+                    visible: !window.selectedIsChannel || window.runsSelectedChannel
                     implicitHeight: composerColumn.implicitHeight + 20
                     color: "transparent"
 
@@ -2996,6 +3008,8 @@ ApplicationWindow {
                                 ThemedToolButton {
                                     id: attachmentButton
                                     objectName: "attachmentButton"
+                                    // A post in a channel is text alone, for now.
+                                    visible: !window.selectedIsChannel
                                     Layout.minimumWidth: 36
                                     Layout.preferredWidth: 36
                                     Layout.maximumWidth: 36
@@ -3247,7 +3261,7 @@ ApplicationWindow {
                                     // Only with something written. A clock
                                     // beside an empty composer is a control
                                     // for a message that does not exist.
-                                    visible: composer.text.trim().length > 0
+                                    visible: composer.text.trim().length > 0 && !window.selectedIsChannel
                                     Layout.preferredWidth: 44
                                     Layout.preferredHeight: 44
                                     iconSource: Qt.resolvedUrl("icons/calendar.svg")
@@ -3266,6 +3280,9 @@ ApplicationWindow {
                                 ThemedToolButton {
                                     id: sendButton
                                     objectName: "messageSendButton"
+                                    // Empty, it records a voice note, which a
+                                    // channel post cannot be.
+                                    visible: !window.selectedIsChannel || composer.text.trim().length > 0
                                     Layout.preferredWidth: 44
                                     Layout.preferredHeight: 44
                                     iconSource: composer.text.trim().length > 0 ? Qt.resolvedUrl("icons/send.svg") : (window.recordingVoice ? Qt.resolvedUrl("icons/stop.svg") : Qt.resolvedUrl("icons/mic.svg"))

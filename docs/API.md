@@ -167,10 +167,17 @@ replying to the chat an event came from would publish a status update to your
 contacts rather than write to a person. Publish a status deliberately with
 `status.post`, which carries the audience.
 
-Channel addresses (`@newsletter`) are refused for the same reason. This client
-follows, mutes and creates channels - `channel.follow`, `channel.mute`,
-`channel.create`, `channel.follow_link` - but has no method for posting to one,
-so a send addressed to a channel was never going to reach anybody.
+Channel addresses (`@newsletter`) are refused for the same reason: a message to
+a channel is a post to everybody who follows it. Posting has a method of its
+own, `channel.post`, which takes the channel's `jid` and the `text` and works
+only in a channel this account owns or administers; for any other channel it
+answers "only the people who run this channel can post in it". `channels.list`
+says which those are: each channel carries this account's `role` in it, one of
+`owner`, `admin`, `subscriber` or `guest`. Posts are text only for now.
+
+```bash
+whatsappctl call channel.post '{"jid":"120363421242390117@newsletter","text":"Opening hours change on Monday"}'
+```
 
 Replying to a status is unaffected: address the reply to the person who posted
 it and name the status in `reply_chat_jid`.

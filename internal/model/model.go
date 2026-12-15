@@ -278,6 +278,9 @@ type Channel struct {
 	SubscriberCount int    `json:"subscriber_count,omitempty"`
 	Verified        bool   `json:"verified"`
 	Muted           bool   `json:"muted"`
+	// Role is this account's part in the channel: owner, admin, subscriber or
+	// guest. Only an owner or an admin can post in it.
+	Role string `json:"role,omitempty"`
 }
 
 type Community struct {

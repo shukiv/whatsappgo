@@ -792,6 +792,11 @@ int main(int argc, char *argv[])
     // were asked for. A channel that is never asked shows nothing.
     const auto fixtureChannel = QStringLiteral("120363421242390117@newsletter");
     int channelPostRequests = 0;
+    // A channel this account runs, which takes posts, and what was posted in
+    // it - and whether anything tried to send a message to a channel instead.
+    const auto ownedChannel = QStringLiteral("120363000000000002@newsletter");
+    QJsonObject lastChannelPost;
+    int channelMessageSends = 0;
     if (searchResultsTest || composerDraftTest || messageScrollTest || bugReportTest
             || channelPostsTest || channelRowTest || archivedListTest || videoDownloadTest) {
         const auto stubPath = RpcClient::socketPathForProfile(initialProfile);
@@ -804,9 +809,9 @@ int main(int argc, char *argv[])
                                         .arg(stubPath, stubDaemon.errorString());
             return WHATSAPPGO_TEST_FAILURE();
         }
-        QObject::connect(&stubDaemon, &QLocalServer::newConnection, &app, [&stubDaemon, composerDraftTest, messageScrollTest, channelPostsTest, channelRowTest, archivedListTest, fixtureChannel, &channelPostRequests, &rejectedDraftSends] {
+        QObject::connect(&stubDaemon, &QLocalServer::newConnection, &app, [&stubDaemon, composerDraftTest, messageScrollTest, channelPostsTest, channelRowTest, archivedListTest, fixtureChannel, ownedChannel, &channelPostRequests, &rejectedDraftSends, &lastChannelPost, &channelMessageSends] {
             auto *socket = stubDaemon.nextPendingConnection();
-            QObject::connect(socket, &QLocalSocket::readyRead, socket, [socket, composerDraftTest, messageScrollTest, channelPostsTest, channelRowTest, archivedListTest, fixtureChannel, &channelPostRequests, &rejectedDraftSends] {
+            QObject::connect(socket, &QLocalSocket::readyRead, socket, [socket, composerDraftTest, messageScrollTest, channelPostsTest, channelRowTest, archivedListTest, fixtureChannel, ownedChannel, &channelPostRequests, &rejectedDraftSends, &lastChannelPost, &channelMessageSends] {
                 while (socket->canReadLine()) {
                     const auto request = QJsonDocument::fromJson(socket->readLine()).object();
                     const auto method = request.value(QStringLiteral("method")).toString();
@@ -876,7 +881,26 @@ int main(int argc, char *argv[])
                                 {QStringLiteral("description"), QStringLiteral("Technology news")},
                                 {QStringLiteral("subscriber_count"), 1200},
                                 {QStringLiteral("verified"), false},
-                                {QStringLiteral("muted"), false}}};
+                                {QStringLiteral("muted"), false},
+                                {QStringLiteral("role"), QStringLiteral("subscriber")}},
+                                QJsonObject{
+                                {QStringLiteral("jid"), ownedChannel},
+                                {QStringLiteral("name"), QStringLiteral("Opening hours")},
+                                {QStringLiteral("verified"), false},
+                                {QStringLiteral("muted"), false},
+                                {QStringLiteral("role"), QStringLiteral("owner")}}};
+                        } else if (method == QStringLiteral("channel.post")) {
+                            lastChannelPost = params;
+                            result = QJsonObject{
+                                {QStringLiteral("id"), QStringLiteral("POSTED1")},
+                                {QStringLiteral("chat_jid"), params.value(QStringLiteral("jid"))},
+                                {QStringLiteral("sender_jid"), params.value(QStringLiteral("jid"))},
+                                {QStringLiteral("kind"), QStringLiteral("text")},
+                                {QStringLiteral("body"), params.value(QStringLiteral("text"))},
+                                {QStringLiteral("timestamp"), 1790000001000LL}};
+                        } else if (method == QStringLiteral("message.send")
+                                   && params.value(QStringLiteral("chat_jid")).toString().endsWith(QStringLiteral("@newsletter"))) {
+                            ++channelMessageSends;
                         } else if (method == QStringLiteral("channel.messages")) {
                             if (params.value(QStringLiteral("jid")).toString() == fixtureChannel)
                                 ++channelPostRequests;
@@ -1831,8 +1855,9 @@ int main(int argc, char *argv[])
             return WHATSAPPGO_TEST_FAILURE();
         }
         QCoreApplication::processEvents();
+        // The followed channel and the one this account runs.
         auto *list = qobject_cast<QQuickItem *>(harness->findChild<QObject *>(QStringLiteral("featureSectionList")));
-        if (list == nullptr || list->property("count").toInt() != 1)
+        if (list == nullptr || list->property("count").toInt() != 2)
             return WHATSAPPGO_TEST_FAILURE();
 
         // The row a reader clicks. It used to do nothing at all, which is what
@@ -1884,6 +1909,35 @@ int main(int argc, char *argv[])
             return WHATSAPPGO_TEST_FAILURE();
         if (composerBar->property("visible").toBool() || !readOnlyBar->property("visible").toBool())
             return WHATSAPPGO_TEST_FAILURE();
+
+        // A channel this account runs has a composer for text, and what is
+        // written in it goes out as a post, not as a message.
+        if (!QMetaObject::invokeMethod(applicationWindow, "openChannelConversation", Q_RETURN_ARG(QVariant, opened),
+                                       Q_ARG(QVariant, ownedChannel), Q_ARG(QVariant, QStringLiteral("Opening hours")))
+                || !opened.toBool())
+            return WHATSAPPGO_TEST_FAILURE();
+        settle(500);
+        if (!composerBar->property("visible").toBool() || readOnlyBar->property("visible").toBool()) {
+            qWarning("an owned channel has no composer");
+            return WHATSAPPGO_TEST_FAILURE();
+        }
+        auto *attach = applicationWindow->findChild<QObject *>(QStringLiteral("attachmentButton"));
+        auto *composerText = applicationWindow->findChild<QObject *>(QStringLiteral("messageComposer"));
+        auto *send = applicationWindow->findChild<QObject *>(QStringLiteral("messageSendButton"));
+        if (attach == nullptr || composerText == nullptr || send == nullptr || attach->property("visible").toBool())
+            return WHATSAPPGO_TEST_FAILURE();
+        composerText->setProperty("text", QStringLiteral("Open on Monday from nine"));
+        settle(100);
+        if (!send->property("visible").toBool() || !QMetaObject::invokeMethod(send, "clicked"))
+            return WHATSAPPGO_TEST_FAILURE();
+        settle(500);
+        if (lastChannelPost.value(QStringLiteral("jid")).toString() != ownedChannel
+                || lastChannelPost.value(QStringLiteral("text")).toString() != QStringLiteral("Open on Monday from nine")
+                || channelMessageSends != 0) {
+            qWarning().noquote() << "post:" << QJsonDocument(lastChannelPost).toJson(QJsonDocument::Compact)
+                                 << "message sends to a channel:" << channelMessageSends;
+            return WHATSAPPGO_TEST_FAILURE();
+        }
 
         // And an ordinary conversation still has one.
         QMetaObject::invokeMethod(&backend, "openChat", Q_ARG(QString, QStringLiteral("972500000000@s.whatsapp.net")),

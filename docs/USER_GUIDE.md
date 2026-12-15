@@ -651,6 +651,9 @@ Disappearing timers likewise do not expire WhatsAppGo's locally retained history
   Placing voice/video calls is not supported.
 - **Statuses:** synchronized status messages available to the linked device.
 - **Channels:** followed WhatsApp newsletters/channels exposed by the protocol.
+  A channel opens in the conversation view. In a channel you own or
+  administer, the message box posts to it: text only for now, with no
+  attachments, replies or scheduling. Other channels can only be read.
 - **Communities:** communities inferred from joined group metadata.
 - **Profile:** account information and local appearance/settings controls.
 
