@@ -135,9 +135,16 @@ func (a *app) linkAnnouncement(evt rpc.Event) {
 		}
 		eventData(evt, &said)
 		a.link.qr = ""
-		if said.State == "timeout" {
+		switch {
+		case a.link.phone != "":
+			// The exchange the phone code belongs to is the one that ended:
+			// when the QR codes run out WhatsApp drops the connection, and
+			// the code goes with it.
+			a.link.phone = ""
+			a.link.note = "The phone code stopped working before it was typed. Press p for a new one."
+		case said.State == "timeout":
 			a.link.note = "The QR code expired. Press c for a new one."
-		} else {
+		default:
 			a.link.note = "Linking stopped (" + safeLine(said.State) + "). Press c to start again."
 		}
 	case "pairing.error":
