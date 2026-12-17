@@ -35,6 +35,15 @@ func disc(letters string, colour lipgloss.TerminalColor, base lipgloss.Style) st
 	letters = ansi.Truncate(letters, room, "")
 	left := (room - ansi.StringWidth(letters)) / 2
 	right := room - ansi.StringWidth(letters) - left
+	if plain {
+		// A square of the dots' colour, as tall on screen as it is wide,
+		// with the initials in its middle.
+		square := lipgloss.NewStyle().Background(colour).Foreground(colourBadgeText)
+		blank := square.Render(strings.Repeat(" ", discWidth))
+		return strings.Join([]string{blank,
+			square.Render(strings.Repeat(" ", left+1)) + square.Bold(true).Render(letters) + square.Render(strings.Repeat(" ", right+1)),
+			blank}, "\n")
+	}
 	middle := base.Render(strings.Repeat(" ", left)) + base.Bold(true).Render(letters) + base.Render(strings.Repeat(" ", right))
 	return strings.Join([]string{
 		dots.Render("⢀⣴⣶⣶⣦⡀"),

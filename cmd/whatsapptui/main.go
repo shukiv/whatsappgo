@@ -72,6 +72,7 @@ func run(profile, socket string) error {
 	// terminal is asked once, before the program takes the screen over: its
 	// answer arrives on the same input as the keys.
 	lipgloss.HasDarkBackground()
+	plain = plainTerminal(os.Getenv)
 
 	// The mouse is read as well as the keys: a click on a conversation, a
 	// message or an item of a list does what the keys would do with it.
