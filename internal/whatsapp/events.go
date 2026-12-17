@@ -91,14 +91,19 @@ func (c *Client) handleEvent(raw any) {
 	case *waEvents.LoggedOut:
 		// WhatsApp gives a reason code and nothing more. A device removed
 		// from the phone arrives as a plain 401 whatever the cause.
-		c.recordAccount("logged out by WhatsApp: account=%s reason=%s on_connect=%v", c.Status().UserJID, evt.Reason, evt.OnConnect)
+		account := c.Status()
+		reason := "WhatsApp logged this device out (" + evt.Reason.String() + ")"
+		c.recordAccount("logged out by WhatsApp: account=%s reason=%s on_connect=%v", account.UserJID, evt.Reason, evt.OnConnect)
 		c.setStatus(func(s *model.ConnectionStatus) {
 			s.State = "logged_out"
 			s.Connected = false
 			s.LoggedIn = false
 			s.UserJID = ""
-			s.LastError = "WhatsApp logged this device out (" + evt.Reason.String() + ")"
+			s.LastError = reason
 		})
+		// Said aloud, because otherwise nobody learns of it until they next
+		// open this profile and find its link page.
+		c.deliverAlert("", "WhatsApp logged out "+accountName(account), reason+". Open WhatsAppGo to link it again.", false)
 	case *waEvents.PairSuccess:
 		c.recordAccount("linked: account=%s", evt.ID)
 		c.setStatus(func(s *model.ConnectionStatus) {
@@ -1891,6 +1896,19 @@ func extensionForMIME(m string) string {
 	return ""
 }
 func mimeExtensions(m string) ([]string, error) { return mime.ExtensionsByType(m) }
+
+// accountName is how a logout notification names the account: its own name,
+// else its phone number.
+func accountName(status model.ConnectionStatus) string {
+	if name := strings.TrimSpace(status.UserName); name != "" {
+		return name
+	}
+	if jid, err := types.ParseJID(status.UserJID); err == nil && jid.User != "" {
+		return "+" + jid.User
+	}
+	return "this profile"
+}
+
 func displayJID(jid string) string {
 	if i := strings.IndexByte(jid, '@'); i > 0 {
 		return jid[:i]

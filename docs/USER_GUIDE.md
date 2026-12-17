@@ -139,7 +139,8 @@ application's linked-device flow.
 ### After WhatsApp logs the device out
 
 When WhatsApp logs this device out, or it is removed from the phone's
-**Linked devices**, the account shows the linking page again. Link it with a
+**Linked devices**, a desktop notification says so, with WhatsApp's reason,
+and the account shows the linking page again. Link it with a
 new QR code or phone code; there is no need to restart WhatsAppGo. Your
 messages stay on this computer.
 
