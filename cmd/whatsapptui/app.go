@@ -93,8 +93,8 @@ type app struct {
 	recentEmoji []string
 	// The folder the last file was chosen from, where the next choosing
 	// starts.
-	lastFolder  string
-	composing   bool
+	lastFolder string
+	composing  bool
 	// onlyAdmins is a group where only admins send and this account is not
 	// one of them: it has no message box, as WhatsApp refuses what is sent.
 	onlyAdmins  bool
@@ -751,6 +751,9 @@ func (a *app) footer() string {
 		open := "o open"
 		if message, ok := a.selectedMessage(); ok && message.Kind == "audio" {
 			open = pick(a.playing.id == message.ID && a.playing.command != nil, "o stop", "o play")
+		}
+		if a.onlyAdmins {
+			return styleMuted.Render(open + " · x react · ? keys · q quit")
 		}
 		return styleMuted.Render("i write · " + open + " · a attach · r answer · x react · ? keys · q quit")
 	}

@@ -99,9 +99,7 @@ func (c *Client) GroupInfo(ctx context.Context, chatJID string) (model.GroupInfo
 	result.CanEditInfo = c.canEditGroupInfo(info)
 	result.Permissions = groupPermissionValues(info)
 	result.CanEditPermissions = canEditGroupPermissions(info, c.wa.Store.GetJID(), c.wa.Store.GetLID())
-	// Not canEditGroupPermissions: that refuses a community's announcement
-	// group, whose admins can still send there.
-	result.CanSend = !info.IsAnnounce || result.CanManage
+	result.CanSend = canSendInGroup(info, c.wa.Store.GetJID(), c.wa.Store.GetLID())
 	return result, nil
 }
 
