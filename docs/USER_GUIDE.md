@@ -136,6 +136,16 @@ Enter an international phone number using digits only, without `+`, spaces, or
 the domestic leading zero. Enter the resulting code in the official phone
 application's linked-device flow.
 
+### After WhatsApp logs the device out
+
+When WhatsApp logs this device out, or it is removed from the phone's
+**Linked devices**, the account shows the linking page again. Link it with a
+new QR code or phone code; there is no need to restart WhatsAppGo. Your
+messages stay on this computer.
+
+Each profile keeps a short record of when it was linked and logged out, with
+the reason code WhatsApp gave, in `account.log` in the profile's data folder.
+
 ## Multiple accounts
 
 Use the **+** button beside the account tabs, enter a local profile name, and
