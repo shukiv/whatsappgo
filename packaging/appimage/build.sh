@@ -107,4 +107,13 @@ install -Dm644 "${gtk_theme}" "${appdir}/usr/plugins/platformthemes/libqgtk3.so"
 export QML_SOURCES_PATHS="${project_root}/desktop/qml"
 export EXTRA_PLATFORM_PLUGINS="libqwayland-egl.so;libqwayland-generic.so"
 export LDAI_OUTPUT="${project_root}/build/WhatsAppGo-${tool_arch}.AppImage"
+# AppImage managers such as Gear Lever read the version from the desktop file
+# and find updates from the information embedded in the image, which points
+# at the .zsync file published beside it in the latest release. The window's
+# own updater asks GitHub by the AppImage's exact name and is not affected.
+export LDAI_VERSION="${version#v}"
+export LDAI_UPDATE_INFORMATION="gh-releases-zsync|shukiv|whatsappgo|latest|WhatsAppGo-${tool_arch}.AppImage.zsync"
 "${linuxdeploy}" --appdir "${appdir}" --desktop-file "${project_root}/packaging/applications/org.whatsappgo.Desktop.desktop" --plugin qt --output appimage
+# appimagetool writes the .zsync into the directory it was run from, not
+# beside the AppImage. The release uploads the two from build/ together.
+mv -f "${project_root}/WhatsAppGo-${tool_arch}.AppImage.zsync" "${project_root}/build/"

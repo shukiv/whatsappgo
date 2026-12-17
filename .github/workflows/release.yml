@@ -78,7 +78,9 @@ jobs:
           need=$(find squashfs-root -type f -exec objdump -T {} + 2>/dev/null | grep -o 'GLIBC_2\.[0-9]*' | sort -uV | tail -1)
           echo "newest glibc symbol needed: ${need:-none}"
           [ "$(printf '%s\nGLIBC_2.39\n' "$need" | sort -V | tail -1)" = GLIBC_2.39 ]
-      - run: gh release upload "${{ needs.draft.outputs.tag }}" build/WhatsAppGo-*.AppImage --clobber
+      # The .zsync is what AppImage managers such as Gear Lever look for: the
+      # update information inside the AppImage names it in the latest release.
+      - run: gh release upload "${{ needs.draft.outputs.tag }}" build/WhatsAppGo-*.AppImage build/WhatsAppGo-*.AppImage.zsync --clobber
         env:
           GH_TOKEN: ${{ github.token }}
 

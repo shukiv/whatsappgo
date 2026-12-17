@@ -17,6 +17,9 @@ use them; a rebuild does not replace an already running process.
   TWin drew as boxes, which pushed every row out of place, and draws each
   conversation's round picture as a coloured square with its initials, since
   neither has the braille dots of the round one. Other terminals are unchanged.
+- The Linux AppImage tells AppImage managers such as Gear Lever its version,
+  and where to find updates: the latest GitHub release, which now also carries
+  a `.zsync` file beside the AppImage (GitHub issue #38).
 
 ## Changed
 
