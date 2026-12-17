@@ -193,7 +193,7 @@ func chatPreview(chat model.Chat) string {
 		return "No messages yet"
 	}
 	if text == "Audio" && chat.LastMessageDuration > 0 {
-		text = "🎤 " + runtimeOf(chat.LastMessageDuration)
+		text = picture("🎤 ", "voice ") + runtimeOf(chat.LastMessageDuration)
 	}
 	if who := previewSender(chat); who != "" {
 		text = who + ": " + text

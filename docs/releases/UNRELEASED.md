@@ -12,11 +12,13 @@ use them; a rebuild does not replace an already running process.
   can send messages." in its place, and a reply, a dropped file or a pasted
   image cannot start one there. The box comes back if the group's admins let
   everybody send again.
-- The terminal client draws correctly in TWin and on the Linux console (GitHub
-  issue #40). There it leaves out the invisible direction marks that an older
-  TWin drew as boxes, which pushed every row out of place, and draws each
+- The terminal client is meant to draw correctly in TWin and on the Linux
+  console (GitHub issue #40). There it leaves out the invisible direction marks
+  that TWin showed as boxes, with the rows out of place, draws each
   conversation's round picture as a coloured square with its initials, since
-  neither has the braille dots of the round one. Other terminals are unchanged.
+  neither has the braille dots of the round one, and puts words in place of
+  the pictures on the message bar, in voice note previews and in the file
+  browser. Other terminals are unchanged. It has not been tried in TWin itself.
 - The Linux AppImage tells AppImage managers such as Gear Lever its version,
   and where to find updates: the latest GitHub release, which now also carries
   a `.zsync` file beside the AppImage (GitHub issue #38).

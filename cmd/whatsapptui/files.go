@@ -64,7 +64,7 @@ func (a *app) browse(how browsing, dir, from string) tea.Cmd {
 	}
 	items := []choice{{label: "Type a path…", run: func() tea.Cmd { return a.typePath(how, dir) }}}
 	if up != nil {
-		items = append(items, choice{label: "📁 ..", run: up})
+		items = append(items, choice{label: picture("📁 ", "+ ") + "..", run: up})
 	}
 	cursor := len(items)
 	var files []choice
@@ -87,7 +87,7 @@ func (a *app) browse(how browsing, dir, from string) tea.Cmd {
 			if name == from {
 				cursor = len(items)
 			}
-			items = append(items, choice{label: "📁 " + shown + "/", run: func() tea.Cmd {
+			items = append(items, choice{label: picture("📁 ", "+ ") + shown + "/", run: func() tea.Cmd {
 				return a.openFolder(how, dir, path)
 			}})
 			continue
@@ -95,7 +95,7 @@ func (a *app) browse(how browsing, dir, from string) tea.Cmd {
 		if len(how.kinds) > 0 && !how.all && !slices.Contains(how.kinds, strings.ToLower(filepath.Ext(name))) {
 			continue
 		}
-		label := "📄 " + shown
+		label := picture("📄 ", "  ") + shown
 		if about, err := entry.Info(); err == nil && about.Size() > 0 {
 			label += "  " + humanSize(about.Size())
 		}

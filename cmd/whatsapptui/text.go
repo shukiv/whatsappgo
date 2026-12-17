@@ -29,16 +29,26 @@ func fitted(block string, width int) string {
 
 // plain is a terminal that draws few characters beyond ASCII and lays out
 // none of the text itself: TWin, which sets TWDISPLAY for what runs in it, and
-// the Linux console. TWin before December 2026 draws the mark as a box and
-// gives it a cell, which pushes every row past the edge, and neither has the
-// braille dots of the discs in its font. With no reordering to hold off, the
-// window draws there without the marks, and the discs as plain squares.
+// the Linux console. In the TWin of GitHub issue #40 every mark came out as a
+// box, with the rows out of place, and neither font there nor the console's
+// has the braille dots of the discs or the pictures the window draws. With no
+// reordering to hold off, the window draws there without the marks, the discs
+// as plain squares, and words for its pictures.
 var plain bool
 
 // plainTerminal says whether the environment the window runs in is such a
 // terminal.
 func plainTerminal(getenv func(string) string) bool {
 	return getenv("TWDISPLAY") != "" || getenv("TERM") == "linux"
+}
+
+// picture is a picture the window draws itself, or in a plain terminal the
+// words that stand for it.
+func picture(drawn, words string) string {
+	if plain {
+		return words
+	}
+	return drawn
 }
 
 // anchored puts the mark at both ends of every line of a block.
