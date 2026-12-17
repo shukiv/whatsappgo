@@ -259,7 +259,8 @@ func TestAGroupWhereOnlyAdminsSendHasNoMessageBox(t *testing.T) {
 		t.Fatal("the keyboard is in a message box that cannot send")
 	}
 	view := current.View()
-	if !strings.Contains(view, "Only admins can send messages.") || strings.Contains(view, "Type a message") {
+	if !strings.Contains(view, "Only admins can send messages.") || strings.Contains(view, "Type a message") ||
+		strings.Contains(view, "i write") || strings.Contains(view, "a attach") {
 		t.Fatalf("the window does not say why there is no box:\n%s", view)
 	}
 	if current.replyTo != "" || current.chooser != nil || current.picker != nil {

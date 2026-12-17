@@ -2533,6 +2533,9 @@ ApplicationWindow {
                             chatAvatarSource: Theme.fileUrl(backend.selectedChat.avatar_path)
                             ownTitle: backend.status.user_name || ""
                             onEditRequested: (messageId, body) => {
+                                // A change is sent like a message, and refused like one.
+                                if (window.groupAdminsOnly)
+                                    return
                                 editDialog.messageId = messageId
                                 editField.text = body
                                 editDialog.open()

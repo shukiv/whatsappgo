@@ -40,6 +40,19 @@ func canEditGroupPermissions(info *types.GroupInfo, selfPN, selfLID types.JID) b
 	if info == nil || info.Suspended || info.IsParent || info.IsDefaultSubGroup {
 		return false
 	}
+	return selfIsGroupAdmin(info, selfPN, selfLID)
+}
+
+// canSendInGroup is false where only admins send and this account is not
+// one of them. A community's announcement group is such a group, and its
+// admins can send there, so unlike canEditGroupPermissions it refuses none.
+func canSendInGroup(info *types.GroupInfo, selfPN, selfLID types.JID) bool {
+	return info == nil || !info.IsAnnounce || selfIsGroupAdmin(info, selfPN, selfLID)
+}
+
+// selfIsGroupAdmin finds this account among the group's admins by any of
+// the addresses WhatsApp lists a participant under.
+func selfIsGroupAdmin(info *types.GroupInfo, selfPN, selfLID types.JID) bool {
 	for _, p := range info.Participants {
 		if !p.IsAdmin && !p.IsSuperAdmin {
 			continue
