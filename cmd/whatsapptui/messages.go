@@ -72,7 +72,9 @@ func (a *app) openChat(chat model.Chat) tea.Cmd {
 	a.replyTo, a.editing = "", ""
 	a.input.SetValue("")
 	a.focus = paneConversation
-	return tea.Batch(stopped, a.loadPage(chat.JID, a.generation, 0, "", pageSize, pageOpen))
+	a.onlyAdmins = false
+	return tea.Batch(stopped, a.loadPage(chat.JID, a.generation, 0, "", pageSize, pageOpen),
+		a.askSending(chat.JID, a.generation))
 }
 
 // loadPage asks for one page of a conversation. The generation it was asked in

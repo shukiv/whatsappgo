@@ -453,8 +453,10 @@ for the installed version.
 
 `group.info` returns `jid`, `name`, `description`, `created_at` (Unix milliseconds,
 zero if unknown), `creator`, `participant_count`, `participants`, `is_member`,
-`can_add`, `can_invite`, `can_manage`, `can_edit_info`, `can_edit_permissions`, and
-`permissions`. Each member has `jid`, `aliases`, `name`,
+`can_add`, `can_invite`, `can_manage`, `can_edit_info`, `can_edit_permissions`,
+`can_send`, and `permissions`. `can_send` is false in a group where only admins
+send messages and this account is not an admin; WhatsApp refuses a message sent
+there, so clients offer no message box. Each member has `jid`, `aliases`, `name`,
 `phone` (without `+`) and `avatar_path` when available, `is_self`, `is_admin`,
 and `is_owner`. LID and phone aliases refer to the same person. An uncached avatar
 can be requested using `chat.avatar`; group info does not download every photo.

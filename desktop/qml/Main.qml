@@ -416,6 +416,15 @@ ApplicationWindow {
         }
         return false
     }
+    // WhatsApp refuses a message from anybody but an admin in a group where
+    // only admins send, so nobody else gets a message box there either. Until
+    // the group's settings arrive the box stays.
+    readonly property bool groupAdminsOnly: {
+        const jid = String(backend.selectedChat.jid || "")
+        const info = backend.groupInfo || {}
+        return jid.endsWith("@g.us") && String(info.jid || "") === jid && info.can_send === false
+    }
+    readonly property bool canWriteHere: (!selectedIsChannel || runsSelectedChannel) && !groupAdminsOnly
     readonly property bool searching: String(backend.chatQuery || "").trim().length > 0
     function clearChatSearch() {
         searchField.clear()
@@ -709,7 +718,7 @@ ApplicationWindow {
 
     function prepareClipboardPaste() {
         // A post in a channel is text alone, for now.
-        if (mediaPreview.sending || window.selectedIsChannel)
+        if (mediaPreview.sending || window.selectedIsChannel || window.groupAdminsOnly)
             return
         const imageUrl = backend.prepareClipboardImage()
         if (!imageUrl)
@@ -2535,7 +2544,7 @@ ApplicationWindow {
                             }
                             onReplyRequested: (messageId, body) => {
                                 // A post answers nothing: the reply would be dropped.
-                                if (window.selectedIsChannel)
+                                if (window.selectedIsChannel || window.groupAdminsOnly)
                                     return
                                 window.replyTargetId = messageId
                                 window.replyPreview = body
@@ -2843,15 +2852,16 @@ ApplicationWindow {
                 }
 
                 Rectangle {
-                    objectName: "channelReadOnlyBar"
+                    objectName: "readOnlyBar"
                     Layout.fillWidth: true
-                    visible: window.selectedIsChannel && !window.runsSelectedChannel
+                    visible: !window.canWriteHere
                     implicitHeight: 56
                     color: "transparent"
                     Label {
                         anchors.centerIn: parent
                         width: parent.width - 48
-                        text: qsTr("Only the people who run this channel can post in it.")
+                        text: window.groupAdminsOnly ? qsTr("Only admins can send messages.")
+                                                     : qsTr("Only the people who run this channel can post in it.")
                         color: Theme.textMuted
                         font.pixelSize: 13
                         horizontalAlignment: Text.AlignHCenter
@@ -2862,7 +2872,7 @@ ApplicationWindow {
                 Rectangle {
                     objectName: "composerBar"
                     Layout.fillWidth: true
-                    visible: !window.selectedIsChannel || window.runsSelectedChannel
+                    visible: window.canWriteHere
                     implicitHeight: composerColumn.implicitHeight + 20
                     color: "transparent"
 
@@ -3596,7 +3606,7 @@ ApplicationWindow {
                 window.jumpToMessage(message.id)
             } else if (action === "reply") {
                 chatMediaViewer.closePreview()
-                if (window.selectedIsChannel)
+                if (window.selectedIsChannel || window.groupAdminsOnly)
                     return
                 window.replyTargetId = message.id
                 window.replyPreview = message.body || qsTr("Photo")
@@ -5096,8 +5106,9 @@ ApplicationWindow {
         id: fileDropArea
         objectName: "fileDropArea"
         anchors.fill: parent
-        // Nothing can be sent to a channel but a text post.
-        enabled: Boolean(backend.selectedChat.jid) && !window.selectedIsChannel
+        // Nothing can be sent to a channel but a text post, nor to a group
+        // where only admins send.
+        enabled: Boolean(backend.selectedChat.jid) && !window.selectedIsChannel && !window.groupAdminsOnly
 
         onEntered: drag => {
             if (!drag.hasUrls) {

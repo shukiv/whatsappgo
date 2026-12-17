@@ -1500,6 +1500,9 @@ void RpcClient::openChat(const QString &jid, const QString &title)
         sendRequest(QStringLiteral("contact.presence.subscribe"), {{QStringLiteral("chat_jid"), jid}},
                     {}, OnFailure::StayQuiet);
     refreshChatInfo();
+    // Whether this account may send here at all: a group where only admins
+    // send has no message box for anybody else.
+    refreshGroupInfo();
     // Show the local page without waiting for remote history synchronisation.
     sendRequest(QStringLiteral("messages.list"),
                 {{QStringLiteral("chat_jid"), jid}, {QStringLiteral("before"), 0}, {QStringLiteral("limit"), 50}},

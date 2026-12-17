@@ -33,6 +33,9 @@ func newComposer() textinput.Model {
 // the sidebar leaves the cursor in the message box, ready to answer.
 func (a *app) enterComposer() tea.Cmd {
 	a.focus = paneConversation
+	if a.onlyAdmins {
+		return nil
+	}
 	a.composing = true
 	return a.input.Focus()
 }
@@ -96,6 +99,45 @@ func (a *app) reportTyping(typing bool) tea.Cmd {
 	return a.quiet("chat.typing", map[string]any{"chat_jid": a.open.JID, "typing": typing})
 }
 
+// sendingMsg is whether this account may send in a group: not where only
+// the group's admins send and it is not one of them.
+type sendingMsg struct {
+	generation int
+	chat       string
+	canSend    bool
+}
+
+// askSending asks the daemon whether this account may send in a group. Any
+// other conversation, and a group whose answer does not come, keeps its box.
+func (a *app) askSending(chat string, generation int) tea.Cmd {
+	if !strings.HasSuffix(chat, "@g.us") {
+		return nil
+	}
+	return func() tea.Msg {
+		var info struct {
+			CanSend *bool `json:"can_send"`
+		}
+		if err := a.daemon.call(a.ctx, "group.info", map[string]any{"chat_jid": chat}, &info); err != nil || info.CanSend == nil {
+			return nil
+		}
+		return sendingMsg{generation: generation, chat: chat, canSend: *info.CanSend}
+	}
+}
+
+// sending takes the answer for the conversation it was asked for. A group
+// where only admins send loses its box; what was written in it stays, for
+// when the group lets everybody send again.
+func (a *app) sending(msg sendingMsg) tea.Cmd {
+	if msg.generation != a.generation || msg.chat != a.open.JID {
+		return nil
+	}
+	a.onlyAdmins = !msg.canSend
+	if !a.onlyAdmins || !a.composing {
+		return nil
+	}
+	return a.leaveComposer()
+}
+
 // send is enter in the message box: a new message, an answer to one, or a
 // change to one already sent.
 func (a *app) send() tea.Cmd {
@@ -140,7 +182,7 @@ func (a *app) send() tea.Cmd {
 // replyToSelected starts an answer to the message the keyboard is on.
 func (a *app) replyToSelected() tea.Cmd {
 	message, ok := a.selectedMessage()
-	if !ok || message.Revoked {
+	if !ok || message.Revoked || a.onlyAdmins {
 		return nil
 	}
 	a.replyTo, a.editing = message.ID, ""
@@ -151,7 +193,7 @@ func (a *app) replyToSelected() tea.Cmd {
 // can be changed, and not one that has been deleted.
 func (a *app) editSelected() tea.Cmd {
 	message, ok := a.selectedMessage()
-	if !ok || !message.FromMe || message.Revoked {
+	if !ok || !message.FromMe || message.Revoked || a.onlyAdmins {
 		return nil
 	}
 	a.editing, a.replyTo = message.ID, ""
@@ -163,6 +205,10 @@ func (a *app) editSelected() tea.Cmd {
 // composerLines are the rows at the foot of the conversation: what the message
 // will answer or change, and the box itself.
 func (a *app) composerLines(width int) []string {
+	if a.onlyAdmins {
+		said := styleMuted.Render(fitLine("Only admins can send messages.", width))
+		return []string{"", lipgloss.PlaceHorizontal(width, lipgloss.Center, said), ""}
+	}
 	lines := make([]string, 0, 3)
 	if a.preview.Title != "" || a.preview.URL != "" {
 		shown := safeLine(a.preview.Title)

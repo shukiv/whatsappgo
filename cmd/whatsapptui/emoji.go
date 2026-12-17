@@ -70,7 +70,7 @@ func emojiCell(glyph string) string {
 // openEmoji opens the panel on the ones used lately, or on the first group
 // when none has been used yet.
 func (a *app) openEmoji() tea.Cmd {
-	if a.open.JID == "" {
+	if a.open.JID == "" || a.onlyAdmins {
 		return nil
 	}
 	search := textinput.New()

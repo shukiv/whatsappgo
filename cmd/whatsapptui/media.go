@@ -312,7 +312,7 @@ func (a *app) openAvatar(chat model.Chat) tea.Cmd {
 // desktop client's attach menu, item for item and in its order. What the
 // desktop client cannot do yet, it says so here too.
 func (a *app) attachMenu() tea.Cmd {
-	if a.open.JID == "" {
+	if a.open.JID == "" || a.onlyAdmins {
 		return nil
 	}
 	notYet := func(what string) func() tea.Cmd {
