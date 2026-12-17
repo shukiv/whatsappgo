@@ -12,6 +12,11 @@ use them; a rebuild does not replace an already running process.
   can send messages." in its place, and a reply, a dropped file or a pasted
   image cannot start one there. The box comes back if the group's admins let
   everybody send again.
+- The terminal client draws correctly in TWin and on the Linux console (GitHub
+  issue #40). There it leaves out the invisible direction marks that an older
+  TWin drew as boxes, which pushed every row out of place, and draws each
+  conversation's round picture as a coloured square with its initials, since
+  neither has the braille dots of the round one. Other terminals are unchanged.
 
 ## Changed
 

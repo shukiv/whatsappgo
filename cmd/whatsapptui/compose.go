@@ -249,9 +249,14 @@ func (a *app) composerBar(width int) []string {
 	for row := range rows {
 		left, middle, right := spread(bar, barLeft), spread(bar, room), spread(bar, barRight)
 		if row == 1 {
-			left = bar.Render(" 📎 🙂 ")
+			// The same columns where the font has no pictures.
+			buttons, arrow := " 📎 🙂 ", " ➤"
+			if plain {
+				buttons, arrow = " +  :) ", " >"
+			}
+			left = bar.Render(buttons)
 			if strings.TrimSpace(a.input.Value()) != "" {
-				right = bar.Foreground(colourBrand).Bold(true).Render(" ➤") + spread(bar, barRight-2)
+				right = bar.Foreground(colourBrand).Bold(true).Render(arrow) + spread(bar, barRight-2)
 			}
 		}
 		if at := row - top; at >= 0 && at < len(words) {

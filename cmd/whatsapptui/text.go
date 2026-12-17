@@ -27,8 +27,25 @@ func fitted(block string, width int) string {
 	return strings.Join(lines, "\n")
 }
 
+// plain is a terminal that draws few characters beyond ASCII and lays out
+// none of the text itself: TWin, which sets TWDISPLAY for what runs in it, and
+// the Linux console. TWin before December 2026 draws the mark as a box and
+// gives it a cell, which pushes every row past the edge, and neither has the
+// braille dots of the discs in its font. With no reordering to hold off, the
+// window draws there without the marks, and the discs as plain squares.
+var plain bool
+
+// plainTerminal says whether the environment the window runs in is such a
+// terminal.
+func plainTerminal(getenv func(string) string) bool {
+	return getenv("TWDISPLAY") != "" || getenv("TERM") == "linux"
+}
+
 // anchored puts the mark at both ends of every line of a block.
 func anchored(block string) string {
+	if plain {
+		return block
+	}
 	lines := strings.Split(block, "\n")
 	for at, line := range lines {
 		lines[at] = lrm + line + lrm
