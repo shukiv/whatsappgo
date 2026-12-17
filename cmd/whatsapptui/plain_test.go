@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/shukiv/whatsappgo/internal/model"
 )
 
 // drawsBeyondPlain is the first character in a view that a plain terminal
@@ -12,7 +14,7 @@ import (
 // bar.
 func drawsBeyondPlain(view string) rune {
 	for _, r := range view {
-		if r == '\u200e' || (r >= 0x2800 && r <= 0x28ff) || r == '📎' || r == '🙂' || r == '➤' {
+		if r == '\u200e' || (r >= 0x2800 && r <= 0x28ff) || r == '📎' || r == '🙂' || r == '➤' || r == '🎤' {
 			return r
 		}
 	}
@@ -26,7 +28,9 @@ func drawsBeyondPlain(view string) rune {
 // discs keep their initials.
 func TestAPlainTerminalGetsNoMarksNorBraille(t *testing.T) {
 	fake := newFakeDaemon().answer("messages.list", aliceMessages())
-	current := driveFake(t, fake, aliceChat(), press("enter"), typed("hi"))
+	chats := chatsMsg([]model.Chat{{JID: alice, Title: "Alice Example", UnreadCount: 2},
+		{JID: "972500000003@s.whatsapp.net", Title: "Bob Example", LastMessagePreview: "Audio", LastMessageDuration: 42}})
+	current := driveFake(t, fake, chats, press("enter"), typed("hi"))
 	if drawsBeyondPlain(current.View()) == 0 {
 		t.Fatal("an ordinary terminal lost its marks or discs, so this test checks nothing")
 	}
@@ -42,7 +46,8 @@ func TestAPlainTerminalGetsNoMarksNorBraille(t *testing.T) {
 			t.Fatalf("row %d is %d cells in a terminal %d wide:\n%s", at, cells, current.width, view)
 		}
 	}
-	if !strings.Contains(ansi.Strip(view), " AE ") || !strings.Contains(ansi.Strip(view), " +  :) ") {
+	if !strings.Contains(ansi.Strip(view), " AE ") || !strings.Contains(ansi.Strip(view), " +  :) ") ||
+		!strings.Contains(ansi.Strip(view), "voice 0:42") {
 		t.Fatalf("the disc lost its initials or the bar its buttons:\n%s", view)
 	}
 }
