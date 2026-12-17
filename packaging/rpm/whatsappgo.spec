@@ -1,5 +1,5 @@
 Name:           whatsappgo
-Version:        0.1.22
+Version:        0.1.23
 Release:        1%{?dist}
 Summary:        Low-memory native WhatsApp client for Linux
 License:        GPL-3.0-or-later
@@ -46,6 +46,11 @@ install -Dm644 packaging/metainfo/org.whatsappgo.Desktop.metainfo.xml %{buildroo
 %{_metainfodir}/org.whatsappgo.Desktop.metainfo.xml
 
 %changelog
+* Wed Dec 16 2026 WhatsAppGo Contributors <maintainers@whatsappgo.org> - 0.1.23-1
+- Offer no message box in a group where only admins send, to anybody else
+- Draw the terminal client in TWin and on the Linux console without boxes
+- Give the AppImage its version and update information for AppImage managers
+
 * Tue Dec 15 2026 WhatsAppGo Contributors <maintainers@whatsappgo.org> - 0.1.22-1
 - Let the terminal client start its own background service and link a phone
 - Post text in a channel this account owns or administers

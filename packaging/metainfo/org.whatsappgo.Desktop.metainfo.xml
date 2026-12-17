@@ -15,6 +15,13 @@
   <url type="bugtracker">https://github.com/shukiv/whatsappgo/issues</url>
   <provides><binary>whatsappgo</binary></provides>
   <releases>
+    <release version="0.1.23" date="2026-12-16">
+      <description>
+        <p>A group where only admins send messages offers no message box to anybody else, whose messages WhatsApp refused.</p>
+        <p>The terminal client draws cleanly in TWin and on the Linux console.</p>
+        <p>The AppImage tells AppImage managers such as Gear Lever its version and where to find updates.</p>
+      </description>
+    </release>
     <release version="0.1.22" date="2026-12-15">
       <description>
         <p>The terminal client works without the window, also over ssh, and can link a phone with a QR code or a code to type.</p>
