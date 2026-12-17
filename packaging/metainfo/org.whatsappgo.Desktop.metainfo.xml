@@ -15,6 +15,12 @@
   <url type="bugtracker">https://github.com/shukiv/whatsappgo/issues</url>
   <provides><binary>whatsappgo</binary></provides>
   <releases>
+    <release version="0.1.24" date="2026-12-17">
+      <description>
+        <p>A profile that WhatsApp logged out can be linked again at once, without restarting.</p>
+        <p>A desktop notification says when WhatsApp logs a profile out, with the reason WhatsApp gave.</p>
+      </description>
+    </release>
     <release version="0.1.23" date="2026-12-16">
       <description>
         <p>A group where only admins send messages offers no message box to anybody else, whose messages WhatsApp refused.</p>
