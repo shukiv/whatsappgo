@@ -16,6 +16,7 @@ import (
 	"go.mau.fi/whatsmeow/types"
 	waEvents "go.mau.fi/whatsmeow/types/events"
 
+	"github.com/shukiv/whatsappgo/internal/gateway"
 	"github.com/shukiv/whatsappgo/internal/mediastore"
 	"github.com/shukiv/whatsappgo/internal/store"
 )
@@ -23,7 +24,7 @@ import (
 // loggedOutClient is a daemon's client right after WhatsApp logged its device
 // out: the event has arrived and whatsmeow has deleted the device, as it does
 // on every logout.
-func loggedOutClient(t *testing.T) *Client {
+func loggedOutClient(t *testing.T) (*Client, *[]map[string]string) {
 	t.Helper()
 	ctx := context.Background()
 	dir := t.TempDir()
@@ -62,11 +63,17 @@ func loggedOutClient(t *testing.T) *Client {
 	}
 	c.status.LoggedIn = true
 	c.status.UserJID = device.ID.String()
+	var alerts []map[string]string
+	c.Subscribe(func(event gateway.Event) {
+		if event.Name == "notification.received" {
+			alerts = append(alerts, event.Data.(map[string]string))
+		}
+	})
 	c.handleEvent(&waEvents.LoggedOut{Reason: waEvents.ConnectFailureLoggedOut})
 	if err := device.Delete(ctx); err != nil {
 		t.Fatal(err)
 	}
-	return c
+	return c, &alerts
 }
 
 func TestALoggedOutProfileCanBeLinkedAgain(t *testing.T) {
@@ -78,7 +85,7 @@ func TestALoggedOutProfileCanBeLinkedAgain(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			c := loggedOutClient(t)
+			c, _ := loggedOutClient(t)
 			deleted := c.wa
 			err := pair(c)
 			if errors.Is(err, waStore.ErrDeviceDeleted) {
@@ -95,13 +102,17 @@ func TestALoggedOutProfileCanBeLinkedAgain(t *testing.T) {
 }
 
 func TestALogoutIsWrittenDown(t *testing.T) {
-	c := loggedOutClient(t)
+	c, alerts := loggedOutClient(t)
 	status := c.Status()
 	if status.State != "logged_out" || status.LoggedIn || !strings.Contains(status.LastError, "401") {
 		t.Fatalf("status = %+v", status)
 	}
 	if err := c.Connect(context.Background()); err == nil || c.Status().State != "logged_out" {
 		t.Fatalf("connecting a logged-out profile: %v, then %+v", err, c.Status())
+	}
+	if len(*alerts) != 1 || (*alerts)[0]["title"] != "WhatsApp logged out +15550001111" ||
+		!strings.Contains((*alerts)[0]["body"], "401: logged out from another device") {
+		t.Fatalf("logout notifications = %v", *alerts)
 	}
 	data, err := os.ReadFile(c.accountLog)
 	if err != nil {
