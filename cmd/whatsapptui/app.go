@@ -95,6 +95,9 @@ type app struct {
 	// starts.
 	lastFolder  string
 	composing   bool
+	// onlyAdmins is a group where only admins send and this account is not
+	// one of them: it has no message box, as WhatsApp refuses what is sent.
+	onlyAdmins  bool
 	replyTo     string
 	editing     string
 	typing      bool
@@ -234,6 +237,8 @@ func (a *app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.failure = safeLine(msg.err.Error())
 	case pageMsg:
 		return a, a.page(msg)
+	case sendingMsg:
+		return a, a.sending(msg)
 	case oneMessageMsg:
 		if msg.generation == a.generation && msg.chat == a.open.JID && msg.message.ID != "" {
 			a.upsert(msg.message)
@@ -410,6 +415,14 @@ func (a *app) announcement(evt rpc.Event) tea.Cmd {
 		}
 	case "chat.updated", "chat.deleted", "chat.cleared", "directory.synced", "labels.updated":
 		return a.loadChats()
+	case "group.updated":
+		// Its admins may have changed who can send in it.
+		var about struct {
+			JID string `json:"jid"`
+		}
+		if eventData(evt, &about) && about.JID == a.open.JID && a.open.JID != "" {
+			return a.askSending(a.open.JID, a.generation)
+		}
 	case "history.synced":
 		var synced struct {
 			ChatJIDs []string `json:"chat_jids"`
@@ -698,6 +711,10 @@ func (a *app) conversation(width, height int) string {
 		a.hits = append(a.hits, nothing)
 	}
 	for at := range box {
+		if a.onlyAdmins {
+			a.hits = append(a.hits, nothing)
+			continue
+		}
 		a.hits = append(a.hits, hit{message: -1, item: -1, composer: true, bar: at >= len(box)-composerHeight})
 	}
 	return strings.Join(append(rows, box...), "\n")

@@ -15,6 +15,9 @@ type GroupInfo struct {
 	CanManage          bool          `json:"can_manage"`
 	CanEditInfo        bool          `json:"can_edit_info"`
 	CanEditPermissions bool          `json:"can_edit_permissions"`
+	// CanSend is false where only admins may send and this account is not
+	// one of them. WhatsApp refuses anything else sent there.
+	CanSend bool `json:"can_send"`
 	// Missing keys mean the server did not supply a known setting value.
 	Permissions map[string]bool `json:"permissions,omitempty"`
 }

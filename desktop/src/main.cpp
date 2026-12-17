@@ -404,7 +404,7 @@ int main(int argc, char *argv[])
     parser.addOption(interactiveMethodsTestOption);
     QCommandLineOption scheduleSendTestOption(QStringLiteral("schedule-send-test"), QStringLiteral("Verify the moment a scheduled message is given"));
     parser.addOption(scheduleSendTestOption);
-    QCommandLineOption channelPostsTestOption(QStringLiteral("channel-posts-test"), QStringLiteral("Verify a followed channel opens onto its posts and offers no composer"));
+    QCommandLineOption channelPostsTestOption(QStringLiteral("channel-posts-test"), QStringLiteral("Verify a followed channel opens onto its posts and offers no composer, nor does a group where only admins send"));
     parser.addOption(channelPostsTestOption);
     QCommandLineOption voiceSeekTestOption(QStringLiteral("voice-seek-test"), QStringLiteral("Verify moving through a recording that is not playing survives the decoder"));
     parser.addOption(voiceSeekTestOption);
@@ -905,6 +905,12 @@ int main(int argc, char *argv[])
                         } else if (method == QStringLiteral("chat.typing")
                                    && params.value(QStringLiteral("chat_jid")).toString().endsWith(QStringLiteral("@newsletter"))) {
                             ++channelTypingReports;
+                        } else if (method == QStringLiteral("group.info")) {
+                            // One group where only admins send, and this
+                            // account is not one of them; every other lets it.
+                            const auto asked = params.value(QStringLiteral("chat_jid")).toString();
+                            result = QJsonObject{{QStringLiteral("jid"), asked},
+                                                 {QStringLiteral("can_send"), asked != QStringLiteral("120363000000000003@g.us")}};
                         } else if (method == QStringLiteral("channel.messages")) {
                             if (params.value(QStringLiteral("jid")).toString() == fixtureChannel)
                                 ++channelPostRequests;
@@ -1908,7 +1914,7 @@ int main(int argc, char *argv[])
         // Only the people who run a channel may post in it. A composer here
         // would fail on every send.
         auto *composerBar = applicationWindow->findChild<QObject *>(QStringLiteral("composerBar"));
-        auto *readOnlyBar = applicationWindow->findChild<QObject *>(QStringLiteral("channelReadOnlyBar"));
+        auto *readOnlyBar = applicationWindow->findChild<QObject *>(QStringLiteral("readOnlyBar"));
         if (composerBar == nullptr || readOnlyBar == nullptr)
             return WHATSAPPGO_TEST_FAILURE();
         if (composerBar->property("visible").toBool() || !readOnlyBar->property("visible").toBool())
@@ -1951,6 +1957,29 @@ int main(int argc, char *argv[])
                                  << "message sends to a channel:" << channelMessageSends;
             return WHATSAPPGO_TEST_FAILURE();
         }
+
+        // WhatsApp refuses a message from anybody but an admin in a group
+        // where only admins send, so there is no box to write one in there,
+        // nor a file to drop, and the window says why.
+        QMetaObject::invokeMethod(&backend, "openChat", Q_ARG(QString, QStringLiteral("120363000000000003@g.us")),
+                                  Q_ARG(QString, QStringLiteral("Announcements")));
+        settle(300);
+        auto *readOnlyItem = qobject_cast<QQuickItem *>(readOnlyBar);
+        const auto said = readOnlyItem != nullptr && !readOnlyItem->childItems().isEmpty()
+            ? readOnlyItem->childItems().first()->property("text").toString() : QString();
+        if (composerBar->property("visible").toBool() || !readOnlyBar->property("visible").toBool()
+                || said != QStringLiteral("Only admins can send messages.") || dropArea->property("enabled").toBool()) {
+            qWarning().noquote() << "admins-only group: composer" << composerBar->property("visible").toBool()
+                                 << "bar" << readOnlyBar->property("visible").toBool() << "says" << said;
+            return WHATSAPPGO_TEST_FAILURE();
+        }
+        // A group anybody may write in keeps its box.
+        QMetaObject::invokeMethod(&backend, "openChat", Q_ARG(QString, QStringLiteral("120363000000000004@g.us")),
+                                  Q_ARG(QString, QStringLiteral("Friends")));
+        settle(300);
+        if (!composerBar->property("visible").toBool() || readOnlyBar->property("visible").toBool()
+                || !dropArea->property("enabled").toBool())
+            return WHATSAPPGO_TEST_FAILURE();
 
         // And an ordinary conversation still has one.
         QMetaObject::invokeMethod(&backend, "openChat", Q_ARG(QString, QStringLiteral("972500000000@s.whatsapp.net")),

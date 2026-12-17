@@ -236,3 +236,44 @@ func TestQIsALetterWhileWriting(t *testing.T) {
 		t.Fatal("q in the conversation list did not quit")
 	}
 }
+
+// In a group where only admins send, WhatsApp refuses a message from anybody
+// else with an error, so there is no box to write one in, and the window says
+// why. Nothing typed, answered, attached or picked reaches the daemon. When
+// the group lets everybody send again, the box is back.
+func TestAGroupWhereOnlyAdminsSendHasNoMessageBox(t *testing.T) {
+	const group = "120363000000000003@g.us"
+	fake := newFakeDaemon().
+		answer("messages.list", model.MessagePage{Messages: []model.Message{
+			{ID: "g1", ChatJID: group, SenderJID: alice, SenderName: "Alice Example",
+				Timestamp: noon, Kind: "text", Body: "the meeting moved"},
+		}}).
+		answer("group.info", model.GroupInfo{JID: group, CanSend: false}, model.GroupInfo{JID: group, CanSend: true})
+
+	current := driveFake(t, fake, chatsMsg([]model.Chat{{JID: group, Title: "Announcements", IsGroup: true}}),
+		press("enter"), press("i"), press("r"), press("a"), press(":"), press("enter"))
+	if asked := fake.only(t, "group.info"); asked.text("chat_jid") != group {
+		t.Fatalf("asked about %v", asked.params)
+	}
+	if current.composing {
+		t.Fatal("the keyboard is in a message box that cannot send")
+	}
+	view := current.View()
+	if !strings.Contains(view, "Only admins can send messages.") || strings.Contains(view, "Type a message") {
+		t.Fatalf("the window does not say why there is no box:\n%s", view)
+	}
+	if current.replyTo != "" || current.chooser != nil || current.picker != nil {
+		t.Fatalf("something to send was started: answering %q, menu %v, picker %v",
+			current.replyTo, current.chooser != nil, current.picker != nil)
+	}
+	for _, method := range []string{"message.send", "message.send_media", "chat.typing"} {
+		if said := fake.calls(method); len(said) != 0 {
+			t.Fatalf("%s reached the daemon: %v", method, said)
+		}
+	}
+
+	current = pump(t, current, eventMsg(event("group.updated", map[string]any{"jid": group})), press("i"))
+	if !current.composing || strings.Contains(current.View(), "Only admins can send messages.") {
+		t.Fatalf("the box did not come back once everybody may send:\n%s", current.View())
+	}
+}

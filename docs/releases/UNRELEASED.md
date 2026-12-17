@@ -6,7 +6,12 @@ use them; a rebuild does not replace an already running process.
 
 ## Fixed
 
-- Nothing yet.
+- A group where only admins send messages no longer offers its message box to
+  everybody else, whose messages WhatsApp refused with "server returned error
+  420" (GitHub issue #39). The window and the terminal client say "Only admins
+  can send messages." in its place, and a reply, a dropped file or a pasted
+  image cannot start one there. The box comes back if the group's admins let
+  everybody send again.
 
 ## Changed
 
