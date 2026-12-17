@@ -89,14 +89,24 @@ func (c *Client) handleEvent(raw any) {
 	case *waEvents.ClientOutdated:
 		go c.handleClientOutdated()
 	case *waEvents.LoggedOut:
+		// WhatsApp gives a reason code and nothing more. A device removed
+		// from the phone arrives as a plain 401 whatever the cause.
+		c.recordAccount("logged out by WhatsApp: account=%s reason=%s on_connect=%v", c.Status().UserJID, evt.Reason, evt.OnConnect)
 		c.setStatus(func(s *model.ConnectionStatus) {
 			s.State = "logged_out"
 			s.Connected = false
 			s.LoggedIn = false
 			s.UserJID = ""
+			s.LastError = "WhatsApp logged this device out (" + evt.Reason.String() + ")"
 		})
 	case *waEvents.PairSuccess:
-		c.setStatus(func(s *model.ConnectionStatus) { s.State = "paired"; s.LoggedIn = true; s.UserJID = evt.ID.String() })
+		c.recordAccount("linked: account=%s", evt.ID)
+		c.setStatus(func(s *model.ConnectionStatus) {
+			s.State = "paired"
+			s.LoggedIn = true
+			s.UserJID = evt.ID.String()
+			s.LastError = ""
+		})
 	case *waEvents.Message:
 		c.handleMessage(evt)
 	case *waEvents.UndecryptableMessage:

@@ -390,14 +390,14 @@ The sticker fields are display metadata, not upload paths accepted from a peer.
 | Method | Parameters | Result/action |
 | --- | --- | --- |
 | `rpc.discover` | `{}` | API metadata |
-| `status.get` | `{}` | Connection status |
+| `status.get` | `{}` | Connection status. After WhatsApp logs the device out, `state` is `logged_out` and `last_error` carries WhatsApp's reason code, until the profile is linked again |
 | `bugreport.environment` | `{}` | Safe environment `fields`, `rendered` text, fixed `program: "whatsappgo"`, intake `endpoint`, public `public_url`, and `authenticated_available` (local key present and readable, not server-validated) |
 | `bugreport.submit` | `subject`, `body` | Submit to Jabali Bugs Intake and return `{ "url": "..." }`; requires a daemon-side intake key. See [bug reporting](BUG_REPORTING.md) |
 | `update.status` | `{}` | The installed version, any newer release, and whether this build can install one |
 | `update.check` | `{}` | Ask GitHub now instead of waiting for the next three-hourly look |
 | `update.download` | `{}` | Start downloading this platform's artifact; reports itself with `update.progress`, `update.ready` and `update.failed` |
 | `connection.connect` / `connection.disconnect` | `{}` | Connect or disconnect this linked device |
-| `pairing.start` | `{}` | Start QR pairing and emit pairing events. The exchange belongs to the daemon, not to the connection that started it, so a client may close its connection and reconnect to watch for the code |
+| `pairing.start` | `{}` | Start QR pairing and emit pairing events. The exchange belongs to the daemon, not to the connection that started it, so a client may close its connection and reconnect to watch for the code. A profile that was logged out can be paired again at once, without restarting the daemon |
 | `pairing.phone` | `phone` | Return a phone-pairing code. The daemon keeps watching for the phone to accept it, and reports `pairing.success` when it does |
 | `account.logout` | `{}` | Unlink the profile; destructive |
 | `profile.export` | `path`, `include_media` | Write the account to a portable archive; see [moving an account](#moving-an-account-to-another-machine). The archive carries the device credentials |

@@ -6,7 +6,15 @@ use them; a rebuild does not replace an already running process.
 
 ## Fixed
 
-- Nothing yet.
+- A profile that WhatsApp logged out can be linked again at once, with a QR
+  code or a phone code. Before, linking failed with "invalid use of deleted
+  device" until WhatsAppGo, or the background service, was restarted.
+
+## Added
+
+- Each profile records when it was linked and logged out, and the reason code
+  WhatsApp gave for a logout, in `account.log` in its data folder. The reason
+  is also in `status.get` as `last_error` while the profile is logged out.
 
 ## Changed
 

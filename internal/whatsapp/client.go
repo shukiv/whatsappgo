@@ -10,6 +10,7 @@ import (
 	_ "image/jpeg"
 	"image/png"
 	"io"
+	"log"
 	"mime"
 	"net/http"
 	"os"
@@ -42,8 +43,12 @@ import (
 type Client struct {
 	wa        *whatsmeow.Client
 	container *sqlstore.Container
-	store     *store.Store
-	media     *mediastore.Store
+	// accountLog keeps a line for each time this profile is linked or logged
+	// out. The daemon's own output usually goes nowhere, and a logout that
+	// WhatsApp decides on is otherwise forgotten the moment it happens.
+	accountLog string
+	store      *store.Store
+	media      *mediastore.Store
 	// baseCtx ends when the daemon shuts down, so background collection stops
 	// with it rather than outliving the process's other work.
 	baseCtx  context.Context
@@ -82,8 +87,11 @@ type Client struct {
 	// latestWAVersion asks WhatsApp Web which client version it serves now;
 	// nil means whatsmeow.GetLatestVersion.
 	latestWAVersion func(context.Context) (waStore.WAVersionContainer, error)
-	fetchAppState   func(context.Context, appstate.WAPatchName, bool, bool) error
-	sendAppState    func(context.Context, appstate.PatchInfo) error
+	// prepareClient adjusts each whatsmeow client before it is used. Tests
+	// keep it off the network; production clients leave it nil.
+	prepareClient func(*whatsmeow.Client)
+	fetchAppState func(context.Context, appstate.WAPatchName, bool, bool) error
+	sendAppState  func(context.Context, appstate.PatchInfo) error
 	// lookupIdentity answers with a user's other address. It stands in for
 	// whatsmeow's mapping table, which a test has no way to populate.
 	lookupIdentity func(context.Context, types.JID) types.JID
@@ -117,11 +125,9 @@ func New(ctx context.Context, deviceDB, mediaDir string, st *store.Store, media 
 		container.Close()
 		return nil, fmt.Errorf("load device: %w", err)
 	}
-	wa := whatsmeow.NewClient(device, logger)
-	// Required for the one-time call-history recovery sync. Without this,
-	// whatsmeow intentionally suppresses generic app-state events on snapshots.
-	wa.EmitAppStateEventsOnFullSync = true
-	c := &Client{wa: wa, container: container, store: st, media: media, notifier: notifier, mediaDir: mediaDir, baseCtx: ctx, subs: make(map[uint64]func(gateway.Event)), historyRequests: make(map[string]time.Time), mediaRetries: make(map[types.MessageID]*mediaRetryWaiter), resolveLinkPreview: linkpreview.Resolve}
+	c := &Client{container: container, accountLog: filepath.Join(filepath.Dir(deviceDB), "account.log"), store: st, media: media, notifier: notifier, mediaDir: mediaDir, baseCtx: ctx, subs: make(map[uint64]func(gateway.Event)), historyRequests: make(map[string]time.Time), mediaRetries: make(map[types.MessageID]*mediaRetryWaiter), resolveLinkPreview: linkpreview.Resolve}
+	c.useDevice(device)
+	wa := c.wa
 	if err := c.redactStoredViewOnce(ctx); err != nil {
 		container.Close()
 		return nil, fmt.Errorf("repair view-once metadata: %w", err)
@@ -131,8 +137,41 @@ func New(ctx context.Context, deviceDB, mediaDir string, st *store.Store, media 
 		c.status.UserJID = wa.Store.ID.String()
 		c.status.UserName = wa.Store.PushName
 	}
-	wa.AddEventHandler(c.handleEvent)
 	return c, nil
+}
+
+// useDevice puts a whatsmeow client for device in place. New does it once,
+// and renewDeletedDevice again after WhatsApp logs the device out.
+func (c *Client) useDevice(device *waStore.Device) {
+	wa := whatsmeow.NewClient(device, libraryLog())
+	// Required for the one-time call-history recovery sync. Without this,
+	// whatsmeow intentionally suppresses generic app-state events on snapshots.
+	wa.EmitAppStateEventsOnFullSync = true
+	wa.AddEventHandler(c.handleEvent)
+	if c.prepareClient != nil {
+		c.prepareClient(wa)
+	}
+	c.wa = wa
+}
+
+// renewDeletedDevice gives a profile that was logged out a new, unlinked
+// device. whatsmeow deletes the device when WhatsApp logs it out, or when it
+// is logged out from here, and refuses to use it after that ("invalid use of
+// deleted device"). Without a new one the profile can only be linked again
+// after the daemon restarts.
+//
+// shortcut: c.wa is read without a lock everywhere else. It is replaced only
+// here, while the old device is logged out and disconnected, so nothing should
+// be using it. Move c.wa behind an accessor if a race ever shows up.
+func (c *Client) renewDeletedDevice() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.wa.Store.Deleted {
+		return
+	}
+	c.wa.RemoveEventHandlers()
+	c.wa.Disconnect()
+	c.useDevice(c.container.NewDevice())
 }
 
 func (c *Client) Status() model.ConnectionStatus { c.mu.RLock(); defer c.mu.RUnlock(); return c.status }
@@ -171,6 +210,11 @@ func (c *Client) Connect(ctx context.Context) error {
 	if c.wa.IsConnected() {
 		return nil
 	}
+	// A logged-out profile has to be linked again. Trying to connect would
+	// only replace "logged_out" and its reason with a less useful error.
+	if c.wa.Store.Deleted {
+		return errors.New("this profile was logged out; link it again")
+	}
 	c.setStatus(func(s *model.ConnectionStatus) { s.State = "connecting"; s.LastError = "" })
 	c.refreshWAVersion(ctx)
 	return c.connectNow(ctx)
@@ -203,6 +247,7 @@ func (c *Client) pairingLifetime() context.Context {
 }
 
 func (c *Client) StartPairing(ctx context.Context) error {
+	c.renewDeletedDevice()
 	c.mu.Lock()
 	if c.pairing {
 		c.mu.Unlock()
@@ -274,6 +319,7 @@ func (c *Client) consumeQR(ctx context.Context, ch <-chan whatsmeow.QRChannelIte
 }
 
 func (c *Client) PairPhone(ctx context.Context, phone string) (string, error) {
+	c.renewDeletedDevice()
 	if c.wa.Store.ID != nil {
 		return "", errors.New("this account is already paired")
 	}
@@ -309,15 +355,36 @@ func (c *Client) PairPhone(ctx context.Context, phone string) (string, error) {
 	return code, err
 }
 
+// recordAccount appends a dated line to the profile's account log. A profile
+// is linked or logged out a few times a year, so the file is never trimmed.
+func (c *Client) recordAccount(format string, args ...any) {
+	message := fmt.Sprintf(format, args...)
+	log.Print(message)
+	if c.accountLog == "" {
+		return
+	}
+	f, err := os.OpenFile(c.accountLog, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		log.Printf("account log: %v", err)
+		return
+	}
+	defer f.Close()
+	if _, err := fmt.Fprintln(f, time.Now().Format(time.RFC3339), message); err != nil {
+		log.Printf("account log: %v", err)
+	}
+}
+
 func (c *Client) Disconnect() {
 	c.wa.Disconnect()
 	c.setStatus(func(s *model.ConnectionStatus) { s.State = "disconnected"; s.Connected = false })
 }
 
 func (c *Client) Logout(ctx context.Context) error {
+	account := c.Status().UserJID
 	if err := c.wa.Logout(ctx); err != nil {
 		return err
 	}
+	c.recordAccount("logged out from here: account=%s", account)
 	c.setStatus(func(s *model.ConnectionStatus) {
 		*s = model.ConnectionStatus{State: "logged_out", LastChange: model.NowMillis()}
 	})
