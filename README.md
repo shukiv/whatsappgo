@@ -19,9 +19,11 @@ systemd unit to start manually.
        alt="The WhatsAppGo window in the light theme: the conversation list beside an open group chat with sender names, a quoted reply and reactions">
 </p>
 <p align="center">
-  <img src="docs/images/desktop-dark.png" width="49%"
+  <img src="docs/images/desktop-dark.png" width="100%"
        alt="The WhatsAppGo window in the dark theme with a one-to-one conversation open">
-  <img src="docs/images/terminal.png" width="49%"
+</p>
+<p align="center">
+  <img src="docs/images/terminal.png" width="100%"
        alt="The terminal client in a dark terminal: the conversation list and an open group chat drawn as coloured bubbles">
 </p>
 <p align="center"><sub>The window in its light and dark themes, and the terminal
