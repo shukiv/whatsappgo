@@ -200,7 +200,8 @@ func TestTheListsAConversationIsOnAreTurnedByChoosingOne(t *testing.T) {
 			{ID: "1", Name: "Work"}, {ID: "2", Name: "Family"}}}).
 		answer("chat.labels", map[string]any{"label_ids": []string{"2"}})
 	current := menuOn(t, fake, model.Chat{JID: alice, Title: "Alice Example"})
-	current = pump(t, current, chooseLabel(t, current, "the lists it is on"))
+	// Two answers make the menu; a busy runner has missed pump's 50ms.
+	current = pumpPatiently(t, current, chooseLabel(t, current, "the lists it is on"))
 	labels := menuLabels(current)
 	if len(labels) != 2 || !strings.HasPrefix(labels[1], "✓") || strings.HasPrefix(labels[0], "✓") {
 		t.Fatalf("the lists read %v", labels)
