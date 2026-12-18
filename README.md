@@ -81,7 +81,9 @@ starts one itself and stops it again when it quits. A profile with no phone
 linked yet opens on a linking screen: scan the QR code, which needs a terminal
 of about 70 by 43, or press `p` to get a code to type on the phone instead.
 Anything else on the line goes to the terminal client, such as
-`--profile <name>` for another account.
+`--profile <name>` for another account. On the Linux console, outside a
+desktop, the mouse works while `gpm` is running; clicks reach the terminal
+client there, but the wheel does not.
 
 The published binaries are **unsigned**: the checksum confirms that the download
 arrived intact, not who built it. Building from source avoids the question.

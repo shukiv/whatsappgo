@@ -79,11 +79,13 @@ func run(profile, socket string) error {
 	program := tea.NewProgram(newApp(ctx, connection, profile),
 		tea.WithAltScreen(), tea.WithMouseCellMotion(), tea.WithContext(ctx))
 	return layingOutOurselves(os.Stdout, func() error {
-		final, err := program.Run()
-		// A voice note still playing stops with the window.
-		if window, ok := final.(*app); ok {
-			window.stopPlaying()
-		}
-		return err
+		return consoleMouse(os.Stdout, os.Getenv("TERM"), func() error {
+			final, err := program.Run()
+			// A voice note still playing stops with the window.
+			if window, ok := final.(*app); ok {
+				window.stopPlaying()
+			}
+			return err
+		})
 	})
 }
