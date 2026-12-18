@@ -1,5 +1,5 @@
 Name:           whatsappgo
-Version:        0.1.24
+Version:        0.1.25
 Release:        1%{?dist}
 Summary:        Low-memory native WhatsApp client for Linux
 License:        GPL-3.0-or-later
@@ -46,6 +46,9 @@ install -Dm644 packaging/metainfo/org.whatsappgo.Desktop.metainfo.xml %{buildroo
 %{_metainfodir}/org.whatsappgo.Desktop.metainfo.xml
 
 %changelog
+* Fri Dec 18 2026 WhatsAppGo Contributors <maintainers@whatsappgo.org> - 0.1.25-1
+- Answer mouse clicks in the terminal client on the Linux console with gpm
+
 * Thu Dec 17 2026 WhatsAppGo Contributors <maintainers@whatsappgo.org> - 0.1.24-1
 - Link a profile WhatsApp logged out again without restarting
 - Notify when WhatsApp logs a profile out, and record why in account.log

@@ -15,6 +15,11 @@
   <url type="bugtracker">https://github.com/shukiv/whatsappgo/issues</url>
   <provides><binary>whatsappgo</binary></provides>
   <releases>
+    <release version="0.1.25" date="2026-12-18">
+      <description>
+        <p>The terminal client answers mouse clicks on the Linux console when gpm is running.</p>
+      </description>
+    </release>
     <release version="0.1.24" date="2026-12-17">
       <description>
         <p>A profile that WhatsApp logged out can be linked again at once, without restarting.</p>
