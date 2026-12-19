@@ -184,6 +184,14 @@ func discColour(jid string) lipgloss.Color {
 	return discColours[sum.Sum32()%uint32(len(discColours))]
 }
 
+// senderColour is the colour of a writer's name in a group, picked by their
+// address the same way as Theme.senderColor in the desktop client.
+func senderColour(jid string) lipgloss.AdaptiveColor {
+	sum := fnv.New32a()
+	sum.Write([]byte(jid))
+	return senderColours[sum.Sum32()%uint32(len(senderColours))]
+}
+
 // chatPreview is the last message as the desktop client's list says it: a
 // voice note as its length, inside a group with who wrote it in front, and a
 // conversation with nothing in it yet as such.

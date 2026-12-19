@@ -3234,6 +3234,13 @@ QtObject {
         // not having one.
         if (senderButton->property("width").toReal() <= 0)
             return WHATSAPPGO_TEST_FAILURE();
+        // The name is in its writer's own colour (#48). This address falls on
+        // the ninth colour, in the light theme or the dark; the terminal
+        // client's test pins the same address to the same colour.
+        auto *senderName = groupDelegate->findChild<QObject *>(QStringLiteral("senderLabel"));
+        const QColor senderColor = senderName ? senderName->property("color").value<QColor>() : QColor();
+        if (senderColor != QColor(QStringLiteral("#5B6B00")) && senderColor != QColor(QStringLiteral("#B5D33D")))
+            return WHATSAPPGO_TEST_FAILURE();
         // The answer comes back as a QVariant: that is what a QML function
         // returns, and asking for a bool refuses the call outright.
         QVariant opened;
