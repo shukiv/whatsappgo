@@ -38,15 +38,15 @@ func TestAVoiceNotePlaysHereAndTheSameKeyStopsIt(t *testing.T) {
 	taken := playerRecorder(t)
 	current, path := openVoiceNote(t)
 	current.focus, current.composing = paneConversation, false
-	if !strings.Contains(current.footer(), "o play") {
-		t.Fatalf("the key help does not say o plays the voice note: %q", current.footer())
+	if !strings.Contains(current.hints(), "o play") {
+		t.Fatalf("the key help does not say o plays the voice note: %q", current.hints())
 	}
 
 	current = pumpPatiently(t, current, press("o"))
 	if given := taken(); given != path {
 		t.Fatalf("the player was given %q, not the voice note %q", given, path)
 	}
-	if current.playing.command == nil || !strings.Contains(current.footer(), "o stop") ||
+	if current.playing.command == nil || !strings.Contains(current.hints(), "o stop") ||
 		!strings.Contains(ansi.Strip(current.View()), "■") {
 		t.Fatalf("the voice note does not show as playing:\n%s", ansi.Strip(current.View()))
 	}

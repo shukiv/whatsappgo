@@ -24,7 +24,7 @@ systemd unit to start manually.
 </p>
 <p align="center">
   <img src="docs/images/terminal.png" width="100%"
-       alt="The terminal client in a dark terminal: the conversation list and an open group chat drawn as coloured bubbles">
+       alt="The terminal client in a dark terminal: a search box and tabs above the conversation list, the account at its foot, and an open group chat with each writer in their own colour">
 </p>
 <p align="center"><sub>The window in its light and dark themes, and the terminal
 client (<code>--tui</code>). Every name, number and message shown is made up.</sub></p>
@@ -80,7 +80,11 @@ same machine, the terminal client shares its background service; otherwise it
 starts one itself and stops it again when it quits. A profile with no phone
 linked yet opens on a linking screen: scan the QR code, which needs a terminal
 of about 70 by 43, or press `p` to get a code to type on the phone instead.
-Anything else on the line goes to the terminal client, such as
+It has a look of its own, in a dark terminal or a light one: a search box
+(`/`) and All, Unread and Groups tabs (`1` to `3`) above the list, the account
+at its foot, and under the open conversation's name who is in the group or
+when the person was last there. The keys that work at any moment are listed
+along the bottom. Anything else on the line goes to the terminal client, such as
 `--profile <name>` for another account. On the Linux console, outside a
 desktop, the mouse works while `gpm` is running; clicks reach the terminal
 client there, but the wheel does not.

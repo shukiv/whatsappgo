@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"hash/fnv"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -13,85 +14,261 @@ import (
 	"github.com/shukiv/whatsappgo/internal/model"
 )
 
-// minListRows is how much of the list the account's disc leaves at the
-// least: below that, the disc gives its rows back.
+// minListRows is how much of the list the search box and the account leave
+// at the least: below that, they give their rows back.
 const minListRows = 6
 
-// The account's disc is braille dots, six columns by three rows. A cell is
-// twice as tall as it is wide and holds two dots across and four down, so
-// twelve dots each way are as tall on screen as they are wide.
+// A square is four columns by two rows, which is square on screen since a
+// cell is twice as tall as it is wide. Half blocks above and below its middle
+// row centre it on that row, which holds the initials, so it takes three.
 const (
-	discWidth  = 6
-	discHeight = 3
+	squareWidth = 4
+	squareRows  = 3
 )
 
-// disc is the circle of dots with the initials in its middle, in the dots'
-// own colour; the letters are in the terminal's, so they read on a light
-// terminal and a dark one alike. Every part of it, the spaces too, is drawn
-// on the base style, so a tinted row stays tinted behind it.
-func disc(letters string, colour lipgloss.TerminalColor, base lipgloss.Style) string {
-	dots := base.Foreground(colour)
-	room := discWidth - 2
-	letters = ansi.Truncate(letters, room, "")
-	left := (room - ansi.StringWidth(letters)) / 2
-	right := room - ansi.StringWidth(letters) - left
+// square is the mark of a conversation or of the account: its initials in its
+// colour, on that colour laid thinly over the ground. A plain terminal has no
+// half blocks and may have few colours, so there it is a solid square of the
+// colour with the initials in its middle.
+func square(letters string, colour, ground lipgloss.AdaptiveColor) []string {
+	letters = ansi.Truncate(letters, squareWidth-2, "")
+	left := (squareWidth - ansi.StringWidth(letters)) / 2
+	right := squareWidth - ansi.StringWidth(letters) - left
 	if plain {
-		// A square of the dots' colour, as tall on screen as it is wide,
-		// with the initials in its middle.
-		square := lipgloss.NewStyle().Background(colour).Foreground(colourBadgeText)
-		blank := square.Render(strings.Repeat(" ", discWidth))
-		return strings.Join([]string{blank,
-			square.Render(strings.Repeat(" ", left+1)) + square.Bold(true).Render(letters) + square.Render(strings.Repeat(" ", right+1)),
-			blank}, "\n")
+		solid := lipgloss.NewStyle().Background(colour).Foreground(colourBadgeText)
+		blank := solid.Render(strings.Repeat(" ", squareWidth))
+		return []string{blank,
+			solid.Render(strings.Repeat(" ", left)) + solid.Bold(true).Render(letters) + solid.Render(strings.Repeat(" ", right)),
+			blank}
 	}
-	middle := base.Render(strings.Repeat(" ", left)) + base.Bold(true).Render(letters) + base.Render(strings.Repeat(" ", right))
-	return strings.Join([]string{
-		dots.Render("⢀⣴⣶⣶⣦⡀"),
-		dots.Render("⢸") + middle + dots.Render("⡇"),
-		dots.Render("⠈⠻⠿⠿⠟⠁"),
-	}, "\n")
+	under := tintOver(colour, ground)
+	face := lipgloss.NewStyle().Background(under).Foreground(colour)
+	edge := lipgloss.NewStyle().Background(ground).Foreground(under)
+	return []string{
+		edge.Render(strings.Repeat("▄", squareWidth)),
+		face.Render(strings.Repeat(" ", left)) + face.Bold(true).Render(letters) + face.Render(strings.Repeat(" ", right)),
+		edge.Render(strings.Repeat("▀", squareWidth)),
+	}
 }
 
-// sidebar is the list with the account above it: its disc, who it is and
-// how its connection is, a blank row, then the conversations.
+// tintOver is a square's ground: its colour laid thinly over the row's.
+func tintOver(colour, ground lipgloss.AdaptiveColor) lipgloss.AdaptiveColor {
+	return tint(colour, ground, 0.16)
+}
+
+// sidebar is the list as the window has it: the search box and the tabs
+// above the conversations, and the account at the foot.
 func (a *app) sidebar(width, height int) string {
-	top := a.accountRows(width, height)
-	if top == 0 {
-		return a.chatList(width, height)
+	top, foot := a.listFrame(width, height)
+	rows := make([]string, 0, height)
+	if top > 0 {
+		rows = append(rows, a.searchBox(width)...)
+		rows = append(rows, a.tabs(), lipgloss.NewStyle().Foreground(colourLine).Render(strings.Repeat("─", width)))
 	}
-	return a.account(width) + "\n\n" + a.chatList(width, height-top)
+	list := strings.Split(a.chatList(width, height-top-foot), "\n")
+	for len(list) < height-top-foot {
+		list = append(list, "")
+	}
+	rows = append(rows, list...)
+	if foot > 0 {
+		rows = append(rows, a.account(width)...)
+	}
+	return strings.Join(rows, "\n")
 }
 
-// accountRows is how many rows of the list the account takes, which is none
-// when the pane is too narrow for it or too short to give them up.
-func (a *app) accountRows(width, height int) int {
-	if width < discWidth+4 || height-discHeight-1 < minListRows {
-		return 0
+// listFrame is how many rows of the list the search box with the tabs takes
+// above it, and the account below it. Either gives its rows back when the
+// list would be left with too few, the account first.
+func (a *app) listFrame(width, height int) (top, foot int) {
+	top = searchRows() + 2
+	if height-top < minListRows {
+		return 0, 0
 	}
-	return discHeight + 1
+	if width >= squareWidth+12 && height-top-accountRows >= minListRows {
+		foot = accountRows
+	}
+	return top, foot
 }
 
-// account is the account's disc, with its name and what its connection is
-// doing beside it. The disc turns red when the connection is down.
-func (a *app) account(width int) string {
-	colour, said := lipgloss.TerminalColor(colourDisc), styleMuted
-	if a.connectionDown() {
-		colour, said = colourDanger, styleDanger
+// The account takes a line and a square's rows.
+const accountRows = 1 + squareRows
+
+// searchRows is how tall the search box is: a row of words, with a half row
+// of its ground above and below where the terminal draws half blocks.
+func searchRows() int {
+	if plain {
+		return 1
 	}
-	room := width - discWidth - 2
-	beside := lipgloss.JoinVertical(lipgloss.Left,
-		lipgloss.NewStyle().Bold(true).Render(fitLine(a.accountName(), room)),
-		said.Render(fitLine(a.connectionWords(), room)))
-	return lipgloss.JoinHorizontal(lipgloss.Top, disc(initials(a.accountName()), colour, lipgloss.NewStyle()), "  ", beside)
+	return 3
+}
+
+// searchBox is the box conversations are found with. It shows what is being
+// typed into it, what was found last, or what it is for.
+func (a *app) searchBox(width int) []string {
+	box := lipgloss.NewStyle().Background(colourSearch)
+	inner := max(8, width-2)
+	lead, tail := " / ", picture(" ⌕ ", "   ")
+	room := max(2, inner-ansi.StringWidth(lead)-ansi.StringWidth(tail))
+	var words string
+	switch {
+	case a.finding:
+		words = inputRows(a.find.Value(), a.find.Position(), room, 1, "Search chats", true, box)[0]
+	case a.query != "":
+		shown := fitLine(a.query, room)
+		words = box.Render(shown) + spread(box, room-ansi.StringWidth(shown))
+	default:
+		shown := fitLine("Search chats", room)
+		words = box.Foreground(colourMuted).Render(shown) + spread(box, room-ansi.StringWidth(shown))
+	}
+	row := " " + box.Foreground(colourKey).Bold(true).Render(lead) + words + box.Foreground(colourMuted).Render(tail)
+	if plain {
+		return []string{row}
+	}
+	edge := lipgloss.NewStyle().Foreground(colourSearch)
+	return []string{
+		" " + edge.Render(strings.Repeat("▄", inner)),
+		row,
+		" " + edge.Render(strings.Repeat("▀", inner)),
+	}
+}
+
+// The tabs the list is narrowed by, in order.
+const (
+	tabAll = iota
+	tabUnread
+	tabGroups
+)
+
+var tabNames = []string{"All", "Unread", "Groups"}
+
+// tabLabels are the tabs as drawn, the chosen one in green and the count of
+// waiting messages beside Unread.
+func (a *app) tabLabels() []string {
+	labels := make([]string, len(tabNames))
+	for at, name := range tabNames {
+		style := styleMuted
+		if at == a.tab {
+			style = styleTitle
+		}
+		labels[at] = style.Render(name)
+		if at == tabUnread && a.unreadEverywhere > 0 {
+			labels[at] += " " + styleUnread.Render(strconv.Itoa(a.unreadEverywhere))
+		}
+	}
+	return labels
+}
+
+// tabGap is the room between two tabs.
+const tabGap = 3
+
+func (a *app) tabs() string {
+	return " " + strings.Join(a.tabLabels(), strings.Repeat(" ", tabGap))
+}
+
+// tabAt is the tab drawn at a column of the tabs' row, or -1.
+func (a *app) tabAt(column int) int {
+	from := 1
+	for at, label := range a.tabLabels() {
+		to := from + ansi.StringWidth(label)
+		if column >= from && column < to {
+			return at
+		}
+		from = to + tabGap
+	}
+	return -1
+}
+
+// narrowed is the conversations the chosen tab lets through.
+func (a *app) narrowed(chats []model.Chat) []model.Chat {
+	if a.tab == tabAll {
+		return chats
+	}
+	kept := make([]model.Chat, 0, len(chats))
+	for _, chat := range chats {
+		switch {
+		case a.tab == tabUnread && chat.UnreadCount > 0,
+			a.tab == tabGroups && (chat.IsGroup || strings.HasSuffix(chat.JID, "@g.us")):
+			kept = append(kept, chat)
+		}
+	}
+	return kept
+}
+
+// showChats puts conversations the daemon gave in the list, through the tab.
+// The keys stay on the conversation they were on where it is still listed.
+func (a *app) showChats(chats []model.Chat) {
+	on := ""
+	if chat, ok := a.selectedChat(); ok {
+		on = chat.JID
+	}
+	a.loaded = chats
+	a.chats = a.narrowed(chats)
+	a.selected = min(a.selected, max(0, len(a.chats)-1))
+	for at, chat := range a.chats {
+		if chat.JID == on {
+			a.selected = at
+		}
+	}
+}
+
+// chooseTab narrows the list to a tab, starting it from the top.
+func (a *app) chooseTab(tab int) {
+	a.tab = tab
+	a.selected, a.chatTop = 0, 0
+	a.showChats(a.loaded)
+}
+
+// account is the account's square at the foot of the list, with its name and
+// how its connection is beside it. The square turns red when the connection
+// is down; the dot beside the words is green when connected, yellow on the
+// way, red when down.
+func (a *app) account(width int) []string {
+	colour, dot, said := colourDisc, colourBrand, styleMuted
+	switch {
+	case a.connectionDown():
+		colour, dot, said = colourDanger, colourDanger, styleDanger
+	case a.status.State != "connected":
+		dot = colourWait
+	}
+	panel := lipgloss.NewStyle().Background(colourPanel)
+	face := square(initials(a.accountName()), colour, colourPanel)
+	room := width - 1 - squareWidth - 2 - 1
+	help := "[?]"
+	name := fitLine(a.accountName(), room-gapBefore(help))
+	where := a.connectionWords()
+	if where == "" {
+		where = "connecting…"
+	}
+	words := fitLine(capitalised(where), room-2)
+	rows := []string{
+		lipgloss.NewStyle().Foreground(colourLine).Render(strings.Repeat("─", width)),
+		" " + face[0],
+		" " + face[1] + "  " + panel.Bold(true).Render(name) +
+			spread(panel, room-ansi.StringWidth(name)-ansi.StringWidth(help)) + panel.Foreground(colourMuted).Render(help),
+		" " + face[2] + "  " + panel.Foreground(dot).Render(picture("●", "*")) + " " + panel.Inherit(said).Render(words),
+	}
+	for at := 1; at < len(rows); at++ {
+		rows[at] = painted(rows[at], width, colourPanel, colourText)
+	}
+	return rows
+}
+
+// capitalised is words with their first letter made a capital, as the bars
+// write them.
+func capitalised(words string) string {
+	for at, r := range words {
+		return words[:at] + string(unicode.ToUpper(r)) + words[at+len(string(r)):]
+	}
+	return words
 }
 
 // chatRowHeight is how many rows of the list one conversation takes: as many
-// as its disc, with the name and the time on the first and the last message
-// on the second.
-const chatRowHeight = discHeight
+// as its square, with the name and the time beside its middle and the last
+// message under them.
+const chatRowHeight = squareRows
 
 // minRowWords is the least room a row keeps for its words. A list narrower
-// than that and a disc leaves its rows without discs.
+// than that and a square leaves its rows without squares.
 const minRowWords = 8
 
 // chatsShown is how many conversations a list this many rows tall has room
@@ -100,28 +277,34 @@ func chatsShown(height int) int {
 	return max(1, height/chatRowHeight)
 }
 
-// chatRow is one conversation as WhatsApp draws it in its list: the disc,
-// then the name with the time of the last message, and under them that
-// message with how many are waiting at its end. The open conversation is
-// tinted the whole height of its row, and the one the keys are on a shade
-// further.
+// chatRow is one conversation: a green bar down its side when it is the open
+// one, its square, then its name with the time of the last message, and under
+// them that message with how many are waiting at its end. The open
+// conversation is tinted the whole height of its row, and the one the keys are
+// on in a lighter shade.
 func (a *app) chatRow(chat model.Chat, index, width int, now time.Time) []string {
-	base := lipgloss.NewStyle()
+	ground := colourList
+	open := chat.JID == a.open.JID && a.open.JID != ""
 	switch {
+	case open:
+		ground = colourRowOpen
 	case index == a.selected && a.focus == paneChats:
-		base = base.Background(colourRowKeys)
-	case chat.JID == a.open.JID && a.open.JID != "":
-		base = base.Background(colourRowOpen)
+		ground = colourRowKeys
+	}
+	base := lipgloss.NewStyle().Background(ground)
+	bar := spread(base, 1)
+	if open {
+		bar = base.Foreground(colourBrand).Render("▌")
 	}
 	title := safeLine(chat.Title)
 	if title == "" {
 		title = safeLine(shortJID(chat.JID))
 	}
-	room := width
-	var circle []string
-	if width >= discWidth+1+minRowWords {
-		circle = strings.Split(disc(initials(title), discColour(chat.JID), base), "\n")
-		room -= discWidth + 1
+	room := width - 3
+	var face []string
+	if room >= squareWidth+2+minRowWords {
+		face = square(initials(title), discColour(chat.JID), ground)
+		room -= squareWidth + 2
 	}
 
 	// The time gives way to the name when there is not room for both.
@@ -150,11 +333,13 @@ func (a *app) chatRow(chat model.Chat, index, width int, now time.Time) []string
 	under := ticks + base.Foreground(colourMuted).Render(said) +
 		spread(base, room-ansi.StringWidth(ticks)-ansi.StringWidth(said)-ansi.StringWidth(badge)) + badge
 
-	lines := []string{top, under, spread(base, room)}
-	if circle != nil {
-		for at := range lines {
-			lines[at] = circle[at] + base.Render(" ") + lines[at]
+	lines := []string{spread(base, room), top, under}
+	for at := range lines {
+		left := bar + spread(base, 1)
+		if face != nil {
+			left += face[at] + spread(base, 2)
 		}
+		lines[at] = left + lines[at] + spread(base, 1)
 	}
 	return lines
 }
@@ -178,7 +363,7 @@ func spread(base lipgloss.Style, cells int) string {
 
 // discColour is a conversation's own colour, picked by its address so it is
 // the same one each time the list is drawn.
-func discColour(jid string) lipgloss.Color {
+func discColour(jid string) lipgloss.AdaptiveColor {
 	sum := fnv.New32a()
 	sum.Write([]byte(jid))
 	return discColours[sum.Sum32()%uint32(len(discColours))]
@@ -209,20 +394,21 @@ func chatPreview(chat model.Chat) string {
 	return text
 }
 
-// previewSender is who wrote the last message of a group, named the way the
-// desktop client names them: a name when there is one, a phone number when
-// the address is one, and never the opaque number of a hidden address.
+// previewSender is who wrote the last message: "You" for this account in any
+// conversation, and inside a group the writer by their first name, a phone
+// number when the address is one, and never the opaque number of a hidden
+// address.
 func previewSender(chat model.Chat) string {
-	if !chat.IsGroup && !strings.HasSuffix(chat.JID, "@g.us") {
-		return ""
-	}
 	if chat.LastMessageFromMe {
 		return "You"
+	}
+	if !chat.IsGroup && !strings.HasSuffix(chat.JID, "@g.us") {
+		return ""
 	}
 	jid := safeLine(chat.LastMessageSenderJID)
 	local := shortJID(jid)
 	if name := safeLine(chat.LastMessageSenderName); name != "" && name != jid && name != local && name != "+"+local {
-		return name
+		return strings.Fields(name)[0]
 	}
 	switch {
 	case strings.HasSuffix(jid, "@s.whatsapp.net") && local != "":

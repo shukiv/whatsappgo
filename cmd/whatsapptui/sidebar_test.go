@@ -16,20 +16,21 @@ func connectedAs(name string) statusMsg {
 	return statusMsg(status{LoggedIn: true, State: "connected", UserName: name})
 }
 
-// The account's initials sit in a disc of braille dots at the top of the
-// list, six columns by three rows - as tall as it is wide on a screen whose
-// cells are twice as tall as they are wide - with its name and its
-// connection beside it. The list keeps its width and starts below.
-func TestTheAccountSitsInADiscAboveTheList(t *testing.T) {
+// The account's initials sit in a square at the foot of the list - four
+// columns by two rows, as tall as it is wide on a screen whose cells are twice
+// as tall as they are wide, centred on its middle row by half blocks - with
+// its name and its connection beside it. Above the list are the search box
+// and the tabs.
+func TestTheAccountSitsInASquareAtTheFootOfTheList(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	drawn := strings.Split(disc(initials("Dana Levi"), colourDisc, lipgloss.NewStyle()), "\n")
-	want := []string{"⢀⣴⣶⣶⣦⡀", "⢸ DL ⡇", "⠈⠻⠿⠿⠟⠁"}
+	drawn := square(initials("Dana Levi"), colourDisc, colourPanel)
+	want := []string{"▄▄▄▄", " DL ", "▀▀▀▀"}
 	if len(drawn) != len(want) {
-		t.Fatalf("the disc is %d rows, not %d: %q", len(drawn), len(want), drawn)
+		t.Fatalf("the square is %d rows, not %d: %q", len(drawn), len(want), drawn)
 	}
 	for i, row := range drawn {
-		if ansi.StringWidth(row) != discWidth || ansi.Strip(row) != want[i] {
-			t.Fatalf("row %d of the disc is %q, wanted %q", i, ansi.Strip(row), want[i])
+		if ansi.StringWidth(row) != squareWidth || ansi.Strip(row) != want[i] {
+			t.Fatalf("row %d of the square is %q, wanted %q", i, ansi.Strip(row), want[i])
 		}
 	}
 
@@ -38,7 +39,7 @@ func TestTheAccountSitsInADiscAboveTheList(t *testing.T) {
 	if len(view) != current.height {
 		t.Fatalf("the window is %d rows and was drawn %d", current.height, len(view))
 	}
-	listWidth, _, _ := current.layout()
+	listWidth, _, paneHeight := current.layout()
 	rows := map[string]int{}
 	for y, line := range view {
 		if w := ansi.StringWidth(line); w > current.width {
@@ -49,47 +50,57 @@ func TestTheAccountSitsInADiscAboveTheList(t *testing.T) {
 			continue
 		}
 		list := ansi.Truncate(line, listWidth, "")
-		for _, text := range []string{"DL", "Dana Levi", "connected", "Alice Example"} {
+		for _, text := range []string{"Search chats", "All", "DL", "Dana Levi", "Connected", "[?]", "Alice Example"} {
 			if _, seen := rows[text]; !seen && strings.Contains(list, text) {
 				rows[text] = y
 			}
 		}
 	}
-	if rows["Dana Levi"] != 1 || rows["connected"] != 2 || rows["DL"] != 2 || rows["Alice Example"] != 5 {
+	name := paneHeight - 1
+	if rows["Search chats"] != 2 || rows["All"] != 4 || rows["Alice Example"] != 7 ||
+		rows["Dana Levi"] != name || rows["DL"] != name || rows["[?]"] != name || rows["Connected"] != name+1 {
 		t.Fatalf("the account and the list are not where they belong: %v\n%s", rows, strings.Join(view, "\n"))
 	}
 }
 
 // A window too short to give up the rows, or a list too narrow for the
-// disc, leaves the list as it was.
+// square, leaves the list as it was.
 func TestASmallWindowKeepsItsRowsForTheList(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	current := drive(t, connectedAs("Dana Levi"), chatsMsg([]model.Chat{{JID: alice, Title: "Alice Example"}}))
 	current.height = 10
 	view := strings.Split(ansi.Strip(current.View()), "\n")
-	if strings.Contains(strings.Join(view[1:], "\n"), "Dana Levi") || !strings.Contains(view[1], "Alice Example") {
-		t.Fatalf("a 10-row window gave the list's rows to the account:\n%s", strings.Join(view, "\n"))
+	if strings.Contains(strings.Join(view[1:], "\n"), "Dana Levi") || strings.Contains(strings.Join(view[1:], "\n"), "Search chats") ||
+		!strings.Contains(view[2], "Alice Example") {
+		t.Fatalf("a 10-row window gave the list's rows to the account or the search box:\n%s", strings.Join(view, "\n"))
 	}
-	if current.accountRows(9, 40) != 0 {
-		t.Fatal("a 9-column list made room for a 6-column disc")
+	if _, foot := current.listFrame(9, 40); foot != 0 {
+		t.Fatal("a 9-column list made room for the account")
 	}
 }
 
-// The disc does nothing when clicked, and a click on the list below it
-// still opens the conversation it lands on.
-func TestAClickOnTheDiscDoesNothing(t *testing.T) {
+// The account does nothing when clicked, except its [?], which shows the
+// keys; and a click on the list above it still opens the conversation it
+// lands on.
+func TestAClickOnTheAccountDoesNothingButItsKeys(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	fake := newFakeDaemon()
 	current := driveFake(t, fake, connectedAs("Dana Levi"), chatsMsg([]model.Chat{{JID: alice, Title: "Alice Example"}}))
-	for y := 1; y <= 4; y++ {
+	_, _, paneHeight := current.layout()
+	for y := paneHeight - 3; y <= paneHeight; y++ {
 		current = pump(t, current, click(2, y))
 	}
-	if len(fake.calls("messages.list")) != 0 || current.open.JID != "" {
-		t.Fatal("a click on the account's disc opened a conversation")
+	if len(fake.calls("messages.list")) != 0 || current.open.JID != "" || current.chooser != nil {
+		t.Fatal("a click on the account opened something")
 	}
-	current = pump(t, current, click(2, rowOf(t, current, "Alice Example")))
+	listWidth, _, _ := current.layout()
+	current = pump(t, current, click(listWidth-3, paneHeight-1))
+	if current.chooser == nil || current.chooser.title != "Keys" {
+		t.Fatal("the account's [?] did not show the keys")
+	}
+	current = pump(t, current, press("esc"), click(2, rowOf(t, current, "Alice Example")))
 	if current.open.JID != alice {
-		t.Fatal("a click on the first conversation below the disc did not open it")
+		t.Fatal("a click on the first conversation did not open it")
 	}
 }
 
@@ -126,8 +137,8 @@ func TestTheDiscSaysWhenTheConnectionIsDown(t *testing.T) {
 		t.Fatal("a status the daemon could not give is not told apart from other failures")
 	}
 	current := drive(t, failed)
-	if !current.connectionDown() || current.failure == "" || !strings.Contains(current.footer(), current.failure) {
-		t.Fatalf("a daemon that does not answer left the disc as it was, or said nothing: %q", current.footer())
+	if !current.connectionDown() || current.failure == "" || !strings.Contains(current.footer(current.width), current.failure) {
+		t.Fatalf("a daemon that does not answer left the disc as it was, or said nothing: %q", current.footer(current.width))
 	}
 }
 
@@ -149,10 +160,10 @@ func TestInitials(t *testing.T) {
 	}
 }
 
-// A conversation in the list is drawn as WhatsApp draws it: a disc with its
-// initials, its name with the time of its last message on the first row, and
-// that message with how many are waiting under them.
-func TestAConversationIsADiscWithItsNameTimeAndLastMessage(t *testing.T) {
+// A conversation in the list is a square with its initials, its name with the
+// time of its last message beside the square's middle, and that message with
+// how many are waiting under them.
+func TestAConversationIsASquareWithItsNameTimeAndLastMessage(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	now := time.Date(2026, 11, 5, 15, 0, 0, 0, time.Local)
 	chat := model.Chat{JID: alice, Title: "Dana Levi", LastMessagePreview: "see you there",
@@ -160,9 +171,9 @@ func TestAConversationIsADiscWithItsNameTimeAndLastMessage(t *testing.T) {
 	current := drive(t)
 	lines := current.chatRow(chat, 5, 40, now)
 	want := []struct{ start, end string }{
-		{"⢀⣴⣶⣶⣦⡀ Dana Levi", "09:41"},
-		{"⢸ DL ⡇ see you there", " 3 "},
-		{"⠈⠻⠿⠿⠟⠁ ", " "},
+		{"  ▄▄▄▄  ", " "},
+		{"   DL   Dana Levi", "09:41 "},
+		{"  ▀▀▀▀  see you there", " 3  "},
 	}
 	if len(lines) != chatRowHeight {
 		t.Fatalf("a conversation is %d rows, not %d: %q", len(lines), chatRowHeight, lines)
@@ -174,21 +185,33 @@ func TestAConversationIsADiscWithItsNameTimeAndLastMessage(t *testing.T) {
 		}
 	}
 
-	// A list too narrow for a disc keeps the words and drops the disc.
-	for _, line := range current.chatRow(chat, 5, discWidth+minRowWords, now) {
-		if strings.ContainsAny(ansi.Strip(line), "⢀⢸⠈") || ansi.StringWidth(line) != discWidth+minRowWords {
-			t.Fatalf("a narrow list drew a disc, or a row that is not its width: %q", ansi.Strip(line))
+	// A list too narrow for a square keeps the words and drops the square.
+	narrow := 3 + squareWidth + 2 + minRowWords - 1
+	for _, line := range current.chatRow(chat, 5, narrow, now) {
+		if strings.ContainsAny(ansi.Strip(line), "▄▀") || ansi.StringWidth(line) != narrow {
+			t.Fatalf("a narrow list drew a square, or a row that is not its width: %q", ansi.Strip(line))
+		}
+	}
+
+	// The open conversation has the green bar down its side.
+	current.open = chat
+	for _, line := range current.chatRow(chat, 5, 40, now) {
+		if !strings.HasPrefix(ansi.Strip(line), "▌") {
+			t.Fatalf("a row of the open conversation has no bar: %q", ansi.Strip(line))
 		}
 	}
 }
 
 // The row the keys are on is tinted the whole of its height and width, the
-// disc and the gaps too, and the rows around it are not.
+// gaps too, and its square stands on the same tint; the rows around it are
+// not tinted.
 func TestTheRowTheKeysAreOnIsTintedTheWholeOfItsHeight(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	coloured(t)
-	tint := regexp.MustCompile(`48;2;\d+;\d+;\d+`).FindString(lipgloss.NewStyle().Background(colourRowKeys).Render(" "))
-	if tint == "" {
+	ground := regexp.MustCompile(`48;2;\d+;\d+;\d+`)
+	tint := ground.FindString(lipgloss.NewStyle().Background(colourRowKeys).Render(" "))
+	under := ground.FindString(lipgloss.NewStyle().Background(tintOver(discColour(alice), colourRowKeys)).Render(" "))
+	if tint == "" || under == "" {
 		t.Fatal("the tint is not written as a colour")
 	}
 	current := drive(t)
@@ -197,7 +220,7 @@ func TestTheRowTheKeysAreOnIsTintedTheWholeOfItsHeight(t *testing.T) {
 	chat := model.Chat{JID: alice, Title: "Alice Example", LastMessagePreview: "hi", LastMessageAt: now.UnixMilli()}
 	for _, line := range current.chatRow(chat, 1, 40, now) {
 		for _, piece := range strings.Split(line, "\x1b[0m") {
-			if piece != "" && !strings.Contains(piece, tint) {
+			if piece != "" && !strings.Contains(piece, tint) && !strings.Contains(piece, under) {
 				t.Fatalf("part of the row the keys are on is not tinted: %q in %q", piece, line)
 			}
 		}
@@ -212,7 +235,7 @@ func TestTheRowTheKeysAreOnIsTintedTheWholeOfItsHeight(t *testing.T) {
 // A click on any row of a conversation opens it, not only on its name.
 func TestAClickAnywhereOnAConversationOpensIt(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	for _, below := range []int{1, 2} {
+	for _, below := range []int{-1, 1} {
 		fake := newFakeDaemon()
 		current := driveFake(t, fake, twoChats())
 		current = pump(t, current, click(2, rowOf(t, current, "Bob Example")+below))
@@ -232,7 +255,8 @@ func TestTheLastMessageReadsAsTheDesktopListSaysIt(t *testing.T) {
 		{model.Chat{JID: alice}, "No messages yet"},
 		{model.Chat{JID: alice, LastMessagePreview: "Audio", LastMessageKind: "audio", LastMessageDuration: 9}, "🎤 0:09"},
 		{model.Chat{JID: alice, LastMessagePreview: "hi", LastMessageSenderName: "Alice"}, "hi"},
-		{model.Chat{JID: group, IsGroup: true, LastMessagePreview: "build is up", LastMessageSenderName: "Noa",
+		{model.Chat{JID: alice, LastMessagePreview: "on my way", LastMessageFromMe: true}, "You: on my way"},
+		{model.Chat{JID: group, IsGroup: true, LastMessagePreview: "build is up", LastMessageSenderName: "Noa Cohen",
 			LastMessageSenderJID: "972501111111@s.whatsapp.net"}, "Noa: build is up"},
 		{model.Chat{JID: group, IsGroup: true, LastMessagePreview: "ok", LastMessageFromMe: true}, "You: ok"},
 		{model.Chat{JID: group, IsGroup: true, LastMessagePreview: "hi",

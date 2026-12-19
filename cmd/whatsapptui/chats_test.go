@@ -348,7 +348,7 @@ func TestHowManyAreWaitingAndArchivedAreShown(t *testing.T) {
 		answer("chats.archived_count", map[string]int{"count": 3})
 	current := driveFake(t, fake, aliceChat(), do(newApp(nil, fake, "default").counts()))
 	view := current.View()
-	if !strings.Contains(view, "14 messages waiting") || !strings.Contains(view, "3 archived") {
+	if !strings.Contains(view, "14 unread") || !strings.Contains(view, "3 archived") || !strings.Contains(view, "Unread "+styleUnread.Render("14")) {
 		t.Fatalf("the window does not carry the counts:\n%s", view)
 	}
 }

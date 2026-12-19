@@ -226,10 +226,21 @@ func TestAPromptHoldsTheKeyboard(t *testing.T) {
 // them all at once.
 func TestTheKeysAreListed(t *testing.T) {
 	current := driveFake(t, newFakeDaemon(), aliceChat(), press("?"))
-	view := current.View()
-	for _, wanted := range []string{"answer the message", "delete one for everyone", "quit, always"} {
-		if !strings.Contains(view, wanted) {
-			t.Fatalf("the keys do not mention %q:\n%s", wanted, view)
+	if current.chooser == nil {
+		t.Fatal("? showed no keys")
+	}
+	var listed strings.Builder
+	for _, item := range current.chooser.items {
+		listed.WriteString(item.label + "\n")
+	}
+	for _, wanted := range []string{"answer the message", "delete one for everyone", "quit, always",
+		"search the conversations", "All, Unread, Groups"} {
+		if !strings.Contains(listed.String(), wanted) {
+			t.Fatalf("the keys do not mention %q:\n%s", wanted, listed.String())
 		}
+	}
+	// The first of them are on screen; the rest are a move of the keys away.
+	if !strings.Contains(current.View(), "answer the message") {
+		t.Fatalf("the keys are not on screen:\n%s", current.View())
 	}
 }

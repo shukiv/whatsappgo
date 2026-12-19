@@ -51,7 +51,7 @@ func TestALongListFitsTheWindow(t *testing.T) {
 		if len(lines) != current.height {
 			t.Fatalf("the window is %d rows tall and was drawn %d rows:\n%s", current.height, len(lines), view)
 		}
-		if !strings.Contains(lines[0], "WhatsAppGo") || !strings.Contains(lines[len(lines)-1], "quit") {
+		if !strings.Contains(lines[0], "WhatsAppGo") || !strings.Contains(lines[len(lines)-1], "Quit") {
 			t.Fatalf("the title or the key help fell off the window:\n%s", view)
 		}
 	}
@@ -121,9 +121,10 @@ func TestALongLinkStaysInsideThePane(t *testing.T) {
 	}
 }
 
-// Messages are bubbles of colour on their own side: everybody else's against
-// the left, the account's own against the right, with the clock and the marks
-// inside at the bottom right, and a mark beside the one the keys are on.
+// Messages are bubbles of colour on their own side, each with a bar down its
+// outer edge: everybody else's against the left, the account's own against
+// the right, with the clock and the marks inside at the bottom right. The one
+// the keys are on has a heavy bar instead, which shows without colour.
 func TestMessagesAreBubblesOnTheirOwnSide(t *testing.T) {
 	coloured(t)
 	current := drive(t)
@@ -133,32 +134,35 @@ func TestMessagesAreBubblesOnTheirOwnSide(t *testing.T) {
 	ours := current.messageLines(model.Message{ID: "o1", FromMe: true, Timestamp: noon,
 		Kind: "text", Body: "hi", DeliveredAt: noon}, false, width, true)
 
-	if first := ansi.Strip(theirs[0]); !strings.HasPrefix(first, "   hello") {
+	for _, line := range theirs {
+		if !strings.HasPrefix(ansi.Strip(line), " ▏ ") {
+			t.Fatalf("their bubble has no bar down its left: %q", ansi.Strip(line))
+		}
+	}
+	if first := ansi.Strip(theirs[0]); !strings.HasPrefix(first, " ▏ hello") {
 		t.Fatalf("their words do not start at the left, inside the bubble: %q", first)
 	}
 	for _, line := range ours {
-		if plain := ansi.Strip(line); ansi.StringWidth(plain) != width || !strings.HasSuffix(plain, " ") {
-			t.Fatalf("our bubble is not against the right edge: %q", plain)
+		if plain := ansi.Strip(line); ansi.StringWidth(plain) != width || !strings.HasSuffix(plain, " ▐ ") {
+			t.Fatalf("our bubble is not against the right edge with the heavy bar of the keys: %q", plain)
 		}
 	}
-	for at, line := range ours {
-		if row := strings.TrimLeft(ansi.Strip(line), " "); !strings.HasPrefix(row, "▌ ") || (at == 0 && !strings.HasPrefix(row, "▌  hi")) {
-			t.Fatalf("the message the keys are on is not marked the whole of its height: %q", row)
-		}
+	if first := strings.TrimLeft(ansi.Strip(ours[0]), " "); !strings.HasPrefix(first, "hi") {
+		t.Fatalf("our words do not start at the left of our bubble: %q", first)
 	}
-	if last := ansi.Strip(ours[len(ours)-1]); !strings.HasSuffix(last, stamp(noon)+" ✓✓ ") {
+	if last := ansi.Strip(ours[len(ours)-1]); !strings.HasSuffix(last, stamp(noon)+" ✓✓ ▐ ") {
 		t.Fatalf("the clock and the ticks are not inside our bubble at its bottom right: %q", last)
 	}
-	// Each bubble is filled, every row of it: ours in WhatsApp's light green,
-	// theirs in grey.
+	// Each bubble is filled, every row of it: ours in the light green,
+	// theirs in white.
 	for _, line := range ours {
-		if !strings.Contains(line, "48;2;217;253;211") {
+		if !strings.Contains(line, termenv.TrueColor.Color("#D4F3E5").Sequence(true)) {
 			t.Fatalf("a row of our bubble is not filled: %q", line)
 		}
 	}
 	for _, line := range theirs {
-		if !strings.Contains(line, "48;2;") || strings.Contains(line, "48;2;217;253;211") {
-			t.Fatalf("a row of their bubble is not filled grey: %q", line)
+		if !strings.Contains(line, termenv.TrueColor.Color("#FFFFFF").Sequence(true)) {
+			t.Fatalf("a row of their bubble is not filled white: %q", line)
 		}
 	}
 }
@@ -177,9 +181,9 @@ func coloured(t *testing.T) {
 	})
 }
 
-// In a dark terminal our bubbles are WhatsApp's dark green with light words,
-// as the desktop client's dark theme draws them, and theirs a dark grey.
-func TestOurBubblesAreTheDarkGreenInADarkTerminal(t *testing.T) {
+// In a dark terminal our bubbles are a deep green with light words, and
+// theirs a dark slate.
+func TestOurBubblesAreTheDeepGreenInADarkTerminal(t *testing.T) {
 	coloured(t)
 	lipgloss.SetHasDarkBackground(true)
 	current := drive(t)
@@ -188,16 +192,16 @@ func TestOurBubblesAreTheDarkGreenInADarkTerminal(t *testing.T) {
 	theirs := current.messageLines(model.Message{ID: "t1", SenderJID: alice, Timestamp: noon,
 		Kind: "text", Body: "hello"}, false, 60, false)
 	for _, line := range ours {
-		if !strings.Contains(line, "48;2;0;92;75") || strings.Contains(line, "48;2;217;253;211") {
-			t.Fatalf("a row of our bubble is not the dark green: %q", line)
+		if !strings.Contains(line, termenv.TrueColor.Color("#104338").Sequence(true)) || strings.Contains(line, termenv.TrueColor.Color("#D4F3E5").Sequence(true)) {
+			t.Fatalf("a row of our bubble is not the deep green: %q", line)
 		}
 	}
-	if !strings.Contains(ours[0], "38;2;233;237;239") {
-		t.Fatalf("our words are not light on the dark green: %q", ours[0])
+	if !strings.Contains(ours[0], termenv.TrueColor.Color("#E1EAF4").Sequence(false)) {
+		t.Fatalf("our words are not light on the deep green: %q", ours[0])
 	}
 	for _, line := range theirs {
-		if !strings.Contains(line, "48;2;32;44;51") {
-			t.Fatalf("a row of their bubble is not the dark grey: %q", line)
+		if !strings.Contains(line, termenv.TrueColor.Color("#182432").Sequence(true)) {
+			t.Fatalf("a row of their bubble is not the dark slate: %q", line)
 		}
 	}
 }
@@ -244,7 +248,7 @@ func TestAConversationSaysWhichDayAndHoldsTheWholeBubble(t *testing.T) {
 	current := openAlice(t, fake, model.MessagePage{})
 	view := current.View()
 	for _, when := range []int64{noon, noon + day} {
-		if name := time.UnixMilli(when).Format("Monday, 2 January 2006"); !strings.Contains(view, name) {
+		if name := strings.ToUpper(time.UnixMilli(when).Format("Monday, 2 January 2006")); !strings.Contains(view, name) {
 			t.Fatalf("the window does not say %q:\n%s", name, view)
 		}
 	}
@@ -382,20 +386,20 @@ func TestARowTooLongIsCutByWidthAndNotMidCharacter(t *testing.T) {
 			t.Fatalf("a row is %d columns wide in a 30-column list: %q", width, row)
 		}
 	}
-	// The two overlong names fill the room beside the disc. A name that
+	// The two overlong names fill the room beside the square. A name that
 	// stops well short of it was cut by bytes rather than by columns.
-	for _, row := range []string{rows[0], rows[chatRowHeight]} {
+	for _, row := range []string{rows[headNameRow], rows[chatRowHeight+headNameRow]} {
 		name := strings.TrimRight(ansi.Strip(row), " ")
-		if width := ansi.StringWidth(name); width < 29 || !strings.Contains(name, "…") {
+		if width := ansi.StringWidth(name); width < 28 || !strings.Contains(name, "…") {
 			t.Fatalf("an overlong name was cut back to %d of 30 columns: %q", width, name)
 		}
 	}
 	// A name that fits is not cut at all.
-	if bob := ansi.Strip(rows[2*chatRowHeight]); !strings.Contains(bob, "Bob Example") || strings.Contains(bob, "…") {
+	if bob := ansi.Strip(rows[2*chatRowHeight+headNameRow]); !strings.Contains(bob, "Bob Example") || strings.Contains(bob, "…") {
 		t.Fatalf("a name that fits was cut: %q", bob)
 	}
 	// What is waiting is the part that must survive the cut.
-	if !strings.HasSuffix(ansi.Strip(rows[1]), " 7 ") {
-		t.Fatalf("the unread count fell off the end of the row: %q", ansi.Strip(rows[1]))
+	if !strings.HasSuffix(ansi.Strip(rows[2]), " 7  ") {
+		t.Fatalf("the unread count fell off the end of the row: %q", ansi.Strip(rows[2]))
 	}
 }

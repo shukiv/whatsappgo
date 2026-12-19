@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/shukiv/whatsappgo/internal/model"
 )
@@ -67,7 +68,7 @@ func TestAnAnswerCarriesTheMessageItAnswers(t *testing.T) {
 	if current.replyTo != "m1" {
 		t.Fatalf("the answer is to %q, wanted the message the keyboard was on", current.replyTo)
 	}
-	if !strings.Contains(current.View(), "answering: Alice Example: see you there") {
+	if !strings.Contains(ansi.Strip(current.View()), "↩ Alice Example: see you there") {
 		t.Fatalf("the box does not say what is being answered:\n%s", current.View())
 	}
 	current = pump(t, current, typed("outside now"), press("enter"))
