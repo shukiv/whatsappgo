@@ -22,8 +22,9 @@ use them; a rebuild does not replace an already running process.
   The keys at the foot are coloured and spread across the bar. The list says
   when in short ("Wed", "9 Nov"), a read message shows blue ticks instead of
   the word "read" (the Linux console and a terminal without colours still
-  say it), and a bubble's reactions
-  have room between them ("👍 2  🙌").
+  say it), a bubble's reactions stand a row below its words with room
+  between them ("👍 2  🙌"), and a name with no letters ("!!!?") shows its
+  first character in its square.
 - In a group, each writer's name above their messages has its own colour, as
   in WhatsApp, in the desktop app and the terminal client. The colour comes
   from the writer's address, so a person keeps the same colour in every group

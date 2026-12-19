@@ -604,6 +604,10 @@ func (a *app) messageLines(message model.Message, group bool, width int, selecte
 		}
 		shown = append(shown, side+content+side)
 	}
+	if pill != "" {
+		// The reactions stand a row off the words, as the design has them.
+		shown = append(shown, side+spread(fill, inner)+side)
+	}
 	if alone {
 		shown = append(shown, side+pill+spread(fill, inner-ansi.StringWidth(pill))+side)
 		pill = ""
