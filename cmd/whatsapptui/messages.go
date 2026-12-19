@@ -9,6 +9,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/muesli/termenv"
 
 	"github.com/shukiv/whatsappgo/internal/model"
 )
@@ -557,6 +558,13 @@ func (a *app) messageLines(message model.Message, group bool, width int, selecte
 		if !strings.HasPrefix(ticks, "✓") {
 			ticks, rest = "", marks
 		}
+		// The blue of the ticks says read, as it does in the app; only a
+		// terminal without the colours needs the word.
+		if !plain && lipgloss.ColorProfile() != termenv.Ascii {
+			for _, word := range []string{"read", "played"} {
+				rest = strings.TrimPrefix(strings.TrimPrefix(rest, word), " · ")
+			}
+		}
 		shownMarks = muted.Render(" ") + tickStyle.Render(ticks) + muted.Render(pick(ticks != "" && rest != "", " ", "")+rest)
 	}
 	end := muted.Render(clock) + shownMarks
@@ -735,12 +743,12 @@ func reactionLine(message model.Message) string {
 	parts := make([]string, 0, len(order))
 	for _, emoji := range order {
 		if counted[emoji] > 1 {
-			parts = append(parts, fmt.Sprintf("%s%d", emoji, counted[emoji]))
+			parts = append(parts, fmt.Sprintf("%s %d", emoji, counted[emoji]))
 			continue
 		}
 		parts = append(parts, emoji)
 	}
-	return strings.Join(parts, " ")
+	return strings.Join(parts, "  ")
 }
 
 // messageBody is what was said. Anything that is not words - a picture, a

@@ -1,9 +1,13 @@
 package main
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 
+	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/muesli/termenv"
 	"github.com/shukiv/whatsappgo/internal/model"
 	"github.com/shukiv/whatsappgo/internal/rpc"
 )
@@ -185,16 +189,30 @@ func TestAnEditReReadsTheOneMessageAndNotThePage(t *testing.T) {
 // were stored but never reached the open conversation, so a sent message kept
 // its single mark until the conversation was opened again.
 func TestAReceiptMovesTheMarksOnAMessageWeSent(t *testing.T) {
+	coloured(t)
+	blueTicks := regexp.MustCompile(`\x1b\[38;2;10;95;163;[0-9;]*m✓✓`)
 	fake := newFakeDaemon().answer("messages.list", aliceMessages())
 	current := driveFake(t, fake, aliceChat(), press("enter"))
-	if !strings.Contains(current.View(), "✓✓") || strings.Contains(current.View(), "✓✓ read") {
-		t.Fatalf("a delivered message should carry two marks and not say read:\n%s", current.View())
+	if view := current.View(); !strings.Contains(view, "✓✓") || blueTicks.MatchString(view) {
+		t.Fatalf("a delivered message should carry two grey marks:\n%s", view)
 	}
 	current = pump(t, current, eventMsg(rpc.Event{Event: "message.receipt", Data: map[string]any{
 		"chat_jid": alice, "message_ids": []string{"m2"}, "status": "read", "timestamp": noon + 200_000,
 	}}))
+	// The ticks turn blue, which says read without the word, as the app does;
+	// a terminal without the colours is told in words.
+	if view := current.View(); !blueTicks.MatchString(view) || strings.Contains(ansi.Strip(view), "✓✓ read") {
+		t.Fatalf("the receipt did not turn the ticks blue, or the word is still there:\n%q", view)
+	}
+	lipgloss.SetColorProfile(termenv.Ascii)
 	if !strings.Contains(current.View(), "✓✓ read") {
-		t.Fatalf("the receipt did not reach the conversation:\n%s", current.View())
+		t.Fatalf("a terminal with no colours is not told the message was read:\n%s", current.View())
+	}
+	lipgloss.SetColorProfile(termenv.TrueColor)
+	plain = true
+	t.Cleanup(func() { plain = false })
+	if !strings.Contains(ansi.Strip(current.View()), "✓✓ read") {
+		t.Fatalf("a plain terminal is not told the message was read:\n%s", ansi.Strip(current.View()))
 	}
 }
 
