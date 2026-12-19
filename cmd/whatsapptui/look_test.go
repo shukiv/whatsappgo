@@ -276,6 +276,16 @@ func TestReactionsThatDoNotFitTakeARowOfTheirOwn(t *testing.T) {
 	}
 }
 
+// The reactions on a bubble read as the design has them: each emoji with its
+// count apart from it, and room between one emoji and the next.
+func TestReactionsHaveRoomBetweenThem(t *testing.T) {
+	got := reactionLine(model.Message{Reactions: []model.Reaction{
+		{Emoji: "👍", SenderJID: alice}, {Emoji: "👍", SenderJID: "972500000003@s.whatsapp.net"}, {Emoji: "🙌", SenderJID: alice}}})
+	if got != "👍 2  🙌" {
+		t.Fatalf("the reactions read %q", got)
+	}
+}
+
 // A name that is only spaces of one kind or another is no name: nothing in
 // the list or under a group's name falls over on it.
 func TestANameOfSpacesIsNoName(t *testing.T) {

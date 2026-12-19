@@ -452,9 +452,10 @@ func chatTicks(chat model.Chat, base lipgloss.Style) string {
 	return base.Foreground(colourMuted).Render("✓") + base.Render(" ")
 }
 
-// rowTime is when a conversation last heard anything, as WhatsApp Web says it
-// in the list: the time today, "Yesterday", the day's name within the week,
-// and the date before that.
+// rowTime is when a conversation last heard anything, kept short beside the
+// name: the time today, "Yesterday", the day's short name within the week,
+// and the day and month before that, with the year only when it is not this
+// one.
 func rowTime(milliseconds int64, now time.Time) string {
 	if milliseconds <= 0 {
 		return ""
@@ -467,9 +468,11 @@ func rowTime(milliseconds int64, now time.Time) string {
 	case !when.Before(today.AddDate(0, 0, -1)):
 		return "Yesterday"
 	case !when.Before(today.AddDate(0, 0, -6)):
-		return when.Format("Monday")
+		return when.Format("Mon")
+	case when.Year() == now.Year():
+		return when.Format("2 Jan")
 	}
-	return when.Format("02/01/2006")
+	return when.Format("2 Jan 2006")
 }
 
 func (a *app) accountName() string {

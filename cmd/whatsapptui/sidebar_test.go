@@ -271,8 +271,8 @@ func TestTheLastMessageReadsAsTheDesktopListSaysIt(t *testing.T) {
 }
 
 // The time beside a conversation is a clock time today, "Yesterday", the
-// day's name within the week, and a date before that.
-func TestTheRowTimeIsSaidAsWhatsAppWebSaysIt(t *testing.T) {
+// day's short name within the week, and a short date before that.
+func TestTheRowTimeIsShort(t *testing.T) {
 	now := time.Date(2026, 11, 5, 15, 0, 0, 0, time.Local)
 	at := func(day, hour int) int64 { return time.Date(2026, 11, day, hour, 30, 0, 0, time.Local).UnixMilli() }
 	for when, want := range map[int64]string{
@@ -280,9 +280,11 @@ func TestTheRowTimeIsSaidAsWhatsAppWebSaysIt(t *testing.T) {
 		at(5, 0):  "00:30",
 		at(4, 23): "Yesterday",
 		at(4, 0):  "Yesterday",
-		at(2, 12): "Monday",
-		time.Date(2026, 10, 30, 0, 0, 0, 0, time.Local).UnixMilli():  "Friday",
-		time.Date(2026, 10, 29, 23, 0, 0, 0, time.Local).UnixMilli(): "29/10/2026",
+		at(2, 12): "Mon",
+		time.Date(2026, 10, 30, 0, 0, 0, 0, time.Local).UnixMilli():  "Fri",
+		time.Date(2026, 10, 29, 23, 0, 0, 0, time.Local).UnixMilli(): "29 Oct",
+		time.Date(2026, 1, 2, 9, 0, 0, 0, time.Local).UnixMilli():    "2 Jan",
+		time.Date(2025, 12, 31, 9, 0, 0, 0, time.Local).UnixMilli():  "31 Dec 2025",
 	} {
 		if got := rowTime(when, now); got != want {
 			t.Fatalf("rowTime(%s) = %q, wanted %q", time.UnixMilli(when), got, want)
