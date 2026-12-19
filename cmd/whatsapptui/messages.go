@@ -525,8 +525,8 @@ func (a *app) messageLines(message model.Message, group bool, width int, selecte
 	}
 	if who, said := replyParts(message); who != "" {
 		rows = append(rows,
-			row{text: fitLine(who, most-2), style: quote.Foreground(colourBrand).Bold(true), quoted: true},
-			row{text: fitLine(said, most-2), style: quote.Foreground(colourQuoteWords), quoted: true})
+			row{text: fitLine(who, most-2), style: quote.Foreground(colourBrand).Bold(true), right: rightToLeft(who), quoted: true},
+			row{text: fitLine(said, most-2), style: quote.Foreground(colourQuoteWords), right: rightToLeft(said), quoted: true})
 	}
 	body := messageBody(message)
 	if message.Kind == "audio" && !message.Revoked {
@@ -569,14 +569,16 @@ func (a *app) messageLines(message model.Message, group bool, width int, selecte
 	for _, r := range rows {
 		inner = max(inner, ansi.StringWidth(r.text)+pickInt(r.quoted, 2, 0))
 	}
-	inner = min(max(inner, endWidth+pickInt(pill != "", ansi.StringWidth(pill)+2, 0)), most)
-	if pill != "" && ansi.StringWidth(pill)+2+endWidth > inner {
-		pill = ""
-	}
+	// The reactions share the last row with the clock where both fit, and
+	// take a row of their own above it where they do not.
+	alone := pill != "" && ansi.StringWidth(pill)+2+endWidth > most
+	inner = min(max(inner, endWidth+pickInt(pill != "" && !alone, ansi.StringWidth(pill)+2, 0),
+		pickInt(alone, ansi.StringWidth(pill), 0)), most)
 	side := fill.Render(" ")
 	bar := fill.Foreground(paint.bar).Render(pick(message.FromMe, "▕", "▏"))
 	if plain {
-		bar = side
+		// The console has no thin bar, so a coloured cell stands in for it.
+		bar = lipgloss.NewStyle().Background(paint.bar).Render(" ")
 	}
 	if selected {
 		bar = fill.Foreground(colourBrand).Render(pick(message.FromMe, "▐", "▌"))
@@ -593,6 +595,10 @@ func (a *app) messageLines(message model.Message, group bool, width int, selecte
 			content = mark + r.style.Width(inner-2).Align(align).Render(r.text)
 		}
 		shown = append(shown, side+content+side)
+	}
+	if alone {
+		shown = append(shown, side+pill+spread(fill, inner-ansi.StringWidth(pill))+side)
+		pill = ""
 	}
 	shown = append(shown, side+pill+spread(fill, inner-ansi.StringWidth(pill)-endWidth)+end+side)
 	for at := range shown {

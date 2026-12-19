@@ -13,22 +13,26 @@ import (
 // ours and what is chosen, and blue for the keys. A light terminal gets the
 // same look in light colours. Every pair of words and ground here reads at
 // 4.5:1 or better.
+//
+// A terminal with only 256 colours, or 16, gets colours picked by hand for
+// it: the nearest of those to a deep navy is a bright blue, and to a pale
+// grey a magenta.
 var (
 	// The grounds, from the conversation out to the bars at the top and the
 	// foot of the window.
-	colourBack  = lipgloss.AdaptiveColor{Light: "#F5F7FA", Dark: "#0B111B"}
-	colourList  = lipgloss.AdaptiveColor{Light: "#EDF1F6", Dark: "#0E1622"}
-	colourHead  = lipgloss.AdaptiveColor{Light: "#E1E8F0", Dark: "#121D2C"}
-	colourPanel = lipgloss.AdaptiveColor{Light: "#E8EEF4", Dark: "#101925"}
-	colourFoot  = lipgloss.AdaptiveColor{Light: "#E1E8F0", Dark: "#131E2D"}
-	colourLine  = lipgloss.AdaptiveColor{Light: "#C5CFDB", Dark: "#263547"}
+	colourBack  = shade("#F5F7FA", "#0B111B", "255", "233", "15", "0")
+	colourList  = shade("#EDF1F6", "#0E1622", "255", "233", "15", "0")
+	colourHead  = shade("#E1E8F0", "#121D2C", "254", "234", "7", "0")
+	colourPanel = shade("#E8EEF4", "#101925", "254", "234", "15", "0")
+	colourFoot  = shade("#E1E8F0", "#131E2D", "254", "234", "7", "0")
+	colourLine  = shade("#C5CFDB", "#263547", "250", "237", "7", "8")
 
-	colourText   = lipgloss.AdaptiveColor{Light: "#142030", Dark: "#E1EAF4"}
-	colourMuted  = lipgloss.AdaptiveColor{Light: "#566779", Dark: "#899BAE"}
-	colourBrand  = lipgloss.AdaptiveColor{Light: "#006A4E", Dark: "#61EDB5"}
-	colourKey    = lipgloss.AdaptiveColor{Light: "#0A5FA3", Dark: "#73CBFF"}
-	colourDanger = lipgloss.AdaptiveColor{Light: "#C62828", Dark: "#FF9292"}
-	colourWait   = lipgloss.AdaptiveColor{Light: "#8A5A00", Dark: "#E8C547"}
+	colourText   = shade("#142030", "#E1EAF4", "235", "255", "0", "15")
+	colourMuted  = shade("#566779", "#899BAE", "243", "247", "8", "7")
+	colourBrand  = shade("#006A4E", "#61EDB5", "29", "85", "2", "10")
+	colourKey    = shade("#0A5FA3", "#73CBFF", "25", "117", "4", "12")
+	colourDanger = shade("#C62828", "#FF9292", "160", "210", "1", "9")
+	colourWait   = shade("#8A5A00", "#E8C547", "94", "221", "3", "11")
 
 	styleTitle    = lipgloss.NewStyle().Bold(true).Foreground(colourBrand)
 	styleMuted    = lipgloss.NewStyle().Foreground(colourMuted)
@@ -40,22 +44,24 @@ var (
 	// A message is a bubble with a bar down one side: the account's own on
 	// the right in green, everybody else's on the left in slate.
 	paintOwn = bubblePaint{
-		fill:  lipgloss.AdaptiveColor{Light: "#D4F3E5", Dark: "#104338"},
+		// With 16 colours, a dark terminal's green is too bright for words on
+		// it, so there our bubbles go without a fill: their side tells them.
+		fill:  shade("#D4F3E5", "#104338", "194", "23", "10", "0"),
 		words: colourText,
-		muted: lipgloss.AdaptiveColor{Light: "#3D6B5E", Dark: "#95C9BD"},
-		bar:   lipgloss.AdaptiveColor{Light: "#2E947A", Dark: "#2E947A"},
+		muted: shade("#3D6B5E", "#95C9BD", "29", "152", "0", "7"),
+		bar:   shade("#2E947A", "#2E947A", "36", "36", "2", "2"),
 	}
 	paintTheirs = bubblePaint{
-		fill:  lipgloss.AdaptiveColor{Light: "#FFFFFF", Dark: "#182432"},
+		fill:  shade("#FFFFFF", "#182432", "255", "235", "15", "8"),
 		words: colourText,
-		muted: lipgloss.AdaptiveColor{Light: "#566779", Dark: "#91A6B6"},
-		bar:   lipgloss.AdaptiveColor{Light: "#B4C1CF", Dark: "#34485B"},
+		muted: shade("#566779", "#91A6B6", "243", "247", "8", "7"),
+		bar:   shade("#B4C1CF", "#34485B", "250", "239", "7", "7"),
 	}
 	// The answered message quoted at the top of a bubble, and the pill the
 	// reactions sit on.
-	colourQuote      = lipgloss.AdaptiveColor{Light: "#DFF3EA", Dark: "#0C342E"}
-	colourQuoteWords = lipgloss.AdaptiveColor{Light: "#3B5A50", Dark: "#AACCC2"}
-	colourReaction   = lipgloss.AdaptiveColor{Light: "#E1E8F0", Dark: "#253648"}
+	colourQuote      = shade("#DFF3EA", "#0C342E", "194", "22", "15", "0")
+	colourQuoteWords = shade("#3B5A50", "#AACCC2", "239", "151", "0", "7")
+	colourReaction   = shade("#E1E8F0", "#253648", "254", "237", "7", "8")
 	// The account's own square, in the green.
 	colourDisc = colourBrand
 	// A conversation's square is in one of these, the same one every time
@@ -77,19 +83,30 @@ var (
 		{Light: "#00718A", Dark: "#4DD0E1"}, {Light: "#8A5A00", Dark: "#E8C547"},
 		{Light: "#5B6B00", Dark: "#B5D33D"}, {Light: "#9C2FA8", Dark: "#E18AEF"}}
 	// The open conversation's row, with the green bar beside it, and the row
-	// the keys are on.
-	colourRowOpen = lipgloss.AdaptiveColor{Light: "#CFE5EE", Dark: "#17394A"}
-	colourRowKeys = lipgloss.AdaptiveColor{Light: "#DCE4EC", Dark: "#172536"}
+	// the keys are on, which has a mark of its own too.
+	colourRowOpen = shade("#D9ECF2", "#153444", "195", "23", "14", "4")
+	colourRowKeys = shade("#DCE4EC", "#1E3247", "253", "236", "7", "8")
 	// The search box above the list, and the message box with its frame.
-	colourSearch  = lipgloss.AdaptiveColor{Light: "#FFFFFF", Dark: "#182535"}
-	colourBar     = lipgloss.AdaptiveColor{Light: "#FFFFFF", Dark: "#172536"}
-	colourBarLine = lipgloss.AdaptiveColor{Light: "#B4C1CF", Dark: "#34475C"}
-	colourAnswer  = lipgloss.AdaptiveColor{Light: "#DDF1EA", Dark: "#152F35"}
+	colourSearch  = shade("#FFFFFF", "#182535", "231", "235", "15", "8")
+	colourBar     = shade("#FFFFFF", "#172536", "231", "235", "15", "0")
+	colourBarLine = shade("#B4C1CF", "#34475C", "250", "239", "7", "8")
+	colourAnswer  = shade("#DDF1EA", "#152F35", "194", "23", "15", "0")
 	// How many messages are waiting, on a green pill; a grey one when the
 	// conversation is muted. Read ticks are the keys' blue.
-	colourBadgeText = lipgloss.AdaptiveColor{Light: "#FFFFFF", Dark: "#092319"}
-	colourRead      = colourKey
+	colourBadgeText = shade("#FFFFFF", "#092319", "231", "22", "15", "0")
+	// The initials on a plain terminal's solid square.
+	colourSquareText = shade("#FFFFFF", "#0B111B", "231", "233", "0", "0")
+	colourRead       = colourKey
 )
+
+// shade is one colour of the look, in a light terminal and a dark, with the
+// 256-colour and 16-colour numbers to use where a terminal has only those.
+func shade(light, dark, light256, dark256, light16, dark16 string) lipgloss.CompleteAdaptiveColor {
+	return lipgloss.CompleteAdaptiveColor{
+		Light: lipgloss.CompleteColor{TrueColor: light, ANSI256: light256, ANSI: light16},
+		Dark:  lipgloss.CompleteColor{TrueColor: dark, ANSI256: dark256, ANSI: dark16},
+	}
+}
 
 // bubblePaint is the colours of one kind of bubble: its fill, its words, the
 // clock and marks, and the bar down its side. Who wrote it has their own
@@ -99,12 +116,14 @@ type bubblePaint struct {
 }
 
 // tint is a colour laid thinly over a ground, the way a square's ground is
-// its letters' colour at a fraction of its strength.
-func tint(colour, ground lipgloss.AdaptiveColor, amount float64) lipgloss.AdaptiveColor {
-	return lipgloss.AdaptiveColor{
-		Light: mixed(colour.Light, ground.Light, amount),
-		Dark:  mixed(colour.Dark, ground.Dark, amount),
-	}
+// its letters' colour at a fraction of its strength. With fewer colours than
+// that takes, it is the ground itself.
+func tint(colour lipgloss.AdaptiveColor, ground lipgloss.CompleteAdaptiveColor, amount float64) lipgloss.CompleteAdaptiveColor {
+	ground.Light.TrueColor = mixed(colour.Light, ground.Light.TrueColor, amount)
+	ground.Dark.TrueColor = mixed(colour.Dark, ground.Dark.TrueColor, amount)
+	// A hex is rounded to the nearest of 256 colours, close enough for a tint.
+	ground.Light.ANSI256, ground.Dark.ANSI256 = ground.Light.TrueColor, ground.Dark.TrueColor
+	return ground
 }
 
 func mixed(colour, ground string, amount float64) string {

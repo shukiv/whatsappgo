@@ -229,3 +229,88 @@ func TestTheKeysAtTheFootAreNamedAndColoured(t *testing.T) {
 		t.Fatalf("keys with no room to spread are not close together: %q", narrow)
 	}
 }
+
+// Only one box has the keys. Opening what the search box found hands them to
+// the message box, and the search box takes them back from it.
+func TestOnlyOneBoxHasTheKeys(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	fake := newFakeDaemon().answer("chats.search", []model.Chat{{JID: bob, Title: "Bob Example"}}).
+		answer("messages.list", model.MessagePage{})
+	current := driveFake(t, fake, threeChats())
+	current = pump(t, current, click(4, 2), typed("bo"))
+	current = pump(t, current, click(4, rowOf(t, current, "Bob Example")), typed("hi"))
+	if current.open.JID != bob || current.finding || current.input.Value() != "hi" || current.find.Value() != "bo" {
+		t.Fatalf("after opening what was found, finding %v, the message box has %q and the search box %q",
+			current.finding, current.input.Value(), current.find.Value())
+	}
+	row := rowOf(t, current, headSearch)
+	line := ansi.Strip(strings.Split(current.View(), "\n")[row])
+	current = pump(t, current, click(ansi.StringWidth(line[:strings.Index(line, headSearch)])+2, row))
+	if !current.finding || current.composing {
+		t.Fatalf("the head's / Search left finding %v and writing %v", current.finding, current.composing)
+	}
+	current = pump(t, current, press("esc"), press("j"))
+	if current.input.Value() != "hi" || current.composing {
+		t.Fatalf("a key after the search box went into the message box: %q", current.input.Value())
+	}
+}
+
+// Reactions that do not fit beside the clock take a row of their own rather
+// than going missing.
+func TestReactionsThatDoNotFitTakeARowOfTheirOwn(t *testing.T) {
+	current := drive(t)
+	var reactions []model.Reaction
+	for _, emoji := range []string{"👍", "😂", "🙏", "🎉", "🔥", "😮", "😢"} {
+		reactions = append(reactions, model.Reaction{Emoji: emoji, SenderJID: alice})
+	}
+	lines := current.messageLines(model.Message{ID: "r1", FromMe: true, Timestamp: noon, Kind: "text", Body: "hi",
+		ReadAt: noon, Edited: true, ForwardingScore: 1, Starred: true, Reactions: reactions}, false, 80, false)
+	shown := ansi.Strip(strings.Join(lines, "\n"))
+	for _, reaction := range reactions {
+		if !strings.Contains(shown, reaction.Emoji) {
+			t.Fatalf("the reaction %s went missing:\n%s", reaction.Emoji, shown)
+		}
+	}
+	if last := ansi.Strip(lines[len(lines)-1]); strings.Contains(last, "👍") || !strings.Contains(last, "edited") {
+		t.Fatalf("the last row is %q, not the clock and the marks alone", last)
+	}
+}
+
+// A name that is only spaces of one kind or another is no name: nothing in
+// the list or under a group's name falls over on it.
+func TestANameOfSpacesIsNoName(t *testing.T) {
+	for _, name := range []string{"", "   ", "\u00a0", "\u2003\u3000", "\u200d"} {
+		if got := firstWord(name); strings.TrimSpace(got) != got || (got != "" && strings.Fields(got) == nil) {
+			t.Fatalf("firstWord(%q) = %q", name, got)
+		}
+		preview := chatPreview(model.Chat{JID: hikeGroup, IsGroup: true, LastMessagePreview: "hi",
+			LastMessageSenderName: name, LastMessageSenderJID: "972501234567@s.whatsapp.net"})
+		if !strings.HasSuffix(preview, ": hi") {
+			t.Fatalf("a writer named %q reads as %q", name, preview)
+		}
+		_ = memberLine(model.GroupInfo{ParticipantCount: 1, Participants: []model.GroupMember{{Name: name}}})
+	}
+	if got := firstWord("\u3000Dana Levi"); got != "Dana" {
+		t.Fatalf("firstWord of a name after a wide space is %q", got)
+	}
+}
+
+// The row the keys are on in the list has a mark beside it, which shows where
+// a terminal has no colours to tint it with.
+func TestTheListRowTheKeysAreOnIsMarked(t *testing.T) {
+	current := drive(t, threeChats())
+	current.focus = paneChats
+	current = pump(t, current, press("j"))
+	rows := current.chatRow(current.chats[1], 1, 40, time.Now())
+	if !strings.HasPrefix(ansi.Strip(rows[headNameRow]), "›") {
+		t.Fatalf("the row the keys are on has no mark: %q", ansi.Strip(rows[headNameRow]))
+	}
+	for _, at := range []int{0, 2} {
+		if strings.Contains(ansi.Strip(rows[at]), "›") {
+			t.Fatalf("the mark is on more than the name's row: %q", ansi.Strip(rows[at]))
+		}
+	}
+	if other := ansi.Strip(current.chatRow(current.chats[0], 0, 40, time.Now())[headNameRow]); strings.HasPrefix(other, "›") {
+		t.Fatalf("a row the keys are not on is marked: %q", other)
+	}
+}

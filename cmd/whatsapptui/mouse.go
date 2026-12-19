@@ -76,6 +76,11 @@ func (a *app) mouse(msg tea.MouseMsg) tea.Cmd {
 		if msg.Action != tea.MouseActionPress {
 			return nil
 		}
+		// A click anywhere but the search box takes the keys out of it.
+		if a.finding && (!inList || row >= searchRows()) {
+			a.finding = false
+			a.find.Blur()
+		}
 	default:
 		return nil
 	}
