@@ -839,6 +839,7 @@ Item {
 
             Label {
                 id: senderLabel
+                objectName: "senderLabel"
                 // Only a group needs to say who is talking. Repeating the other
                 // person's name above every message in a one-to-one chat is
                 // noise, and WhatsApp does not do it.
@@ -855,7 +856,8 @@ Item {
                     && String(root.modelData.chat_jid || "").endsWith("@g.us")
                 width: root.contentWidth
                 text: root.modelData.sender_name || senderNumber
-                color: Theme.primary
+                // Each writer in their own colour, as WhatsApp does (#48).
+                color: Theme.senderColor(root.modelData.sender_jid)
                 font.pixelSize: 12
                 font.weight: Font.DemiBold
                 elide: Text.ElideRight

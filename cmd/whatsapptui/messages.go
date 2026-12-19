@@ -411,7 +411,7 @@ func (a *app) messageLines(message model.Message, group bool, width int, selecte
 		rows = append(rows, row{fitLine(text, most), style, rightToLeft(text)})
 	}
 	if group && !message.FromMe {
-		line(a.who(message, group), fill.Foreground(paint.sender).Bold(true))
+		line(a.who(message, group), fill.Foreground(senderColour(message.SenderJID)).Bold(true))
 	}
 	if quoted := replyLine(message); quoted != "" {
 		line(quoted, muted)
