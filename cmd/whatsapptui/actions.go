@@ -317,6 +317,8 @@ func (a *app) help() tea.Cmd {
 	keys := []string{
 		"enter   open the conversation, or send what is typed",
 		"tab     move between the list and the conversation",
+		"/       search the conversations; esc empties the box",
+		"1 2 3   the list's tabs: All, Unread, Groups",
 		"j k     move through the list, or through the messages",
 		"g G     the oldest loaded message, the newest",
 		"i       write a message",

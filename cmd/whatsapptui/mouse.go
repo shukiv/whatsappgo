@@ -29,6 +29,8 @@ type hit struct {
 	composer bool
 	// One of the message bar's rows, whose buttons are told apart by column.
 	bar bool
+	// The row of the conversation's head with its buttons.
+	head bool
 }
 
 var nothing = hit{message: -1, item: -1}
@@ -86,13 +88,30 @@ func (a *app) mouse(msg tea.MouseMsg) tea.Cmd {
 		return nil
 	}
 	if inList {
-		// The account is above the list and does nothing when clicked. Each
-		// conversation is several rows tall, and a click on any of them opens
-		// it; the rows left over below the last whole one are nobody's.
-		account := a.accountRows(listWidth, paneHeight)
-		shown := (row - account) / chatRowHeight
+		// Above the conversations are the search box and the tabs, and below
+		// them the account, whose [?] shows the keys. Each conversation is
+		// several rows tall, and a click on any of them opens it; the rows
+		// left over below the last whole one are nobody's.
+		top, foot := a.listFrame(listWidth, paneHeight)
+		switch {
+		case row < searchRows() && top > 0:
+			return a.startFinding()
+		case row == searchRows() && top > 0:
+			if tab := a.tabAt(msg.X); tab >= 0 {
+				a.chooseTab(tab)
+			}
+			return nil
+		case row < top:
+			return nil
+		case row >= paneHeight-foot:
+			if row == paneHeight-foot+1+headNameRow && msg.X >= listWidth-1-len("[?]") && msg.X < listWidth-1 {
+				return a.help()
+			}
+			return nil
+		}
+		shown := (row - top) / chatRowHeight
 		at := a.chatTop + shown
-		if row < account || shown >= chatsShown(paneHeight-account) || at >= len(a.chats) {
+		if shown >= chatsShown(paneHeight-top-foot) || at >= len(a.chats) {
 			return nil
 		}
 		a.selected = at
@@ -106,6 +125,14 @@ func (a *app) mouse(msg tea.MouseMsg) tea.Cmd {
 		return nil
 	}
 	switch shown := a.hits[row]; {
+	case shown.head:
+		switch a.headButton(msg.X-listWidth-1, paneWidth) {
+		case "search":
+			return a.startFinding()
+		case "help":
+			return a.help()
+		}
+		return nil
 	case shown.composer:
 		if shown.bar {
 			switch a.barButton(msg.X-listWidth-1, paneWidth) {

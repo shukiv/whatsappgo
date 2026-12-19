@@ -7,6 +7,7 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/shukiv/whatsappgo/internal/model"
 )
@@ -100,28 +101,70 @@ func (a *app) reportTyping(typing bool) tea.Cmd {
 }
 
 // sendingMsg is whether this account may send in a group: not where only
-// the group's admins send and it is not one of them.
+// the group's admins send and it is not one of them. It carries who is in the
+// group too, for the line under its name.
 type sendingMsg struct {
 	generation int
 	chat       string
 	canSend    bool
+	members    string
 }
 
-// askSending asks the daemon whether this account may send in a group. Any
-// other conversation, and a group whose answer does not come, keeps its box.
+// askSending asks the daemon about a group: whether this account may send in
+// it, and who is in it. Any other conversation, and a group whose answer does
+// not come, keeps its box.
 func (a *app) askSending(chat string, generation int) tea.Cmd {
 	if !strings.HasSuffix(chat, "@g.us") {
 		return nil
 	}
 	return func() tea.Msg {
+		// The outer field wins over the group's own, so an answer that says
+		// nothing about sending is told apart from one that says no.
 		var info struct {
+			model.GroupInfo
 			CanSend *bool `json:"can_send"`
 		}
-		if err := a.daemon.call(a.ctx, "group.info", map[string]any{"chat_jid": chat}, &info); err != nil || info.CanSend == nil {
+		if err := a.daemon.call(a.ctx, "group.info", map[string]any{"chat_jid": chat}, &info); err != nil {
 			return nil
 		}
-		return sendingMsg{generation: generation, chat: chat, canSend: *info.CanSend}
+		return sendingMsg{generation: generation, chat: chat, canSend: info.CanSend == nil || *info.CanSend,
+			members: memberLine(info.GroupInfo)}
 	}
+}
+
+// memberLine is who is in a group, as the line under its name says it: how
+// many, then their first names, with this account last as "You".
+func memberLine(info model.GroupInfo) string {
+	count := max(info.ParticipantCount, len(info.Participants))
+	if count == 0 {
+		return ""
+	}
+	names := make([]string, 0, len(info.Participants))
+	self := false
+	for _, member := range info.Participants {
+		if member.IsSelf {
+			self = true
+			continue
+		}
+		name := safeLine(member.Name)
+		switch {
+		case name != "":
+			name = strings.Fields(name)[0]
+		case member.Phone != "":
+			name = "+" + safeLine(member.Phone)
+		default:
+			continue
+		}
+		names = append(names, name)
+	}
+	if self {
+		names = append(names, "You")
+	}
+	line := plural(count, "member", "members")
+	if len(names) > 0 {
+		line += " · " + strings.Join(names, ", ")
+	}
+	return line
 }
 
 // sending takes the answer for the conversation it was asked for. A group
@@ -132,6 +175,7 @@ func (a *app) sending(msg sendingMsg) tea.Cmd {
 		return nil
 	}
 	a.onlyAdmins = !msg.canSend
+	a.members = msg.members
 	if !a.onlyAdmins || !a.composing {
 		return nil
 	}
@@ -204,78 +248,100 @@ func (a *app) editSelected() tea.Cmd {
 
 // composerLines are the rows at the foot of the conversation: what the message
 // will answer or change, and the box itself.
-func (a *app) composerLines(width int) []string {
+func (a *app) composerLines(width int) (rows []string, bar int) {
 	if a.onlyAdmins {
 		said := styleMuted.Render(fitLine("Only admins can send messages.", width))
-		return []string{"", lipgloss.PlaceHorizontal(width, lipgloss.Center, said), ""}
+		return []string{"", lipgloss.PlaceHorizontal(width, lipgloss.Center, said), ""}, -1
 	}
-	lines := make([]string, 0, 3)
+	frame := lipgloss.NewStyle().Foreground(colourBarLine)
+	if a.composing {
+		frame = frame.Foreground(colourBrand)
+	}
+	inner := max(barLeft+barRight, width-4)
+	edge := func(left, right string) string {
+		return " " + frame.Render(left+strings.Repeat("─", inner)+right)
+	}
+	side := frame.Render("│")
+	rows = []string{edge("┌", "┐")}
+	box := lipgloss.NewStyle().Background(colourBar)
 	if a.preview.Title != "" || a.preview.URL != "" {
 		shown := safeLine(a.preview.Title)
 		if shown == "" {
 			shown = safeLine(a.preview.URL)
 		}
-		lines = append(lines, styleMuted.Render(fitLine("link: "+shown, width)))
+		line := box.Foreground(colourMuted).Render(" " + fitLine("link: "+shown, inner-2))
+		rows = append(rows, " "+side+painted(line, inner, colourBar, colourText)+side)
 	}
-	switch {
-	case a.editing != "":
-		lines = append(lines, styleMuted.Render(fitLine("changing: "+a.quoted(a.editing), width)))
-	case a.replyTo != "":
-		lines = append(lines, styleMuted.Render(fitLine("answering: "+a.quoted(a.replyTo), width)))
+	if a.editing != "" || a.replyTo != "" {
+		about := a.replyTo
+		mark := picture("↩ ", "answering: ")
+		if a.editing != "" {
+			about, mark = a.editing, picture("✎ ", "changing: ")
+		}
+		answer := lipgloss.NewStyle().Background(colourAnswer)
+		line := answer.Foreground(colourBrand).Render(picture("▎", "|")+mark) +
+			answer.Foreground(colourMuted).Render(fitLine(a.quoted(about), inner-1-ansi.StringWidth(mark)))
+		rows = append(rows, " "+side+painted(line, inner, colourAnswer, colourText)+side)
 	}
-	return append(lines, a.composerBar(width)...)
+	words := a.composerBar(inner)
+	for _, row := range words {
+		rows = append(rows, " "+side+row+side)
+	}
+	bar = len(rows) - 1
+	return append(rows, edge("└", "┘")), bar
 }
 
-// The message bar is three rows of the desktop client's input bar: the
-// paperclip and the face on the left, the words in the middle, and the
-// arrow that sends them on the right once there are any.
+// The message box's row: the prompt on the left, the words in the middle, and
+// on the right the buttons that attach, put in an emoji, and send.
 const (
-	composerHeight = 3
-	barLeft        = 7 // " 📎 🙂 "
-	barRight       = 4 // " ➤  "
+	barLeft  = 5 // " │ ❯ "
+	barRight = 17
 )
 
-// composerBar is the bar itself. One row of words sits on its middle row,
-// beside the buttons; more than that fill it from the top.
-func (a *app) composerBar(width int) []string {
-	bar := lipgloss.NewStyle().Background(colourBar)
-	room := max(4, width-barLeft-barRight)
-	words := inputRows(a.input.Value(), a.input.Position(), room, composerHeight, a.input.Placeholder, a.composing, bar)
-	top := 0
-	if len(words) == 1 {
-		top = 1
-	}
-	rows := make([]string, composerHeight)
-	for row := range rows {
-		left, middle, right := spread(bar, barLeft), spread(bar, room), spread(bar, barRight)
-		if row == 1 {
-			// The same columns where the font has no pictures.
-			buttons, arrow := " 📎 🙂 ", " ➤"
-			if plain {
-				buttons, arrow = " +  :) ", " >"
-			}
-			left = bar.Render(buttons)
-			if strings.TrimSpace(a.input.Value()) != "" {
-				right = bar.Foreground(colourBrand).Bold(true).Render(arrow) + spread(bar, barRight-2)
-			}
+// barButtons are the buttons at the right of the box's last row.
+func barButtons() (attach, emoji, send string) {
+	return "[+]", picture("☺", ":)"), picture("Send ↵", "Send")
+}
+
+// composerBar is the box's rows of words, each inner cells wide; the last of
+// them holds the buttons. One row grows to as many as three as the words do.
+func (a *app) composerBar(inner int) []string {
+	box := lipgloss.NewStyle().Background(colourBar)
+	attach, emoji, send := barButtons()
+	buttons := box.Render(" ") + box.Foreground(colourKey).Render(attach) + box.Render(" ") +
+		box.Foreground(colourKey).Render(emoji) + box.Render("  ") +
+		box.Foreground(colourBrand).Bold(true).Render(send) + box.Render(" ")
+	room := max(4, inner-3-ansi.StringWidth(buttons))
+	words := inputRows(a.input.Value(), a.input.Position(), room, 3, a.input.Placeholder, a.composing, box)
+	rows := make([]string, len(words))
+	for at, row := range words {
+		prompt, end := spread(box, 3), spread(box, ansi.StringWidth(buttons))
+		if at == 0 {
+			prompt = box.Render(" ") + box.Foreground(colourBrand).Bold(true).Render(picture("❯", ">")) + box.Render(" ")
 		}
-		if at := row - top; at >= 0 && at < len(words) {
-			middle = words[at]
+		if at == len(words)-1 {
+			end = buttons
 		}
-		rows[row] = left + middle + right
+		rows[at] = prompt + row + spread(box, room-ansi.StringWidth(row)) + end
 	}
 	return rows
 }
 
-// barButton is what a click at a column of the message bar presses: the
-// paperclip, the face, the arrow, or the words.
+// barButton is what a click on a column of the box's last row reaches.
 func (a *app) barButton(column, width int) string {
+	attach, emoji, send := barButtons()
+	inner := max(barLeft+barRight, width-4)
+	// The buttons end a space before the box's right side, which is the
+	// pane's last column but one.
+	sendAt := 2 + inner - 1 - ansi.StringWidth(send)
+	emojiAt := sendAt - 2 - ansi.StringWidth(emoji)
+	attachAt := emojiAt - 1 - ansi.StringWidth(attach)
 	switch {
-	case column < 4:
+	case column >= attachAt && column < attachAt+ansi.StringWidth(attach):
 		return "attach"
-	case column < barLeft:
+	case column >= emojiAt && column < emojiAt+ansi.StringWidth(emoji):
 		return "emoji"
-	case column >= width-barRight && strings.TrimSpace(a.input.Value()) != "":
+	case column >= sendAt && column < sendAt+ansi.StringWidth(send):
 		return "send"
 	}
 	return "words"

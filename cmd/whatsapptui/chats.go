@@ -498,21 +498,80 @@ func (a *app) markAllReadPrompt() tea.Cmd {
 		}})
 }
 
-// searchPrompt looks for a conversation by name or number.
-func (a *app) searchPrompt() tea.Cmd {
-	return a.type_("Find a conversation", "by name or by number", "", func(query string) tea.Cmd {
-		if query == "" {
-			return tea.Batch(a.loadChats(), a.counts())
+// archiveListing is what the list says it shows while it shows the archive.
+const archiveListing = "the archive"
+
+func newFinder() textinput.Model {
+	input := textinput.New()
+	input.Prompt = ""
+	input.CharLimit = 256
+	return input
+}
+
+// startFinding puts the keys in the search box above the list, with what was
+// looked for last still in it.
+func (a *app) startFinding() tea.Cmd {
+	a.finding = true
+	a.focus = paneChats
+	a.find.SetValue(a.query)
+	a.find.CursorEnd()
+	return a.find.Focus()
+}
+
+// stopFinding empties the search box and gives the list back whole.
+func (a *app) stopFinding() tea.Cmd {
+	a.finding, a.query, a.listing = false, "", ""
+	a.find.SetValue("")
+	a.find.Blur()
+	a.selected, a.chatTop = 0, 0
+	return tea.Batch(a.loadChats(), a.counts())
+}
+
+// findKey is a key while the search box has the keys. What is typed looks
+// for conversations at once, by name or by number; the arrows move through
+// what was found, enter opens one, and esc empties the box.
+func (a *app) findKey(msg tea.KeyMsg) tea.Cmd {
+	switch msg.String() {
+	case "esc":
+		return a.stopFinding()
+	case "tab":
+		a.finding = false
+		a.find.Blur()
+		return nil
+	case "up", "down":
+		return a.chatsKey(msg)
+	case "enter":
+		a.finding = false
+		a.find.Blur()
+		if chat, ok := a.selectedChat(); ok {
+			return tea.Batch(a.openChat(chat), a.enterComposer())
 		}
-		return func() tea.Msg {
-			var found []model.Chat
-			if err := a.daemon.call(a.ctx, "chats.search",
-				map[string]any{"query": query, "limit": pageMost}, &found); err != nil {
-				return failureMsg{err}
-			}
-			return foundChatsMsg{query: query, chats: found}
+		return nil
+	}
+	var moved tea.Cmd
+	a.find, moved = a.find.Update(msg)
+	query := strings.TrimSpace(a.find.Value())
+	if query == a.query {
+		return moved
+	}
+	a.query = query
+	if query == "" {
+		a.listing = ""
+		return tea.Batch(moved, a.loadChats())
+	}
+	return tea.Batch(moved, a.findChats(query))
+}
+
+// findChats asks the daemon for the conversations a search names.
+func (a *app) findChats(query string) tea.Cmd {
+	return func() tea.Msg {
+		var found []model.Chat
+		if err := a.daemon.call(a.ctx, "chats.search",
+			map[string]any{"query": query, "limit": pageMost}, &found); err != nil {
+			return failureMsg{err}
 		}
-	})
+		return foundChatsMsg{query: query, chats: found}
+	}
 }
 
 // archived shows the conversations in the archive, which are kept out of the
@@ -524,7 +583,7 @@ func (a *app) archived() tea.Cmd {
 			map[string]any{"limit": pageMost, "archived": true}, &found); err != nil {
 			return failureMsg{err}
 		}
-		return foundChatsMsg{query: "the archive", chats: found}
+		return foundChatsMsg{query: archiveListing, chats: found}
 	}
 }
 

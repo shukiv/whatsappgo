@@ -10,6 +10,16 @@ use them; a rebuild does not replace an already running process.
 
 ## Changed
 
+- The terminal client (`--tui`) has a new look: navy panels with a mint green
+  in a dark terminal, and the same in light colours in a light one. The list
+  has a search box that finds conversations as you type (`/`, `esc` empties
+  it) and All, Unread and Groups tabs (`1` to `3`, or a click). Conversations
+  and the account have square initials, the account sits at the foot of the
+  list, and the open conversation's head says who is in a group or when the
+  other person was last on WhatsApp ("Online" while they are). Bubbles have a
+  bar down their outer side, quoted messages and reactions sit inside them,
+  and the message box is a framed row with `[+]`, an emoji button and Send.
+  The keys at the foot are coloured and spread across the bar.
 - In a group, each writer's name above their messages has its own colour, as
   in WhatsApp, in the desktop app and the terminal client. The colour comes
   from the writer's address, so a person keeps the same colour in every group

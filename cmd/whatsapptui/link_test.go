@@ -37,7 +37,7 @@ func TestAProfileWithNoPhoneShowsAQRCodeToScan(t *testing.T) {
 	if !strings.Contains(view, "scan") || !strings.ContainsAny(view, "▀▄█") {
 		t.Fatalf("the QR code was not drawn:\n%s", view)
 	}
-	if !strings.Contains(view, "p phone number") {
+	if !strings.Contains(current.hints(), "p phone number") || !strings.Contains(ansi.Strip(view), "p Phone number") {
 		t.Fatalf("the footer does not offer the other way to link:\n%s", view)
 	}
 }

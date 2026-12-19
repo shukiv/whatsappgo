@@ -52,10 +52,20 @@ type app struct {
 	width, height int
 	focus         pane
 	status        status
-	chats         []model.Chat
-	selected      int
-	chatTop       int
-	failure       string
+	// What the daemon listed, and the part of it the chosen tab lets
+	// through, which is what is drawn and what the keys move through.
+	loaded   []model.Chat
+	chats    []model.Chat
+	tab      int
+	selected int
+	chatTop  int
+	failure  string
+
+	// The search box above the list: whether it has the keys, and what was
+	// last looked for in it.
+	finding bool
+	find    textinput.Model
+	query   string
 
 	// What each row of the conversation pane showed when it was last drawn,
 	// and which message each row of the conversation belongs to, so that a
@@ -66,8 +76,13 @@ type app struct {
 	// The open conversation, and the page of it that has been read. The
 	// generation counts how many times a conversation has been opened, so an
 	// answer about one the reader has left can be recognised and dropped.
-	open         model.Chat
-	generation   int
+	open       model.Chat
+	generation int
+	// What the line under the open conversation's name says: who is in a
+	// group, or when the other person was last there.
+	members      string
+	online       bool
+	lastSeen     int64
 	messages     []model.Message
 	hasMore      bool
 	nextBefore   int64
@@ -145,7 +160,7 @@ func newApp(ctx context.Context, d socket, profile string) *app {
 		d = noDaemon{}
 	}
 	return &app{ctx: ctx, daemon: d, profile: profile, width: 80, height: 24,
-		askedHistory: map[string]bool{}, input: newComposer()}
+		askedHistory: map[string]bool{}, input: newComposer(), find: newFinder()}
 }
 
 func (a *app) Init() tea.Cmd {
@@ -229,10 +244,15 @@ func (a *app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.statusFailed = true
 		a.failure = safeLine(msg.err.Error())
 	case chatsMsg:
-		a.chats = []model.Chat(msg)
-		if a.selected >= len(a.chats) {
-			a.selected = max(0, len(a.chats)-1)
+		// A search or the archive being shown is asked again rather than
+		// replaced by the whole list.
+		switch {
+		case a.query != "":
+			return a, a.findChats(a.query)
+		case a.listing == archiveListing:
+			return a, a.archived()
 		}
+		a.showChats([]model.Chat(msg))
 	case failureMsg:
 		a.failure = safeLine(msg.err.Error())
 	case pageMsg:
@@ -277,9 +297,21 @@ func (a *app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case labelsMsg:
 		return a, a.showLabels(msg)
 	case foundChatsMsg:
-		a.chats = msg.chats
-		a.selected = 0
+		// An answer to something typed before the last letter is not what
+		// the box now says.
+		if msg.query != archiveListing && msg.query != a.query {
+			return a, nil
+		}
+		fresh := msg.query != a.listing
+		a.showChats(msg.chats)
+		if fresh {
+			a.selected, a.chatTop = 0, 0
+		}
 		a.listing = msg.query
+	case presenceMsg:
+		if msg.chat == a.open.JID {
+			a.lastSeen = max(a.lastSeen, msg.lastSeen)
+		}
 	case onDateMsg:
 		if msg.chat != a.open.JID || msg.messageID == "" {
 			a.failure = "Nothing was said on that day in this conversation."
@@ -444,6 +476,16 @@ func (a *app) announcement(evt rpc.Event) tea.Cmd {
 		return tea.Batch(asks...)
 	case "connection.changed", "pairing.success", "profile.changed":
 		return a.loadStatus()
+	case "contact.presence":
+		var seen struct {
+			JID         string `json:"jid"`
+			Unavailable bool   `json:"unavailable"`
+			LastSeen    int64  `json:"last_seen"`
+		}
+		if eventData(evt, &seen) && seen.JID == a.open.JID && a.open.JID != "" {
+			a.online = !seen.Unavailable
+			a.lastSeen = max(a.lastSeen, seen.LastSeen)
+		}
 	case "daemon.error":
 		var about struct {
 			Message string `json:"message"`
@@ -475,6 +517,9 @@ func (a *app) key(msg tea.KeyMsg) tea.Cmd {
 	if a.picker != nil {
 		return a.pickerKey(msg)
 	}
+	if a.finding {
+		return a.findKey(msg)
+	}
 	if a.composing {
 		return a.composerKey(msg)
 	}
@@ -486,7 +531,7 @@ func (a *app) key(msg tea.KeyMsg) tea.Cmd {
 	case "m":
 		return a.chatMenu()
 	case "/":
-		return a.searchPrompt()
+		return a.startFinding()
 	case "tab":
 		if a.focus == paneChats {
 			a.focus = paneConversation
@@ -521,6 +566,13 @@ func (a *app) chatsKey(msg tea.KeyMsg) tea.Cmd {
 		}
 	case "r":
 		return tea.Batch(a.loadStatus(), a.loadChats(), a.counts())
+	case "1", "2", "3":
+		a.chooseTab(int(msg.String()[0] - '1'))
+	case "esc":
+		// Back from a search or the archive to the whole list.
+		if a.listing != "" || a.query != "" {
+			return a.stopFinding()
+		}
 	case "A":
 		return a.archived()
 	case "M":
@@ -606,44 +658,62 @@ func (a *app) layout() (listWidth, paneWidth, paneHeight int) {
 
 func (a *app) View() string {
 	listWidth, paneWidth, paneHeight := a.layout()
-	var body string
+	rows := make([]string, 0, a.height)
+	rows = append(rows, anchored(region(a.header(a.width), a.width, 1, colourHead)[0]))
 	if a.linking() {
-		body = lipgloss.NewStyle().Width(a.width).Height(paneHeight).Render(anchored(fitted(a.linkingLines(a.width, paneHeight), a.width)))
+		for _, row := range region(a.linkingLines(a.width, paneHeight), a.width, paneHeight, colourBack) {
+			rows = append(rows, anchored(row))
+		}
 	} else {
-		body = lipgloss.JoinHorizontal(lipgloss.Top,
-			stylePane.Width(listWidth).Height(paneHeight).Render(anchored(fitted(a.sidebar(listWidth, paneHeight), listWidth))),
-			lipgloss.NewStyle().Width(paneWidth).Height(paneHeight).Render(anchored(fitted(a.conversation(paneWidth, paneHeight), paneWidth))),
-		)
+		list := region(a.sidebar(listWidth, paneHeight), listWidth, paneHeight, colourList)
+		pane := region(a.conversation(paneWidth, paneHeight), paneWidth, paneHeight, colourBack)
+		border := painted(lipgloss.NewStyle().Foreground(colourLine).Render("│"), 1, colourBack, colourLine)
+		for at := range list {
+			rows = append(rows, anchored(list[at])+border+anchored(pane[at]))
+		}
 	}
-	// A line wider than the terminal is wrapped by the terminal, which pushes
-	// every row below it down and the title off the top.
-	return strings.Join([]string{
-		anchored(ansi.Truncate(a.header(), a.width, "…")),
-		body,
-		anchored(ansi.Truncate(a.footer(), a.width, "…")),
-	}, "\n")
+	return strings.Join(append(rows, anchored(region(a.footer(a.width), a.width, 1, colourFoot)[0])), "\n")
 }
 
-func (a *app) header() string {
-	where := safeLine(a.status.State)
+// header is the bar across the top: the name of the program and how the
+// connection is on the left, how many messages are waiting and whose account
+// this is on the right.
+func (a *app) header(width int) string {
+	dot, said := colourBrand, styleMuted
+	switch {
+	case a.connectionDown():
+		dot, said = colourDanger, styleDanger
+	case a.status.State != "connected":
+		dot = colourWait
+	}
+	where := a.connectionWords()
 	if where == "" {
-		where = "connecting"
+		where = "connecting…"
+	}
+	divider := lipgloss.NewStyle().Foreground(colourLine).Render("│")
+	left := " " + styleTitle.Render(picture("▰ ", "")+"WhatsAppGo") + "  " + divider + "  " +
+		lipgloss.NewStyle().Foreground(dot).Render(picture("●", "*")) + " " + said.Render(capitalised(where))
+	if a.listing != "" {
+		left += styleMuted.Render("  ·  " + safeLine(a.listing))
+	}
+	var right []string
+	if a.unreadEverywhere > 0 {
+		right = append(right, styleMuted.Render(fmt.Sprintf("%d unread", a.unreadEverywhere)))
+	}
+	if a.archivedChats > 0 {
+		right = append(right, styleMuted.Render(fmt.Sprintf("%d archived", a.archivedChats)))
 	}
 	who := visual(safeLine(a.status.UserName))
 	if who == "" {
 		who = a.profile
 	}
-	said := fmt.Sprintf("  %s  ·  %s", who, where)
-	if a.unreadEverywhere > 0 {
-		said += fmt.Sprintf("  ·  %s waiting", plural(a.unreadEverywhere, "message", "messages"))
+	right = append(right, lipgloss.NewStyle().Bold(true).Render(who))
+	end := strings.Join(right, "  "+divider+"  ") + " "
+	gap := width - ansi.StringWidth(left) - ansi.StringWidth(end)
+	if gap < 2 {
+		return left
 	}
-	if a.archivedChats > 0 {
-		said += fmt.Sprintf("  ·  %d archived", a.archivedChats)
-	}
-	if a.listing != "" {
-		said += "  ·  " + safeLine(a.listing)
-	}
-	return styleTitle.Render("WhatsAppGo") + styleMuted.Render(said)
+	return left + strings.Repeat(" ", gap) + end
 }
 
 // chatList draws as many conversations as the window has rows for. A height
@@ -652,7 +722,7 @@ func (a *app) header() string {
 // takes to show the conversation the keyboard is on.
 func (a *app) chatList(width, height int) string {
 	if len(a.chats) == 0 {
-		return styleMuted.Render("No conversations yet")
+		return "\n " + styleMuted.Render(pick(a.query != "" || a.tab != tabAll, "Nothing here", "No conversations yet"))
 	}
 	fits := chatsShown(height)
 	top := min(a.chatTop, max(0, len(a.chats)-fits))
@@ -688,8 +758,9 @@ func (a *app) conversation(width, height int) string {
 		return a.pickerLines(width, height)
 	}
 	lines, from, to := a.conversationLines(width)
-	box := a.composerLines(width)
-	room := max(1, height-1-len(box))
+	head := a.conversationHead(width)
+	box, bar := a.composerLines(width)
+	room := max(1, height-len(head)-len(box))
 	// Start at the bottom, then move only as far as it takes to show the
 	// message the keyboard is on - all of its bubble, not only its last row.
 	a.top = max(0, len(lines)-room)
@@ -697,8 +768,10 @@ func (a *app) conversation(width, height int) string {
 		a.top = from
 	}
 	end := min(len(lines), a.top+room)
-	rows := append([]string{a.conversationTitle(width)}, lines[a.top:end]...)
-	a.hits = append(a.hits, nothing)
+	rows := append(head, lines[a.top:end]...)
+	for at := range head {
+		a.hits = append(a.hits, hit{message: -1, item: -1, head: at == headNameRow})
+	}
 	for at := a.top; at < end; at++ {
 		shown := nothing
 		if at < len(a.lineOwners) {
@@ -715,37 +788,45 @@ func (a *app) conversation(width, height int) string {
 			a.hits = append(a.hits, nothing)
 			continue
 		}
-		a.hits = append(a.hits, hit{message: -1, item: -1, composer: true, bar: at >= len(box)-composerHeight})
+		a.hits = append(a.hits, hit{message: -1, item: -1, composer: true, bar: at == bar})
 	}
 	return strings.Join(append(rows, box...), "\n")
 }
 
-func (a *app) footer() string {
+func (a *app) footer(width int) string {
 	if a.failure != "" {
 		// What went wrong is often quoted back from the daemon, and a daemon
 		// answer can carry an account's own text inside it.
-		return styleDanger.Render(safeLine(a.failure))
+		return " " + styleDanger.Render(safeLine(a.failure))
 	}
+	return keyHints(width, a.hints())
+}
+
+// hints is the keys that work now, each a key and what it does.
+func (a *app) hints() string {
 	if a.prompt != nil {
-		return styleMuted.Render("enter accept · esc back")
+		return "enter accept · esc back"
 	}
 	if a.linking() {
-		return styleMuted.Render("p phone number · c QR code · q quit")
+		return "p phone number · c QR code · q quit"
 	}
 	if a.chooser != nil {
 		if a.chooser.footer != "" {
-			return styleMuted.Render(a.chooser.footer)
+			return a.chooser.footer
 		}
-		return styleMuted.Render("enter choose · j/k move · 1-9 pick · esc back")
+		return "enter choose · j/k move · 1-9 pick · esc back"
 	}
 	if a.picker != nil {
-		return styleMuted.Render("enter put it in · arrows move · tab next group · type to search · ctrl+s stickers · esc back")
+		return "enter put it in · arrows move · tab next group · type to search · ctrl+s stickers · esc back"
+	}
+	if a.finding {
+		return "enter open · ↑/↓ move · esc clear · tab leave · ctrl+c quit"
 	}
 	if a.composing {
 		if a.editing != "" || a.replyTo != "" {
-			return styleMuted.Render("enter send · esc drop the answer · ctrl+o attach · ctrl+g emoji · tab list · ctrl+c quit")
+			return "enter send · esc drop the answer · ctrl+o attach · ctrl+g emoji · tab list · ctrl+c quit"
 		}
-		return styleMuted.Render("enter send · esc stop typing · ctrl+o attach · ctrl+g emoji · tab list · ctrl+c quit")
+		return "enter send · esc stop typing · ctrl+o attach · ctrl+g emoji · tab list · ctrl+c quit"
 	}
 	if a.focus == paneConversation {
 		open := "o open"
@@ -753,9 +834,68 @@ func (a *app) footer() string {
 			open = pick(a.playing.id == message.ID && a.playing.command != nil, "o stop", "o play")
 		}
 		if a.onlyAdmins {
-			return styleMuted.Render(open + " · x react · ? keys · q quit")
+			return open + " · x react · ? keys · q quit"
 		}
-		return styleMuted.Render("i write · " + open + " · a attach · r answer · x react · ? keys · q quit")
+		return "i write · " + open + " · a attach · r answer · x react · ? keys · q quit"
 	}
-	return styleMuted.Render("enter open · m menu · / find · A archive · ? keys · q quit")
+	return "enter open · / search · 1-3 tabs · m menu · A archive · ? keys · q quit"
+}
+
+// keyHints draws hints the way the bar at the foot has them: each key in
+// bold blue with what it does after it, the key that quits in red, spread
+// across the bar when they fit and close together when they do not.
+func keyHints(width int, hints string) string {
+	parts := strings.Split(hints, " · ")
+	drawn := make([]string, 0, len(parts))
+	used := 0
+	for _, part := range parts {
+		key, does, _ := strings.Cut(part, " ")
+		style := lipgloss.NewStyle().Bold(true).Foreground(colourKey)
+		if does == "quit" {
+			style = style.Foreground(colourDanger)
+		}
+		hint := style.Render(keyName(key)) + " " + styleMuted.Render(capitalised(does))
+		drawn = append(drawn, hint)
+		used += ansi.StringWidth(hint)
+	}
+	if len(drawn) < 2 {
+		return " " + strings.Join(drawn, "")
+	}
+	gap := (width - 2 - used) / (len(drawn) - 1)
+	if gap < 3 {
+		return " " + strings.Join(drawn, "  ")
+	}
+	extra := (width - 2 - used) % (len(drawn) - 1)
+	var line strings.Builder
+	line.WriteString(" ")
+	for at, hint := range drawn {
+		line.WriteString(hint)
+		if at < len(drawn)-1 {
+			line.WriteString(strings.Repeat(" ", gap+pickInt(at < extra, 1, 0)))
+		}
+	}
+	return line.String()
+}
+
+// keyName writes a key the way the bar shows it: Enter, Esc, Tab, Ctrl+O.
+func keyName(key string) string {
+	if len(key) <= 1 {
+		return key
+	}
+	parts := strings.Split(key, "+")
+	for at, part := range parts {
+		if len(part) > 1 && part != "j/k" && part != "1-9" && part != "1-3" && part != "↑/↓" {
+			parts[at] = capitalised(part)
+		} else if len(part) == 1 && at > 0 {
+			parts[at] = strings.ToUpper(part)
+		}
+	}
+	return strings.Join(parts, "+")
+}
+
+func pickInt(when bool, yes, no int) int {
+	if when {
+		return yes
+	}
+	return no
 }

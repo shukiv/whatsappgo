@@ -14,7 +14,7 @@ import (
 // bar.
 func drawsBeyondPlain(view string) rune {
 	for _, r := range view {
-		if r == '\u200e' || (r >= 0x2800 && r <= 0x28ff) || r == '📎' || r == '🙂' || r == '➤' || r == '🎤' {
+		if r == '\u200e' || (r >= 0x2800 && r <= 0x28ff) || strings.ContainsRune("📎🙂➤🎤▄▀▏▕▎❯☺↵▰⌕●↩✎", r) {
 			return r
 		}
 	}
@@ -23,9 +23,9 @@ func drawsBeyondPlain(view string) rune {
 
 // In TWin and the Linux console the window draws with what their fonts have.
 // An older TWin shows each direction mark as a box and gives it a cell, which
-// pushed every row past the edge; neither has the braille of the discs, nor
-// the pictures of the message bar. Every row still fits the terminal, and the
-// discs keep their initials.
+// pushed every row past the edge; neither has the half blocks of the squares,
+// nor the pictures of the message box. Every row still fits the terminal, and
+// the squares keep their initials.
 func TestAPlainTerminalGetsNoMarksNorBraille(t *testing.T) {
 	fake := newFakeDaemon().answer("messages.list", aliceMessages())
 	chats := chatsMsg([]model.Chat{{JID: alice, Title: "Alice Example", UnreadCount: 2},
@@ -46,9 +46,9 @@ func TestAPlainTerminalGetsNoMarksNorBraille(t *testing.T) {
 			t.Fatalf("row %d is %d cells in a terminal %d wide:\n%s", at, cells, current.width, view)
 		}
 	}
-	if !strings.Contains(ansi.Strip(view), " AE ") || !strings.Contains(ansi.Strip(view), " +  :) ") ||
-		!strings.Contains(ansi.Strip(view), "voice 0:42") {
-		t.Fatalf("the disc lost its initials or the bar its buttons:\n%s", view)
+	if !strings.Contains(ansi.Strip(view), " AE ") || !strings.Contains(ansi.Strip(view), " [+] :)  Send ") ||
+		!strings.Contains(ansi.Strip(view), "voice 0:42") || !strings.Contains(ansi.Strip(view), " > hi") {
+		t.Fatalf("the square lost its initials or the box its buttons:\n%s", view)
 	}
 }
 

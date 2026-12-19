@@ -48,7 +48,7 @@ func TestALongHebrewMessageWrapsFromItsFirstWords(t *testing.T) {
 		Kind: "text", Body: body}, false, 40, false)
 	var rows []string
 	for _, line := range lines {
-		if plain := strings.TrimSpace(ansi.Strip(line)); strings.ContainsFunc(plain, isRightToLeft) {
+		if plain := strings.Trim(ansi.Strip(line), " ▏"); strings.ContainsFunc(plain, isRightToLeft) {
 			rows = append(rows, plain)
 		}
 	}

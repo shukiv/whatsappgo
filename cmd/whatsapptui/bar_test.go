@@ -10,41 +10,57 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// barRows is the message bar as drawn: its three rows, and the column the
-// conversation pane starts at.
-func barRows(t *testing.T, current *app) ([]string, int) {
+// barRows is the message box as drawn, which of its rows holds the words and
+// the buttons, and the column the conversation pane starts at.
+func barRows(t *testing.T, current *app) ([]string, int, int) {
 	t.Helper()
 	listWidth, paneWidth, _ := current.layout()
-	rows := current.composerBar(paneWidth)
-	if len(rows) != composerHeight {
-		t.Fatalf("the bar is %d rows, not %d", len(rows), composerHeight)
-	}
+	rows, bar := current.composerLines(paneWidth)
 	for _, row := range rows {
-		if ansi.StringWidth(row) != paneWidth {
-			t.Fatalf("a row of the bar is %d cells in a %d-cell pane: %q", ansi.StringWidth(row), paneWidth, ansi.Strip(row))
+		if ansi.StringWidth(row) > paneWidth {
+			t.Fatalf("a row of the box is %d cells in a %d-cell pane: %q", ansi.StringWidth(row), paneWidth, ansi.Strip(row))
 		}
 	}
-	return rows, listWidth + 1
+	return rows, bar, listWidth + 1
 }
 
-// The message box is a bar three rows tall, as the desktop client's is: the
-// paperclip and the face on its left, the words beside them, and the arrow
-// that sends them once there are any. The window stays the terminal's height.
-func TestTheMessageBarIsThreeRowsTall(t *testing.T) {
+// columnOf is the pane column a piece of a row of the box starts at.
+func columnOf(t *testing.T, row, piece string) int {
+	t.Helper()
+	shown := ansi.Strip(row)
+	at := strings.Index(shown, piece)
+	if at < 0 {
+		t.Fatalf("%q is not in %q", piece, shown)
+	}
+	return ansi.StringWidth(shown[:at])
+}
+
+// The message box is a framed row: the prompt, the words, and the buttons that
+// attach, put in an emoji and send. The window stays the terminal's height.
+func TestTheMessageBoxIsAFramedRow(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	current := openAlice(t, newFakeDaemon(), aliceMessages())
 	if lines := strings.Split(current.View(), "\n"); len(lines) != current.height {
 		t.Fatalf("the window is %d rows and was drawn %d", current.height, len(lines))
 	}
-	rows, _ := barRows(t, current)
-	middle := ansi.Strip(rows[1])
-	if !strings.HasPrefix(middle, " 📎 🙂 ") || !strings.Contains(middle, "Type a message") || strings.Contains(middle, "➤") {
-		t.Fatalf("the bar's middle row is %q", middle)
+	rows, bar, _ := barRows(t, current)
+	if len(rows) != 3 || bar != 1 {
+		t.Fatalf("the box is %d rows with its words on row %d: %q", len(rows), bar, rows)
+	}
+	if top, bottom := ansi.Strip(rows[0]), ansi.Strip(rows[2]); !strings.HasPrefix(top, " ┌─") || !strings.HasSuffix(top, "─┐") ||
+		!strings.HasPrefix(bottom, " └─") || !strings.HasSuffix(bottom, "─┘") {
+		t.Fatalf("the box is not framed: %q", rows)
+	}
+	line := ansi.Strip(rows[bar])
+	for _, piece := range []string{"❯", "Type a message", "[+]", "☺", "Send ↵"} {
+		if !strings.Contains(line, piece) {
+			t.Fatalf("the box's row has no %q: %q", piece, line)
+		}
 	}
 	current = pump(t, current, press("i"), typed("hi"))
-	rows, _ = barRows(t, current)
-	if middle := ansi.Strip(rows[1]); !strings.Contains(middle, "hi") || !strings.Contains(middle, "➤") {
-		t.Fatalf("with words in it the bar's middle row is %q", middle)
+	rows, bar, _ = barRows(t, current)
+	if line := ansi.Strip(rows[bar]); !strings.Contains(line, "hi") || strings.Contains(line, "Type a message") {
+		t.Fatalf("with words in it the box's row is %q", line)
 	}
 }
 
@@ -96,32 +112,32 @@ func TestALongMessageWrapsOntoTheBarsRows(t *testing.T) {
 	}
 }
 
-// The paperclip opens the attach menu, the face the emoji, the arrow sends,
-// and the words start typing.
+// The [+] opens the attach menu, the face the emoji, Send sends, and the
+// words start typing.
 func TestTheBarsButtonsDoWhatTheySay(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	fake := newFakeDaemon()
 	current := openAlice(t, fake, aliceMessages())
 	row := rowOf(t, current, "Type a message")
-	_, start := barRows(t, current)
+	rows, bar, start := barRows(t, current)
+	line := rows[bar]
 
-	current = pump(t, current, click(start+1, row))
+	current = pump(t, current, click(start+columnOf(t, line, "[+]")+1, row))
 	if current.chooser == nil || current.chooser.title != "Attach" {
-		t.Fatal("the paperclip did not open the attach menu")
+		t.Fatal("the [+] did not open the attach menu")
 	}
-	current = pump(t, current, press("esc"), click(start+4, row))
+	current = pump(t, current, press("esc"), click(start+columnOf(t, line, "☺"), row))
 	if current.picker == nil {
 		t.Fatal("the face did not open the emoji")
 	}
-	current = pump(t, current, press("esc"), click(start+12, row))
+	current = pump(t, current, press("esc"), click(start+columnOf(t, line, "Type")+2, row))
 	if !current.composing {
 		t.Fatal("a click on the words did not start typing")
 	}
 	current = pump(t, current, typed("on my way"))
-	_, paneWidth, _ := current.layout()
-	current = pump(t, current, click(start+paneWidth-3, row))
+	current = pump(t, current, click(start+columnOf(t, line, "Send")+2, row))
 	if sent := fake.only(t, "message.send"); sent.text("text") != "on my way" {
-		t.Fatalf("the arrow sent %v", sent.params)
+		t.Fatalf("Send sent %v", sent.params)
 	}
 }
 

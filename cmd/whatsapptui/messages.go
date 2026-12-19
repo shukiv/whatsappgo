@@ -73,8 +73,52 @@ func (a *app) openChat(chat model.Chat) tea.Cmd {
 	a.input.SetValue("")
 	a.focus = paneConversation
 	a.onlyAdmins = false
+	a.members, a.online, a.lastSeen = "", false, 0
 	return tea.Batch(stopped, a.loadPage(chat.JID, a.generation, 0, "", pageSize, pageOpen),
-		a.askSending(chat.JID, a.generation))
+		a.askSending(chat.JID, a.generation), a.askPresence(chat.JID))
+}
+
+// presenceMsg is when the other person of a conversation was last on
+// WhatsApp, as this computer last heard it.
+type presenceMsg struct {
+	chat     string
+	lastSeen int64
+}
+
+// askPresence asks when the other person of a one-to-one conversation was
+// last there, and to be told when they come and go. A group has no one person
+// to ask about, and a channel nobody.
+func (a *app) askPresence(chat string) tea.Cmd {
+	if !strings.HasSuffix(chat, "@s.whatsapp.net") && !strings.HasSuffix(chat, "@lid") {
+		return nil
+	}
+	return tea.Batch(a.quiet("contact.presence.subscribe", map[string]any{"chat_jid": chat}), func() tea.Msg {
+		var info model.ChatInfo
+		if err := a.daemon.call(a.ctx, "chat.info", map[string]any{"chat_jid": chat}, &info); err != nil {
+			return nil
+		}
+		return presenceMsg{chat: chat, lastSeen: info.LastSeen}
+	})
+}
+
+// presenceWords is what the line under a one-to-one conversation's name says
+// about the other person: there now, or when they were last.
+func (a *app) presenceWords(now time.Time) string {
+	if a.online {
+		return "Online"
+	}
+	if a.lastSeen <= 0 {
+		return ""
+	}
+	seen := time.UnixMilli(a.lastSeen).In(now.Location())
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	switch {
+	case !seen.Before(today):
+		return "Last seen today at " + seen.Format("15:04")
+	case !seen.Before(today.AddDate(0, 0, -1)):
+		return "Last seen yesterday at " + seen.Format("15:04")
+	}
+	return "Last seen " + seen.Format("02/01/2006") + " at " + seen.Format("15:04")
 }
 
 // loadPage asks for one page of a conversation. The generation it was asked in
@@ -301,16 +345,78 @@ func (a *app) applyStar(id string, starred bool) {
 	}
 }
 
-// conversationTitle names what is open, and says what is known about it.
-func (a *app) conversationTitle(width int) string {
+// headNameRow is the row of the conversation's head that holds its name,
+// and the buttons beside it.
+const headNameRow = 1
+
+// The buttons at the right of the conversation's head.
+const (
+	headSearch = "/ Search"
+	headHelp   = "[?]"
+)
+
+// conversationHead is the panel above the conversation: its square, its name,
+// and under the name who is in it or when the other person was last there,
+// with the search and the keys at the right.
+func (a *app) conversationHead(width int) []string {
+	panel := lipgloss.NewStyle().Background(colourPanel)
+	rows := make([]string, squareRows)
 	if a.open.JID == "" {
-		return styleMuted.Render("Nothing open")
+		rows[headNameRow] = " " + panel.Foreground(colourMuted).Render("Nothing open")
+		return paintedRows(rows, width, colourPanel)
 	}
 	name := safeLine(a.open.Title)
 	if name == "" {
 		name = safeLine(shortJID(a.open.JID))
 	}
-	return styleTitle.Render(fitLine(name, width))
+	face := square(initials(name), discColour(a.open.JID), colourPanel)
+	buttons := panel.Foreground(colourKey).Render(headSearch) + panel.Render("   ") + panel.Foreground(colourMuted).Render(headHelp) + panel.Render(" ")
+	room := width - 1 - squareWidth - 2
+	if headButtonsShown(width) {
+		room -= ansi.StringWidth(buttons) + 1
+	} else {
+		buttons = ""
+	}
+	sub := a.members
+	if !strings.HasSuffix(a.open.JID, "@g.us") {
+		sub = a.presenceWords(time.Now())
+	}
+	shown := fitLine(name, room)
+	rows[0] = " " + face[0]
+	rows[1] = " " + face[1] + "  " + panel.Inherit(styleTitle).Render(shown) + spread(panel, room-ansi.StringWidth(shown)+1) + buttons
+	rows[2] = " " + face[2] + "  " + panel.Foreground(colourMuted).Render(fitLine(sub, room))
+	return paintedRows(rows, width, colourPanel)
+}
+
+// headButton is which of the head's buttons is drawn at a column of its name
+// row, if one is.
+func (a *app) headButton(column, width int) string {
+	help := width - 1 - ansi.StringWidth(headHelp)
+	search := help - 3 - ansi.StringWidth(headSearch)
+	switch {
+	case a.open.JID == "" || !headButtonsShown(width):
+		return ""
+	case column >= help && column < help+ansi.StringWidth(headHelp):
+		return "help"
+	case column >= search && column < search+ansi.StringWidth(headSearch):
+		return "search"
+	}
+	return ""
+}
+
+// headButtonsShown is whether the head is wide enough for its buttons and
+// still a few letters of the name.
+func headButtonsShown(width int) bool {
+	buttons := ansi.StringWidth(headSearch) + 3 + ansi.StringWidth(headHelp) + 1
+	return width-1-squareWidth-2-buttons-1 >= minRowWords
+}
+
+// paintedRows is rows laid on one ground to a width.
+func paintedRows(rows []string, width int, ground lipgloss.TerminalColor) []string {
+	for at, row := range rows {
+		rows[at] = painted(row, width, ground, colourText)
+	}
+	return rows
 }
 
 // conversationLines is the whole loaded conversation, oldest first, one
@@ -324,13 +430,13 @@ func (a *app) conversationTitle(width int) string {
 func (a *app) conversationLines(width int) (lines []string, from, to int) {
 	a.lineOwners = nil
 	if a.open.JID == "" {
-		return []string{styleMuted.Render("Open a conversation with enter")}, 0, 0
+		return []string{" " + styleMuted.Render("Open a conversation with enter")}, 0, 0
 	}
 	if len(a.messages) == 0 {
 		if a.waitingHistory || a.loadingOlder {
-			return []string{styleMuted.Render("Asking for messages…")}, 0, 0
+			return []string{" " + styleMuted.Render("Asking for messages…")}, 0, 0
 		}
-		return []string{styleMuted.Render("No messages here yet")}, 0, 0
+		return []string{" " + styleMuted.Render("No messages here yet")}, 0, 0
 	}
 	group := strings.HasSuffix(a.open.JID, "@g.us")
 	lines = make([]string, 0, len(a.messages)*2+1)
@@ -342,9 +448,9 @@ func (a *app) conversationLines(width int) (lines []string, from, to int) {
 	}
 	switch {
 	case a.waitingHistory:
-		lines = append(lines, styleMuted.Render("asking the account for older messages…"))
+		lines = append(lines, " "+styleMuted.Render("asking the account for older messages…"))
 	case a.hasMore:
-		lines = append(lines, styleMuted.Render("older messages above"))
+		lines = append(lines, " "+styleMuted.Render("older messages above"))
 	}
 	lastDay := ""
 	for index, message := range a.messages {
@@ -360,8 +466,8 @@ func (a *app) conversationLines(width int) (lines []string, from, to int) {
 			}
 		}
 		if message.ID != "" && message.ID == a.unreadFrom && a.unreadCount > 0 {
-			lines = append(lines, styleUnread.Render(fmt.Sprintf("── %s ──",
-				plural(a.unreadCount, "unread message", "unread messages"))))
+			lines = append(lines, dividerLine(plural(a.unreadCount, "unread message", "unread messages"),
+				width, styleUnread, styleUnread))
 		}
 		here := index == a.cursor
 		owned(-1)
@@ -379,17 +485,18 @@ func (a *app) conversationLines(width int) (lines []string, from, to int) {
 	return lines, from, to
 }
 
-// messageLines draws one message as a bubble, the way the window does: what
-// this account sent on the right, what anybody else sent on the left, and the
-// clock and how far it got in the bubble's bottom corner.
+// messageLines draws one message as a bubble: what this account sent on the
+// right with a green bar down its right side, what anybody else sent on the
+// left with a slate bar down its left, and the clock and how far it got in the
+// bubble's bottom corner, with any reactions on a pill beside them.
 //
 // Which message the keys act on has to be visible without colour, since a
-// terminal may have none, so its bubble is drawn with a heavy line.
+// terminal may have none, so its bar is drawn heavy.
 func (a *app) messageLines(message model.Message, group bool, width int, selected bool) []string {
-	// Room for the mark that shows which message the keys are on, and for a
-	// space either side of the words.
+	// Room for the bar, for a space either side of the words, and for a
+	// column between the bubble and the edge of the pane.
 	const frame = 4
-	// A bubble takes at most three quarters of the pane, as in the window.
+	// A bubble takes at most three quarters of the pane.
 	most := max(8, width*3/4-frame)
 	paint := paintTheirs
 	if message.FromMe {
@@ -397,24 +504,29 @@ func (a *app) messageLines(message model.Message, group bool, width int, selecte
 	}
 	fill := lipgloss.NewStyle().Background(paint.fill)
 	words, muted := fill.Foreground(paint.words), fill.Foreground(paint.muted)
+	quote := lipgloss.NewStyle().Background(colourQuote)
 
 	// Each row of the bubble, put in the order the terminal shows it, and
 	// whether it was written right to left: those start at the bubble's
 	// right edge, which is where somebody reading them looks for the start.
+	// The rows of a quoted message are drawn on the quote's own ground.
 	type row struct {
-		text  string
-		style lipgloss.Style
-		right bool
+		text   string
+		style  lipgloss.Style
+		right  bool
+		quoted bool
 	}
 	var rows []row
 	line := func(text string, style lipgloss.Style) {
-		rows = append(rows, row{fitLine(text, most), style, rightToLeft(text)})
+		rows = append(rows, row{text: fitLine(text, most), style: style, right: rightToLeft(text)})
 	}
 	if group && !message.FromMe {
 		line(a.who(message, group), fill.Foreground(senderColour(message.SenderJID)).Bold(true))
 	}
-	if quoted := replyLine(message); quoted != "" {
-		line(quoted, muted)
+	if who, said := replyParts(message); who != "" {
+		rows = append(rows,
+			row{text: fitLine(who, most-2), style: quote.Foreground(colourBrand).Bold(true), quoted: true},
+			row{text: fitLine(said, most-2), style: quote.Foreground(colourQuoteWords), quoted: true})
 	}
 	body := messageBody(message)
 	if message.Kind == "audio" && !message.Revoked {
@@ -424,43 +536,73 @@ func (a *app) messageLines(message model.Message, group bool, width int, selecte
 	for _, paragraph := range strings.Split(body, "\n") {
 		rtl := rightToLeft(paragraph)
 		for _, wrapped := range strings.Split(ansi.Wrap(paragraph, most, " -"), "\n") {
-			rows = append(rows, row{visualIn(wrapped, rtl), words, rtl})
+			rows = append(rows, row{text: visualIn(wrapped, rtl), style: words, right: rtl})
 		}
 	}
+
+	// The last row: the reactions on their pill at the left, the clock and
+	// the marks at the right, read ticks in blue.
+	pill := ""
 	if reactions := reactionLine(message); reactions != "" {
-		line(reactions, words)
+		pill = lipgloss.NewStyle().Background(colourReaction).Foreground(colourText).Render(" " + fitLine(reactions, most-8) + " ")
 	}
-	footer := stamp(message.Timestamp)
-	if marks := messageMarks(message); marks != "" {
-		footer += " " + marks
+	clock, marks := stamp(message.Timestamp), messageMarks(message)
+	shownMarks := ""
+	if marks != "" {
+		ticks, rest, _ := strings.Cut(marks, " ")
+		tickStyle := muted
+		if strings.HasPrefix(marks, "✓✓ read") || strings.HasPrefix(marks, "✓✓ played") {
+			tickStyle = fill.Foreground(colourRead)
+		}
+		if !strings.HasPrefix(ticks, "✓") {
+			ticks, rest = "", marks
+		}
+		shownMarks = muted.Render(" ") + tickStyle.Render(ticks) + muted.Render(pick(ticks != "" && rest != "", " ", "")+rest)
 	}
-	rows = append(rows, row{fitLine(footer, most), muted, true})
+	end := muted.Render(clock) + shownMarks
+	endWidth := ansi.StringWidth(end)
+	if endWidth > most {
+		end, endWidth = muted.Render(fitLine(clock+" "+marks, most)), min(most, ansi.StringWidth(clock+" "+marks))
+	}
 
 	inner := 0
 	for _, r := range rows {
-		inner = max(inner, ansi.StringWidth(r.text))
+		inner = max(inner, ansi.StringWidth(r.text)+pickInt(r.quoted, 2, 0))
 	}
-	inner = min(inner, most)
+	inner = min(max(inner, endWidth+pickInt(pill != "", ansi.StringWidth(pill)+2, 0)), most)
+	if pill != "" && ansi.StringWidth(pill)+2+endWidth > inner {
+		pill = ""
+	}
 	side := fill.Render(" ")
-	lines := make([]string, len(rows))
-	for at, r := range rows {
+	bar := fill.Foreground(paint.bar).Render(pick(message.FromMe, "▕", "▏"))
+	if plain {
+		bar = side
+	}
+	if selected {
+		bar = fill.Foreground(colourBrand).Render(pick(message.FromMe, "▐", "▌"))
+	}
+	shown := make([]string, 0, len(rows)+1)
+	for _, r := range rows {
 		align := lipgloss.Left
 		if r.right {
 			align = lipgloss.Right
 		}
-		// A bar beside the message the keys are on, the whole height of it.
-		mark := "  "
-		if selected {
-			mark = styleTitle.Render("▌") + " "
+		content := r.style.Width(inner).Align(align).Render(r.text)
+		if r.quoted {
+			mark := quote.Foreground(colourBrand).Render(picture("▎", "|")) + quote.Render(" ")
+			content = mark + r.style.Width(inner-2).Align(align).Render(r.text)
 		}
-		lines[at] = mark + side + r.style.Width(inner).Align(align).Render(r.text) + side
+		shown = append(shown, side+content+side)
 	}
-	if message.FromMe {
-		for at := range lines {
-			lines[at] = lipgloss.PlaceHorizontal(width, lipgloss.Right, lines[at])
+	shown = append(shown, side+pill+spread(fill, inner-ansi.StringWidth(pill)-endWidth)+end+side)
+	for at := range shown {
+		if message.FromMe {
+			shown[at] = lipgloss.PlaceHorizontal(width, lipgloss.Right, shown[at]+bar+" ")
+		} else {
+			shown[at] = " " + bar + shown[at]
 		}
 	}
-	return lines
+	return shown
 }
 
 // rightToLeft says whether a line starts in a script written right to left,
@@ -477,10 +619,28 @@ func rightToLeft(line string) bool {
 	return false
 }
 
-// dayLine names the day the messages under it were sent on, where it changes.
+// dayLine names the day the messages under it were sent on, where it changes,
+// in a line across the pane.
 func dayLine(milliseconds int64, width int) string {
-	day := time.UnixMilli(milliseconds).Format("Monday, 2 January 2006")
-	return lipgloss.PlaceHorizontal(width, lipgloss.Center, styleMuted.Render("── "+day+" ──"))
+	now := time.Now()
+	when := time.UnixMilli(milliseconds).In(now.Location())
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	day := when.Format("Monday, 2 January 2006")
+	switch {
+	case !when.Before(today) && when.Before(today.AddDate(0, 0, 1)):
+		day = "Today"
+	case !when.Before(today.AddDate(0, 0, -1)) && when.Before(today):
+		day = "Yesterday"
+	}
+	return dividerLine(strings.ToUpper(day), width, lipgloss.NewStyle().Foreground(colourLine), styleMuted)
+}
+
+// dividerLine is words in the middle of a line across the pane.
+func dividerLine(words string, width int, line, said lipgloss.Style) string {
+	words = " " + words + " "
+	room := max(0, width-2-ansi.StringWidth(words))
+	left := room / 2
+	return " " + line.Render(strings.Repeat("─", left)) + said.Render(words) + line.Render(strings.Repeat("─", room-left))
 }
 
 // who wrote it. A conversation with one other person says their name once, at
@@ -527,26 +687,27 @@ func messageMarks(message model.Message) string {
 	return strings.Join(marks, " · ")
 }
 
-// replyLine is the message this one answers, as the sender quoted it.
-func replyLine(message model.Message) string {
+// replyParts is the message this one answers, as the sender quoted it: who
+// wrote it and what it said, or nothing when it answers none.
+func replyParts(message model.Message) (who, said string) {
 	if message.ReplyTo == "" && message.ReplyPreview == "" {
-		return ""
+		return "", ""
 	}
-	who := safeLine(message.ReplySender)
+	who = safeLine(message.ReplySender)
 	if message.ReplyFromMe {
 		who = "You"
 	}
 	if who == "" {
 		who = "earlier"
 	}
-	preview := safeLine(message.ReplyPreview)
+	said = safeLine(message.ReplyPreview)
 	if message.ReplyViewOnce {
-		preview = "view once"
+		said = "view once"
 	}
-	if preview == "" {
-		preview = "a message"
+	if said == "" {
+		said = "a message"
 	}
-	return "┌ " + who + ": " + preview
+	return who, said
 }
 
 func reactionLine(message model.Message) string {
