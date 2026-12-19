@@ -511,11 +511,15 @@ func newFinder() textinput.Model {
 // startFinding puts the keys in the search box above the list, with what was
 // looked for last still in it.
 func (a *app) startFinding() tea.Cmd {
+	var left tea.Cmd
+	if a.composing {
+		left = a.leaveComposer()
+	}
 	a.finding = true
 	a.focus = paneChats
 	a.find.SetValue(a.query)
 	a.find.CursorEnd()
-	return a.find.Focus()
+	return tea.Batch(left, a.find.Focus())
 }
 
 // stopFinding empties the search box and gives the list back whole.

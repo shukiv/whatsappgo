@@ -68,7 +68,9 @@ func TestAMenuNumberStaysLeftOfAHebrewItem(t *testing.T) {
 	current.ask("Forward to", "", 0, choice{label: "משפחה"})
 	for _, row := range strings.Split(ansi.Strip(current.chooserLines(40, 10)), "\n") {
 		if strings.Contains(row, "החפשמ") {
-			if !strings.HasPrefix(row, " 1 החפשמ") {
+			// The first item has the cursor, whose mark takes the space
+			// before the number.
+			if !strings.HasPrefix(row, "›1 החפשמ") {
 				t.Fatalf("the item's number is not at its left: %q", row)
 			}
 			return

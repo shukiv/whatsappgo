@@ -748,11 +748,13 @@ func (a *app) chatList(width, height int) string {
 // desktop client, and the window holds whichever message the keyboard is on.
 func (a *app) conversation(width, height int) string {
 	a.hits = nil
+	// A question stands off the line between the panes, as the messages do.
+	inset := func(block string) string { return "  " + strings.ReplaceAll(block, "\n", "\n  ") }
 	if a.prompt != nil {
-		return a.promptLines(width)
+		return inset(a.promptLines(max(1, width-2)))
 	}
 	if a.chooser != nil {
-		return a.chooserLines(width, height)
+		return inset(a.chooserLines(max(1, width-2), height))
 	}
 	if a.picker != nil {
 		return a.pickerLines(width, height)

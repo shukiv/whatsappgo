@@ -30,12 +30,12 @@ const (
 // colour, on that colour laid thinly over the ground. A plain terminal has no
 // half blocks and may have few colours, so there it is a solid square of the
 // colour with the initials in its middle.
-func square(letters string, colour, ground lipgloss.AdaptiveColor) []string {
+func square(letters string, colour lipgloss.AdaptiveColor, ground lipgloss.CompleteAdaptiveColor) []string {
 	letters = ansi.Truncate(letters, squareWidth-2, "")
 	left := (squareWidth - ansi.StringWidth(letters)) / 2
 	right := squareWidth - ansi.StringWidth(letters) - left
 	if plain {
-		solid := lipgloss.NewStyle().Background(colour).Foreground(colourBadgeText)
+		solid := lipgloss.NewStyle().Background(colour).Foreground(colourSquareText)
 		blank := solid.Render(strings.Repeat(" ", squareWidth))
 		return []string{blank,
 			solid.Render(strings.Repeat(" ", left)) + solid.Bold(true).Render(letters) + solid.Render(strings.Repeat(" ", right)),
@@ -52,7 +52,7 @@ func square(letters string, colour, ground lipgloss.AdaptiveColor) []string {
 }
 
 // tintOver is a square's ground: its colour laid thinly over the row's.
-func tintOver(colour, ground lipgloss.AdaptiveColor) lipgloss.AdaptiveColor {
+func tintOver(colour lipgloss.AdaptiveColor, ground lipgloss.CompleteAdaptiveColor) lipgloss.CompleteAdaptiveColor {
 	return tint(colour, ground, 0.16)
 }
 
@@ -231,7 +231,7 @@ func (a *app) account(width int) []string {
 		dot = colourWait
 	}
 	panel := lipgloss.NewStyle().Background(colourPanel)
-	face := square(initials(a.accountName()), colour, colourPanel)
+	face := square(initials(a.accountName()), lipgloss.AdaptiveColor{Light: colour.Light.TrueColor, Dark: colour.Dark.TrueColor}, colourPanel)
 	room := width - 1 - squareWidth - 2 - 1
 	help := "[?]"
 	name := fitLine(a.accountName(), room-gapBefore(help))
@@ -251,6 +251,15 @@ func (a *app) account(width int) []string {
 		rows[at] = painted(rows[at], width, colourPanel, colourText)
 	}
 	return rows
+}
+
+// firstWord is the first word of a name that came from the account, or
+// nothing when the name, once cleaned, has no word in it.
+func firstWord(name string) string {
+	if words := strings.Fields(safeLine(name)); len(words) > 0 {
+		return words[0]
+	}
+	return ""
 }
 
 // capitalised is words with their first letter made a capital, as the bars
@@ -293,7 +302,13 @@ func (a *app) chatRow(chat model.Chat, index, width int, now time.Time) []string
 	}
 	base := lipgloss.NewStyle().Background(ground)
 	bar := spread(base, 1)
-	if open {
+	keys := index == a.selected && a.focus == paneChats
+	switch {
+	case keys:
+		// The row the keys are on is marked, not only tinted, so that it
+		// shows without colour; on the open row too.
+		bar = base.Foreground(colourKey).Bold(true).Render(picture("›", ">"))
+	case open:
 		bar = base.Foreground(colourBrand).Render("▌")
 	}
 	title := safeLine(chat.Title)
@@ -336,6 +351,9 @@ func (a *app) chatRow(chat model.Chat, index, width int, now time.Time) []string
 	lines := []string{spread(base, room), top, under}
 	for at := range lines {
 		left := bar + spread(base, 1)
+		if keys && at != 1 {
+			left = spread(base, 2) // one mark, beside the name
+		}
 		if face != nil {
 			left += face[at] + spread(base, 2)
 		}
@@ -407,8 +425,8 @@ func previewSender(chat model.Chat) string {
 	}
 	jid := safeLine(chat.LastMessageSenderJID)
 	local := shortJID(jid)
-	if name := safeLine(chat.LastMessageSenderName); name != "" && name != jid && name != local && name != "+"+local {
-		return strings.Fields(name)[0]
+	if name := firstWord(chat.LastMessageSenderName); name != "" && name != jid && name != local && name != "+"+local {
+		return name
 	}
 	switch {
 	case strings.HasSuffix(jid, "@s.whatsapp.net") && local != "":

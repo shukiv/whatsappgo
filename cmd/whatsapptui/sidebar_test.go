@@ -23,7 +23,7 @@ func connectedAs(name string) statusMsg {
 // and the tabs.
 func TestTheAccountSitsInASquareAtTheFootOfTheList(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	drawn := square(initials("Dana Levi"), colourDisc, colourPanel)
+	drawn := square(initials("Dana Levi"), discColour(alice), colourPanel)
 	want := []string{"▄▄▄▄", " DL ", "▀▀▀▀"}
 	if len(drawn) != len(want) {
 		t.Fatalf("the square is %d rows, not %d: %q", len(drawn), len(want), drawn)

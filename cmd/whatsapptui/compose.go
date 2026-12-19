@@ -34,6 +34,9 @@ func newComposer() textinput.Model {
 // the sidebar leaves the cursor in the message box, ready to answer.
 func (a *app) enterComposer() tea.Cmd {
 	a.focus = paneConversation
+	// The search box lets go of the keys; what was looked for stays in it.
+	a.finding = false
+	a.find.Blur()
 	if a.onlyAdmins {
 		return nil
 	}
@@ -146,10 +149,9 @@ func memberLine(info model.GroupInfo) string {
 			self = true
 			continue
 		}
-		name := safeLine(member.Name)
+		name := firstWord(member.Name)
 		switch {
 		case name != "":
-			name = strings.Fields(name)[0]
 		case member.Phone != "":
 			name = "+" + safeLine(member.Phone)
 		default:

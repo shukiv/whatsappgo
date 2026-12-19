@@ -207,11 +207,12 @@ func (a *app) pinPrompt() tea.Cmd {
 // whoever is chosen.
 func (a *app) forwardPrompt() tea.Cmd {
 	message, ok := a.selectedMessage()
-	if !ok || message.Revoked || len(a.chats) == 0 {
+	if !ok || message.Revoked || len(a.loaded) == 0 {
 		return nil
 	}
-	items := make([]choice, 0, len(a.chats))
-	for _, chat := range a.chats {
+	// Every conversation listed, not only those the tab lets through.
+	items := make([]choice, 0, len(a.loaded))
+	for _, chat := range a.loaded {
 		target := chat.JID
 		name := safeLine(chat.Title)
 		if name == "" {
@@ -317,8 +318,7 @@ func (a *app) help() tea.Cmd {
 	keys := []string{
 		"enter   open the conversation, or send what is typed",
 		"tab     move between the list and the conversation",
-		"/       search the conversations; esc empties the box",
-		"1 2 3   the list's tabs: All, Unread, Groups",
+		"/ 1-3   search the conversations; the tabs",
 		"j k     move through the list, or through the messages",
 		"g G     the oldest loaded message, the newest",
 		"i       write a message",
@@ -326,8 +326,7 @@ func (a *app) help() tea.Cmd {
 		"e       change one of ours",
 		"x       react to one",
 		"a :     attach, emoji (ctrl+o, ctrl+g while writing)",
-		"s       keep one, or stop keeping it",
-		"p       pin one, or unpin it",
+		"s p     keep one, pin one; the same key undoes it",
 		"f       pass one on to another conversation",
 		"d       delete one for everyone",
 		"v       what it said before it was changed",
@@ -367,7 +366,7 @@ func (a *app) chooserLines(width, height int) string {
 	for at := start; at < len(a.chooser.items) && at < start+room; at++ {
 		a.hits = append(a.hits, hit{message: -1, item: at})
 		// The number stays at the left whichever way the item reads.
-		number := " "
+		number := "   "
 		if at < 9 {
 			number = fmt.Sprintf(" %d ", at+1)
 		}
@@ -377,7 +376,7 @@ func (a *app) chooserLines(width, height int) string {
 			row = number + visualIn(ansi.Truncate(unjoined(label), room, "…"), false)
 		}
 		if at == a.chooser.cursor {
-			row = styleSelected.Render(row)
+			row = styleSelected.Render(picture("›", ">") + strings.TrimPrefix(row, " "))
 		}
 		rows = append(rows, row)
 	}

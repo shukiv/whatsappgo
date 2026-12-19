@@ -231,7 +231,8 @@ func (a *app) pickerLines(width, height int) string {
 			}
 			cell := emojiCell(emojiGlyph(entries[at]))
 			if at == picker.cursor {
-				cell = tint.Render(cell)
+				// The green shows the cursor where the shade alone would not.
+				cell = lipgloss.NewStyle().Background(colourBrand).Render(cell)
 			}
 			line.WriteString(cell)
 		}
