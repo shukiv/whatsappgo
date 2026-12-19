@@ -144,13 +144,16 @@ func TestTheDiscSaysWhenTheConnectionIsDown(t *testing.T) {
 
 // Initials are the first letters of the first two words, or the first two
 // letters of a single word, in the order the terminal shows them: Hebrew
-// turned round, so that it reads right to left.
+// turned round, so that it reads right to left. A name with no letters shows
+// its first character.
 func TestInitials(t *testing.T) {
 	for name, want := range map[string]string{
 		"Dana Levi":       "DL",
 		"shuki":           "SH",
 		"  dana  levi x ": "DL",
 		"🙂 Dana":          "DA",
+		"!!!!!!!?":        "!",
+		"🎉🎉":              "🎉",
 		"שוקי ואקנין":     "וש",
 		"":                "",
 	} {

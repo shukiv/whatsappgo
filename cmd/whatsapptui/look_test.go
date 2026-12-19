@@ -284,6 +284,16 @@ func TestReactionsHaveRoomBetweenThem(t *testing.T) {
 	if got != "👍 2  🙌" {
 		t.Fatalf("the reactions read %q", got)
 	}
+	// And they stand a row off the words above them.
+	lines := drive(t).messageLines(model.Message{ID: "r2", Timestamp: noon, Kind: "text", Body: "hi",
+		Reactions: []model.Reaction{{Emoji: "👍", SenderJID: alice}}}, false, 80, false)
+	shown := make([]string, len(lines))
+	for at, line := range lines {
+		shown[at] = strings.Trim(ansi.Strip(line), " ▏")
+	}
+	if len(shown) != 3 || shown[0] != "hi" || shown[1] != "" || !strings.HasPrefix(shown[2], "👍") {
+		t.Fatalf("the reactions are not a row below the words: %q", shown)
+	}
 }
 
 // A name that is only spaces of one kind or another is no name: nothing in

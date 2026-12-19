@@ -542,5 +542,12 @@ func initials(name string) string {
 			}
 		}
 	}
+	if len(picked) == 0 {
+		// A name with no letters or digits - "!!!?" - still shows its first
+		// character, so that its square is never empty.
+		if chars := []rune(unjoined(strings.Join(words, ""))); len(chars) > 0 {
+			return string(chars[0])
+		}
+	}
 	return visual(string(picked))
 }
