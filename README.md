@@ -23,11 +23,15 @@ systemd unit to start manually.
        alt="The WhatsAppGo window in the dark theme with a one-to-one conversation open">
 </p>
 <p align="center">
+  <img src="docs/images/terminal-light.png" width="100%"
+       alt="The terminal client in a light terminal: a search box and tabs above the conversation list, the account at its foot, and an open group chat with each writer in their own colour and a Reply tag on the selected message">
+</p>
+<p align="center">
   <img src="docs/images/terminal.png" width="100%"
        alt="The terminal client in a dark terminal: a search box and tabs above the conversation list, the account at its foot, and an open group chat with each writer in their own colour">
 </p>
-<p align="center"><sub>The window in its light and dark themes, and the terminal
-client (<code>--tui</code>). Every name, number and message shown is made up.</sub></p>
+<p align="center"><sub>The window and the terminal client (<code>--tui</code>), each
+in a light and a dark theme. Every name, number and message shown is made up.</sub></p>
 
 > **Important:** WhatsAppGo is not affiliated with, authorized by, or endorsed
 > by WhatsApp or Meta. Voice and video calls cannot be placed because the
