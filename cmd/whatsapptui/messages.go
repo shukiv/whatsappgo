@@ -837,6 +837,8 @@ func mediaPlaceholder(message model.Message) string {
 		return bracket("poll", "", "")
 	case "event":
 		return bracket("event", "", "")
+	case "scheduled":
+		return bracket("scheduled message", "your phone shows it at its time", "")
 	case "system":
 		return ""
 	}

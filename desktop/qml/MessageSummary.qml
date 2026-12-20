@@ -5,6 +5,7 @@ QtObject {
     function body(item) {
         if (item.revoked) return qsTr("This message was deleted")
         if (item.kind === "view_once") return qsTr("View once message")
+        if (item.kind === "scheduled") return qsTr("Scheduled message")
         if (item.body) return String(item.body)
         if (item.media_name) return String(item.media_name)
         switch (String(item.kind || "")) {

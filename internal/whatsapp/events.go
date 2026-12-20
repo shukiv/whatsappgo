@@ -806,6 +806,17 @@ func (c *Client) handleMessage(evt *waEvents.Message) {
 		c.emit(gateway.Event{Name: "message.revoked", Data: map[string]string{"chat_jid": evt.Info.Chat.String(), "message_id": target}})
 		return
 	}
+	if protocol := evt.Message.GetProtocolMessage(); protocol != nil && protocol.GetType() == waE2E.ProtocolMessage_MESSAGE_UNSCHEDULE {
+		// The sender called off a scheduled message. Only the marker kept for
+		// one is taken down: anyone in a group can send this, and it must not
+		// reach a message somebody actually wrote.
+		target := protocol.GetKey().GetID()
+		if previous, err := c.store.GetMessage(context.Background(), evt.Info.Chat.String(), target); err == nil && previous.Kind == "scheduled" {
+			_ = c.store.MarkRevoked(context.Background(), evt.Info.Chat.String(), target)
+			c.emit(gateway.Event{Name: "message.revoked", Data: map[string]string{"chat_jid": evt.Info.Chat.String(), "message_id": target}})
+		}
+		return
+	}
 	c.linkChatIdentity(context.Background(), evt.Info.Chat, messageAltAddress(evt))
 	msg := c.withSenderName(context.Background(), messageFromEvent(evt))
 	if msg.ID == "" || msg.ChatJID == "" {
@@ -956,6 +967,9 @@ func notificationBody(msg model.Message, isGroup bool) string {
 	body := msg.Body
 	if msg.Kind == "view_once" {
 		body = "View once message — open WhatsApp on your phone"
+	}
+	if msg.Kind == "scheduled" {
+		body = "Scheduled message — your phone shows it at its time"
 	}
 	if body == "" {
 		body = capitalize(msg.Kind)
@@ -1635,6 +1649,13 @@ func messageFromEvent(evt *waEvents.Message) model.Message {
 		m.Kind = "reaction"
 		m.Body = v.GetText()
 		m.ReplyTo = v.GetKey().GetID()
+	case msg.GetConditionalRevealMessage() != nil:
+		// A scheduled message. WhatsApp sends it when the sender schedules it,
+		// locked with a key the server hands out at the scheduled time, and this
+		// version of whatsmeow drops that key (tulir/whatsmeow#1402 adds it). The
+		// words cannot be read here, but dropping the message left the chat with
+		// no sign that anyone had written, so it is kept as a marker instead.
+		m.Kind = "scheduled"
 	case msg.GetProtocolMessage() != nil:
 		// A protocol message is machinery: an ephemeral-timer change, a history
 		// notification, a key share. Only a revocation is something a reader

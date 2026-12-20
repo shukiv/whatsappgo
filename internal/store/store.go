@@ -2531,6 +2531,9 @@ func preview(m model.Message) string {
 	if m.Kind == "view_once" {
 		return "View once message"
 	}
+	if m.Kind == "scheduled" {
+		return "Scheduled message"
+	}
 	if strings.TrimSpace(m.Body) != "" {
 		return strings.TrimSpace(model.MentionDisplayText(m.Body, m.Mentions))
 	}

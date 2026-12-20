@@ -9,6 +9,7 @@ import (
 	"github.com/shukiv/whatsappgo/internal/model"
 	"github.com/shukiv/whatsappgo/internal/notify"
 	"github.com/shukiv/whatsappgo/internal/store"
+	"go.mau.fi/whatsmeow/proto/waCommon"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
 	waEvents "go.mau.fi/whatsmeow/types/events"
@@ -258,5 +259,101 @@ func TestTransportEnvelopesAreNotReported(t *testing.T) {
 	}))
 	if named(*seen, "message.unmapped") != nil {
 		t.Fatalf("key distribution was reported as an unreadable message: %#v", *seen)
+	}
+}
+
+func scheduledEnvelope() *waE2E.Message {
+	return &waE2E.Message{
+		ConditionalRevealMessage: &waE2E.ConditionalRevealMessage{
+			EncPayload:                   []byte{1, 2, 3},
+			EncIV:                        []byte{4, 5, 6},
+			ConditionalRevealMessageType: waE2E.ConditionalRevealMessage_SCHEDULED_MESSAGE.Enum(),
+			RevealKeyID:                  proto.String("key1"),
+		},
+		MessageContextInfo: &waE2E.MessageContextInfo{},
+	}
+}
+
+// A scheduled message arrives locked, and the key that opens it is dropped by
+// this whatsmeow. It used to vanish with a log line, so a contact's message
+// went unanswered for hours with nothing in the chat to show it was there.
+func TestAScheduledMessageLeavesAMarker(t *testing.T) {
+	c, st, seen := receivingClient(t)
+	chat := types.NewJID("123", types.DefaultUserServer).String()
+	c.handleMessage(incoming("sched1", scheduledEnvelope()))
+	upsert := named(*seen, "message.upsert")
+	if upsert == nil {
+		t.Fatalf("a scheduled message produced no upsert: %#v", *seen)
+	}
+	if named(*seen, "message.unmapped") != nil {
+		t.Fatalf("a scheduled message was still reported as unreadable: %#v", *seen)
+	}
+	stored, err := st.GetMessage(context.Background(), chat, "sched1")
+	if err != nil {
+		t.Fatalf("the scheduled message was not stored: %v", err)
+	}
+	if stored.Kind != "scheduled" || stored.Body != "" || stored.FromMe {
+		t.Fatalf("stored = %#v", stored)
+	}
+	row, err := st.GetChat(context.Background(), chat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.UnreadCount != 1 || row.LastMessagePreview != "Scheduled message" {
+		t.Fatalf("chat = unread %d, preview %q", row.UnreadCount, row.LastMessagePreview)
+	}
+
+	// Once the words can be read they arrive under the same id, and must
+	// replace the marker rather than count as a second unread message.
+	c.handleMessage(incoming("sched1", &waE2E.Message{Conversation: proto.String("hello")}))
+	stored, err = st.GetMessage(context.Background(), chat, "sched1")
+	if err != nil || stored.Kind != "text" || stored.Body != "hello" {
+		t.Fatalf("the revealed message did not replace the marker: %#v %v", stored, err)
+	}
+	if row, _ = st.GetChat(context.Background(), chat); row.UnreadCount != 1 {
+		t.Fatalf("the revealed message counted twice: unread %d", row.UnreadCount)
+	}
+}
+
+func unschedule(id, target string) *waEvents.Message {
+	return incoming(id, &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{
+		Type: waE2E.ProtocolMessage_MESSAGE_UNSCHEDULE.Enum(),
+		Key:  &waCommon.MessageKey{ID: proto.String(target)},
+	}})
+}
+
+// A cancelled scheduled message takes its marker down, and nothing else: in a
+// group anyone can send a cancellation naming any message.
+func TestCancellingAScheduledMessageTakesOnlyTheMarkerDown(t *testing.T) {
+	c, st, seen := receivingClient(t)
+	chat := types.NewJID("123", types.DefaultUserServer).String()
+	c.handleMessage(incoming("sched1", scheduledEnvelope()))
+	c.handleMessage(incoming("plain1", &waE2E.Message{Conversation: proto.String("hello")}))
+	*seen = nil
+
+	c.handleMessage(unschedule("cancel1", "plain1"))
+	if plain, err := st.GetMessage(context.Background(), chat, "plain1"); err != nil || plain.Revoked || plain.Body != "hello" {
+		t.Fatalf("a cancellation reached a written message: %#v %v", plain, err)
+	}
+	if named(*seen, "message.revoked") != nil {
+		t.Fatalf("a cancellation of a written message was announced: %#v", *seen)
+	}
+
+	c.handleMessage(unschedule("cancel2", "sched1"))
+	if marker, err := st.GetMessage(context.Background(), chat, "sched1"); err != nil || !marker.Revoked {
+		t.Fatalf("the cancelled marker stayed: %#v %v", marker, err)
+	}
+	if named(*seen, "message.revoked") == nil {
+		t.Fatalf("the cancelled marker was not announced: %#v", *seen)
+	}
+	if _, err := st.GetMessage(context.Background(), chat, "cancel2"); err == nil {
+		t.Fatal("the cancellation itself was stored as a message")
+	}
+}
+
+func TestAScheduledMessageNotificationSaysWhereToReadIt(t *testing.T) {
+	got := notificationBody(model.Message{Kind: "scheduled", SenderName: "Alice"}, true)
+	if got != "Alice: Scheduled message — your phone shows it at its time" {
+		t.Fatalf("notificationBody = %q", got)
 	}
 }
