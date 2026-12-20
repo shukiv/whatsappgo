@@ -15,6 +15,11 @@
   <url type="bugtracker">https://github.com/shukiv/whatsappgo/issues</url>
   <provides><binary>whatsappgo</binary></provides>
   <releases>
+    <release version="0.1.27" date="2026-12-20">
+      <description>
+        <p>A scheduled message shows as a marker instead of disappearing, and the terminal client's reply button follows the mouse.</p>
+      </description>
+    </release>
     <release version="0.1.26" date="2026-12-19">
       <description>
         <p>The terminal client has a new look, and each writer in a group has their own colour.</p>
