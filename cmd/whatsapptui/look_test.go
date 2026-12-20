@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -416,6 +417,12 @@ func TestTheReplyTagFollowsTheMouse(t *testing.T) {
 	if _, y := tagAt(1); y != m1y-1 {
 		t.Fatalf("after a key the tag is on row %d, not above the keys' bubble on row %d", y, m1y)
 	}
+	current = pump(t, current, move(m2x, m2y))
+	tagAt(1)
+	current = pump(t, current, wheel(m2x, m2y, true))
+	if _, y := tagAt(1); y != m1y-1 {
+		t.Fatalf("after the wheel the tag is on row %d, not above the keys' bubble on row %d", y, m1y)
+	}
 
 	current = pump(t, current, move(m2x, m2y))
 	x, y = tagAt(1)
@@ -431,6 +438,57 @@ func TestTheReplyTagFollowsTheMouse(t *testing.T) {
 	tagAt(1)
 	current = pump(t, current, move(1, m3y))
 	tagAt(0)
+}
+
+// With the keys' bubble held at the top of the window, the tag going to the
+// bubble under the mouse leaves every message where it was, and so does the
+// mouse crossing the rows between two bubbles, where the tag stays put.
+func TestTheMessagesStayStillAsTheTagFollowsTheMouse(t *testing.T) {
+	page := model.MessagePage{}
+	for i := range 30 {
+		page.Messages = append(page.Messages, model.Message{ID: fmt.Sprintf("p%02d", i), ChatJID: alice,
+			SenderJID: alice, SenderName: "Alice Example", FromMe: i%2 == 1, Timestamp: noon + int64(i)*60_000,
+			Kind: "text", Body: fmt.Sprintf("message %02d", i)})
+	}
+	current := openAlice(t, newFakeDaemon(), page)
+	current = pump(t, current, press("j"), press("j"), press("j"))
+	view := ansi.Strip(current.View())
+	top := current.top
+	if top == 0 || strings.Count(view, "↩ Reply") != 1 {
+		t.Fatalf("the keys' bubble is not held below the top of the conversation (top %d):\n%s", top, view)
+	}
+	_, x, y := screenRow(t, current, "message 05")
+	current = pump(t, current, move(x, y))
+	current.View()
+	if current.top != top || current.tagFor != 5 {
+		t.Fatalf("the mouse on message 05 moved the window from %d to %d, tag on %d", top, current.top, current.tagFor)
+	}
+	for row, shown := range current.hits {
+		if shown.line && shown.message < 0 && !shown.tag {
+			current = pump(t, current, move(x, row+1))
+			current.View()
+			if current.top != top || current.tagFor != 5 {
+				t.Fatalf("the mouse between two bubbles moved the window from %d to %d, tag on %d", top, current.top, current.tagFor)
+			}
+			return
+		}
+	}
+	t.Fatal("no row between two bubbles is on screen")
+}
+
+// While a message is being changed no reply tag is offered, not even under
+// the mouse: a reply started then would send the changed words as the answer.
+func TestNoReplyTagWhileChangingAMessage(t *testing.T) {
+	current := openAlice(t, newFakeDaemon(), aliceMessages())
+	current = pump(t, current, press("j"), press("e"))
+	if current.editing != "m2" {
+		t.Fatalf("not changing m2 but %q", current.editing)
+	}
+	_, x, y := screenRow(t, current, "see you there")
+	current = pump(t, current, move(x, y))
+	if view := ansi.Strip(current.View()); strings.Contains(view, "↩ Reply") {
+		t.Fatalf("a reply tag is offered while m2 is being changed:\n%s", view)
+	}
 }
 
 // The reply row says who wrote the message and what it said, and its × drops

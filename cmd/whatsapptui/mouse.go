@@ -34,14 +34,18 @@ type hit struct {
 	// The row above the selected bubble that holds its reply tag, and the
 	// message box's reply row, whose × drops the reply.
 	tag, drop bool
+	// A row of the conversation itself, which is between two bubbles when it
+	// belongs to no message.
+	line bool
 }
 
 var nothing = hit{message: -1, item: -1}
 
 // hoverAfter is, for the mouse moving with no button held, the message it is
 // then over, which carries the reply tag; moved is false for anything else.
-// The tag is on the row above the bubble, which belongs to no message, so on
-// that row the tag stays where it is and the mouse can reach it.
+// The rows between two bubbles belong to no message, and one of them holds the
+// tag, so there the tag stays where it is: the mouse can reach it, and it does
+// not jump back to the keys' bubble on the way from one bubble to the next.
 func (a *app) hoverAfter(msg tea.MouseMsg) (hover string, moved bool) {
 	if msg.Action != tea.MouseActionMotion || msg.Button != tea.MouseButtonNone {
 		return "", false
@@ -51,7 +55,7 @@ func (a *app) hoverAfter(msg tea.MouseMsg) (hover string, moved bool) {
 	switch {
 	case msg.X <= listWidth || row < 0 || row >= len(a.hits) || a.prompt != nil || a.chooser != nil || a.picker != nil:
 		return "", true
-	case a.hits[row].tag:
+	case a.hits[row].line && a.hits[row].message < 0:
 		return a.hover, true
 	case a.hits[row].message >= 0 && a.hits[row].message < len(a.messages):
 		return a.messages[a.hits[row].message].ID, true
