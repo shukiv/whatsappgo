@@ -15,6 +15,11 @@
   <url type="bugtracker">https://github.com/shukiv/whatsappgo/issues</url>
   <provides><binary>whatsappgo</binary></provides>
   <releases>
+    <release version="0.1.26" date="2026-12-19">
+      <description>
+        <p>The terminal client has a new look, and each writer in a group has their own colour.</p>
+      </description>
+    </release>
     <release version="0.1.25" date="2026-12-18">
       <description>
         <p>The terminal client answers mouse clicks on the Linux console when gpm is running.</p>
