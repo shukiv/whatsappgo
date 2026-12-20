@@ -72,6 +72,10 @@ type app struct {
 	// click goes where a key would have.
 	hits       []hit
 	lineOwners []int
+	// Where the reply tag and the reply's × were last drawn: the tag's line of
+	// the conversation and its columns, and the × row of the message box.
+	tagLine, tagFrom, tagTo int
+	answerRow               int
 
 	// The open conversation, and the page of it that has been read. The
 	// generation counts how many times a conversation has been opened, so an
@@ -766,6 +770,9 @@ func (a *app) conversation(width, height int) string {
 	// Start at the bottom, then move only as far as it takes to show the
 	// message the keyboard is on - all of its bubble, not only its last row.
 	a.top = max(0, len(lines)-room)
+	if a.tagLine >= 0 && a.tagLine == from-1 {
+		from = a.tagLine // the tag above the bubble is shown with it
+	}
 	if to >= 0 && from < a.top {
 		a.top = from
 	}
@@ -779,6 +786,7 @@ func (a *app) conversation(width, height int) string {
 		if at < len(a.lineOwners) {
 			shown.message = a.lineOwners[at]
 		}
+		shown.tag = at == a.tagLine
 		a.hits = append(a.hits, shown)
 	}
 	for len(rows) < height-len(box) {
@@ -790,7 +798,7 @@ func (a *app) conversation(width, height int) string {
 			a.hits = append(a.hits, nothing)
 			continue
 		}
-		a.hits = append(a.hits, hit{message: -1, item: -1, composer: true, bar: at == bar})
+		a.hits = append(a.hits, hit{message: -1, item: -1, composer: true, bar: at == bar, drop: at == a.answerRow})
 	}
 	return strings.Join(append(rows, box...), "\n")
 }
@@ -826,7 +834,7 @@ func (a *app) hints() string {
 	}
 	if a.composing {
 		if a.editing != "" || a.replyTo != "" {
-			return "enter send · esc drop the answer · ctrl+o attach · ctrl+g emoji · tab list · ctrl+c quit"
+			return "enter send · esc drop the reply · ctrl+o attach · ctrl+g emoji · tab list · ctrl+c quit"
 		}
 		return "enter send · esc stop typing · ctrl+o attach · ctrl+g emoji · tab list · ctrl+c quit"
 	}
@@ -838,7 +846,7 @@ func (a *app) hints() string {
 		if a.onlyAdmins {
 			return open + " · x react · ? keys · q quit"
 		}
-		return "i write · " + open + " · a attach · r answer · x react · ? keys · q quit"
+		return "i write · " + open + " · a attach · r reply · x react · ? keys · q quit"
 	}
 	return "enter open · / search · 1-3 tabs · m menu · A archive · ? keys · q quit"
 }

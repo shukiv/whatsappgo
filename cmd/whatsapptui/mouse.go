@@ -31,6 +31,9 @@ type hit struct {
 	bar bool
 	// The row of the conversation's head with its buttons.
 	head bool
+	// The row above the selected bubble that holds its reply tag, and the
+	// message box's reply row, whose × drops the reply.
+	tag, drop bool
 }
 
 var nothing = hit{message: -1, item: -1}
@@ -129,6 +132,7 @@ func (a *app) mouse(msg tea.MouseMsg) tea.Cmd {
 	if !inPane || row >= len(a.hits) || a.open.JID == "" {
 		return nil
 	}
+	column := msg.X - listWidth - 1
 	switch shown := a.hits[row]; {
 	case shown.head:
 		switch a.headButton(msg.X-listWidth-1, paneWidth) {
@@ -138,7 +142,13 @@ func (a *app) mouse(msg tea.MouseMsg) tea.Cmd {
 			return a.help()
 		}
 		return nil
+	case shown.tag && column >= a.tagFrom && column < a.tagTo:
+		return a.replyToSelected()
 	case shown.composer:
+		if shown.drop && dropButton(column, paneWidth) {
+			a.dropAnswer()
+			return nil
+		}
 		if shown.bar {
 			switch a.barButton(msg.X-listWidth-1, paneWidth) {
 			case "attach":

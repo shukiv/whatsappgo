@@ -322,7 +322,7 @@ func (a *app) help() tea.Cmd {
 		"j k     move through the list, or through the messages",
 		"g G     the oldest loaded message, the newest",
 		"i       write a message",
-		"r       answer the message under the cursor",
+		"r       reply to the message under the cursor",
 		"e       change one of ours",
 		"x       react to one",
 		"a :     attach, emoji (ctrl+o, ctrl+g while writing)",

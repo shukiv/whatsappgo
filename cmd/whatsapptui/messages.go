@@ -429,7 +429,7 @@ func paintedRows(rows []string, width int, ground lipgloss.TerminalColor) []stri
 // Which message each row belongs to is kept in lineOwners, so a click on a row
 // reaches the message drawn there.
 func (a *app) conversationLines(width int) (lines []string, from, to int) {
-	a.lineOwners = nil
+	a.lineOwners, a.tagLine = nil, -1
 	if a.open.JID == "" {
 		return []string{" " + styleMuted.Render("Open a conversation with enter")}, 0, 0
 	}
@@ -483,7 +483,32 @@ func (a *app) conversationLines(width int) (lines []string, from, to int) {
 	}
 	owned(-1)
 	a.lineOwners = owners
+	a.replyTag(lines, from, width)
 	return lines, from, to
+}
+
+// replyTag puts a "↩ Reply" tag on the row above the bubble the keys are on,
+// at its top right, as the design shows one on the bubble under the mouse. A
+// terminal does not say where the mouse is, so it goes where the keys are;
+// clicking it starts a reply, as r does. It takes the row that is already
+// there between two bubbles, so moving the keys does not move the messages.
+func (a *app) replyTag(lines []string, from, width int) {
+	message, ok := a.selectedMessage()
+	if !ok || from < 1 || a.focus != paneConversation || a.composing || a.onlyAdmins || message.Revoked {
+		return
+	}
+	tag := lipgloss.NewStyle().Background(colourReplyTag).Foreground(colourKey).Render(picture(" ↩ Reply ", " < Reply "))
+	// Ours end a column short of the pane's edge, anybody else's where their
+	// row ends.
+	edge := width - 1
+	if !message.FromMe {
+		edge = ansi.StringWidth(lines[from])
+	}
+	start := max(0, edge-ansi.StringWidth(tag))
+	above := lines[from-1]
+	above += strings.Repeat(" ", max(0, edge-ansi.StringWidth(above)))
+	lines[from-1] = ansi.Truncate(above, start, "") + tag + ansi.TruncateLeft(above, start+ansi.StringWidth(tag), "")
+	a.tagLine, a.tagFrom, a.tagTo = from-1, start, start+ansi.StringWidth(tag)
 }
 
 // messageLines draws one message as a bubble: what this account sent on the
@@ -562,7 +587,9 @@ func (a *app) messageLines(message model.Message, group bool, width int, selecte
 		// terminal without the colours needs the word.
 		if !plain && lipgloss.ColorProfile() != termenv.Ascii {
 			for _, word := range []string{"read", "played"} {
-				rest = strings.TrimPrefix(strings.TrimPrefix(rest, word), " · ")
+				if rest == word || strings.HasPrefix(rest, word+" ") {
+					rest = strings.TrimLeft(strings.TrimPrefix(rest, word), " ")
+				}
 			}
 		}
 		shownMarks = muted.Render(" ") + tickStyle.Render(ticks) + muted.Render(pick(ticks != "" && rest != "", " ", "")+rest)

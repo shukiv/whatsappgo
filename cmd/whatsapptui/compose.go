@@ -57,11 +57,10 @@ func (a *app) composerKey(msg tea.KeyMsg) tea.Cmd {
 	case "enter":
 		return a.send()
 	case "esc":
-		// The first press drops what the message was going to be an answer to
+		// The first press drops what the message was going to be a reply to
 		// or a change of; the second gives the keyboard back.
 		if a.replyTo != "" || a.editing != "" {
-			a.replyTo, a.editing = "", ""
-			a.input.SetValue("")
+			a.dropAnswer()
 			return nil
 		}
 		return a.leaveComposer()
@@ -251,6 +250,7 @@ func (a *app) editSelected() tea.Cmd {
 // composerLines are the rows at the foot of the conversation: what the message
 // will answer or change, and the box itself.
 func (a *app) composerLines(width int) (rows []string, bar int) {
+	a.answerRow = -1
 	if a.onlyAdmins {
 		said := styleMuted.Render(fitLine("Only admins can send messages.", width))
 		return []string{"", lipgloss.PlaceHorizontal(width, lipgloss.Center, said), ""}, -1
@@ -275,14 +275,24 @@ func (a *app) composerLines(width int) (rows []string, bar int) {
 		rows = append(rows, " "+side+painted(line, inner, colourBar, colourText)+side)
 	}
 	if a.editing != "" || a.replyTo != "" {
-		about := a.replyTo
-		mark := picture("↩ ", "answering: ")
+		// The message it replies to, or the one being changed: who wrote it
+		// in green, then what it said, and at the right an × that drops it.
+		about, mark := a.replyTo, picture("▎↩ ", "| replying: ")
 		if a.editing != "" {
-			about, mark = a.editing, picture("✎ ", "changing: ")
+			about, mark = a.editing, picture("▎✎ ", "| changing: ")
 		}
+		who, said := a.quotedParts(about)
 		answer := lipgloss.NewStyle().Background(colourAnswer)
-		line := answer.Foreground(colourBrand).Render(picture("▎", "|")+mark) +
-			answer.Foreground(colourMuted).Render(fitLine(a.quoted(about), inner-1-ansi.StringWidth(mark)))
+		room := max(0, inner-ansi.StringWidth(mark)-dropWidth)
+		who = fitLine(who, room)
+		said = fitLine(said, max(0, room-ansi.StringWidth(who)-2))
+		line := answer.Foreground(colourBrand).Render(mark) + answer.Foreground(colourBrand).Bold(true).Render(who)
+		if said != "" {
+			line += answer.Render("  ") + answer.Foreground(colourText).Render(said)
+		}
+		line += spread(answer, inner-ansi.StringWidth(line)-dropWidth) +
+			answer.Foreground(colourMuted).Render(" "+picture("×", "x")+" ")
+		a.answerRow = len(rows)
 		rows = append(rows, " "+side+painted(line, inner, colourAnswer, colourText)+side)
 	}
 	words := a.composerBar(inner)
@@ -291,6 +301,25 @@ func (a *app) composerLines(width int) (rows []string, bar int) {
 	}
 	bar = len(rows) - 1
 	return append(rows, edge("└", "┘")), bar
+}
+
+// dropWidth is the room the reply row gives its × at the right: " × ".
+const dropWidth = 3
+
+// dropButton says whether a column of the pane is on the reply row's ×.
+func dropButton(column, width int) bool {
+	inner := max(barLeft+barRight, width-4)
+	return column >= inner-1 && column <= inner+1
+}
+
+// dropAnswer stops the message being a reply or a change. Words typed for a
+// reply stay in the box, as the design's × leaves them; for a change the box
+// held the old wording, so that goes.
+func (a *app) dropAnswer() {
+	if a.editing != "" {
+		a.input.SetValue("")
+	}
+	a.replyTo, a.editing = "", ""
 }
 
 // The message box's row: the prompt on the left, the words in the middle, and
@@ -351,20 +380,29 @@ func (a *app) barButton(column, width int) string {
 
 // quoted names a message the way the box above it refers to one.
 func (a *app) quoted(id string) string {
+	who, said := a.quotedParts(id)
+	if who == "" {
+		return said
+	}
+	return who + ": " + said
+}
+
+// quotedParts is quoted in its two parts: who wrote the message, and what it
+// said. A message no longer in the page has no writer to name.
+func (a *app) quotedParts(id string) (who, said string) {
 	at := a.indexOf(id)
 	if at < 0 {
-		return "a message"
+		return "", "a message"
 	}
 	message := a.messages[at]
-	who := "You"
+	who = "You"
 	if !message.FromMe {
 		if who = safeLine(message.SenderName); who == "" {
 			who = safeLine(shortJID(message.SenderJID))
 		}
 	}
-	said := safeLine(messageBody(message))
-	if said == "" {
+	if said = safeLine(messageBody(message)); said == "" {
 		said = "a message"
 	}
-	return who + ": " + said
+	return who, said
 }

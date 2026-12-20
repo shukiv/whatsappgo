@@ -334,3 +334,87 @@ func TestTheListRowTheKeysAreOnIsMarked(t *testing.T) {
 		t.Fatalf("a row the keys are not on is marked: %q", other)
 	}
 }
+
+// screenRow is the row of the window, without its colours, that has text in
+// it, and where on that row the text starts.
+func screenRow(t *testing.T, current *app, text string) (row string, x, y int) {
+	t.Helper()
+	for y, row := range strings.Split(ansi.Strip(current.View()), "\n") {
+		if at := strings.Index(row, text); at >= 0 {
+			return row, ansi.StringWidth(row[:at]), y
+		}
+	}
+	t.Fatalf("%q is not on screen:\n%s", text, ansi.Strip(current.View()))
+	return "", 0, 0
+}
+
+// The bubble the keys are on carries a "↩ Reply" tag at its top right, as the
+// design has on the bubble under the mouse, and a click on it starts a reply
+// to that message. While writing it is not there.
+func TestTheSelectedBubbleHasAReplyTag(t *testing.T) {
+	current := openAlice(t, newFakeDaemon(), aliceMessages())
+	if got := strings.Count(ansi.Strip(current.View()), "↩ Reply"); got != 1 {
+		t.Fatalf("%d reply tags, wanted one on the bubble the keys are on:\n%s", got, ansi.Strip(current.View()))
+	}
+	_, x, y := screenRow(t, current, "↩ Reply")
+	current = pump(t, current, click(x+2, y))
+	if current.replyTo != "m1" || !current.composing {
+		t.Fatalf("a click on the tag did not start a reply to m1: %q, writing %v", current.replyTo, current.composing)
+	}
+	if strings.Contains(ansi.Strip(current.View()), "↩ Reply") {
+		t.Fatal("the tag stays while writing")
+	}
+}
+
+// The reply row says who wrote the message and what it said, and its × drops
+// the reply but keeps what was typed, as the design's does; esc does the same.
+// A change that is dropped takes its wording with it, since that was the old
+// message's.
+func TestTheReplyRowsCrossDropsTheReply(t *testing.T) {
+	current := openAlice(t, newFakeDaemon(), aliceMessages())
+	current = pump(t, current, press("r"), typed("on it"))
+	row, _, y := screenRow(t, current, "▎↩ Alice Example  see you there")
+	if !strings.HasSuffix(strings.TrimRight(row, " \u200e"), "× │") {
+		t.Fatalf("the reply row does not end in its ×: %q", row)
+	}
+	for _, line := range strings.Split(current.View(), "\n") {
+		if ansi.StringWidth(line) != current.width {
+			t.Fatalf("a row is %d cells in a window of %d: %q", ansi.StringWidth(line), current.width, ansi.Strip(line))
+		}
+	}
+	current = pump(t, current, click(ansi.StringWidth(row[:strings.LastIndex(row, "×")]), y))
+	if current.replyTo != "" || current.input.Value() != "on it" || !current.composing {
+		t.Fatalf("the × left the reply %q and the box %q", current.replyTo, current.input.Value())
+	}
+	current = pump(t, current, press("esc"), press("r"), typed(" now"), press("esc"))
+	if current.replyTo != "" || current.input.Value() != "on it now" {
+		t.Fatalf("esc left the reply %q and the box %q", current.replyTo, current.input.Value())
+	}
+	current = pump(t, current, press("esc"), press("j"), press("e"))
+	if current.editing != "m2" {
+		t.Fatalf("not changing m2 but %q", current.editing)
+	}
+	current = pump(t, current, press("esc"))
+	if current.editing != "" || current.input.Value() != "" {
+		t.Fatalf("a dropped change left %q in the box", current.input.Value())
+	}
+
+	current = pump(t, current, press("esc"), press("k"), press("r"))
+	plain = true
+	t.Cleanup(func() { plain = false })
+	screenRow(t, current, "| replying: Alice Example  see you there")
+	if !strings.Contains(ansi.Strip(current.View()), " x │") {
+		t.Fatalf("a plain terminal has no x to drop the reply:\n%s", ansi.Strip(current.View()))
+	}
+}
+
+// A message that was read and changed reads "✓✓ · edited", as one that
+// arrived and was changed does; the blue of the ticks says it was read.
+func TestReadAndEditedMarksReadAlike(t *testing.T) {
+	coloured(t)
+	lines := drive(t).messageLines(model.Message{ID: "e1", FromMe: true, Timestamp: noon, Kind: "text", Body: "hi",
+		ReadAt: noon, Edited: true}, false, 80, false)
+	if last := ansi.Strip(lines[len(lines)-1]); !strings.Contains(last, "✓✓ · edited") {
+		t.Fatalf("the marks read %q", last)
+	}
+}

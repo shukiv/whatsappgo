@@ -230,7 +230,7 @@ func TestTheKeysAreListed(t *testing.T) {
 		t.Fatal("? showed no keys")
 	}
 	view := current.View()
-	for _, wanted := range []string{"answer the message", "delete one for everyone", "quit, always",
+	for _, wanted := range []string{"reply to the message", "delete one for everyone", "quit, always",
 		"search the conversations; the tabs", "pin one"} {
 		if !strings.Contains(view, wanted) {
 			t.Fatalf("the keys do not mention %q:\n%s", wanted, view)

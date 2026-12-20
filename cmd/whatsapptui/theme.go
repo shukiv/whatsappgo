@@ -91,6 +91,8 @@ var (
 	colourBar     = shade("#FFFFFF", "#172536", "231", "235", "15", "0")
 	colourBarLine = shade("#B4C1CF", "#34475C", "250", "239", "7", "8")
 	colourAnswer  = shade("#DDF1EA", "#152F35", "194", "23", "15", "0")
+	// The "↩ Reply" tag on the bubble the keys are on.
+	colourReplyTag = shade("#DCE4EC", "#25394B", "253", "237", "7", "8")
 	// How many messages are waiting, on a green pill; a grey one when the
 	// conversation is muted. Read ticks are the keys' blue.
 	colourBadgeText = shade("#FFFFFF", "#092319", "231", "22", "15", "0")
