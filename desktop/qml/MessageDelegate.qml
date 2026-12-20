@@ -1830,7 +1830,9 @@ Item {
             Label {
                 id: unsupportedLabel
                 visible: !Boolean(root.modelData.body) && !root.mediaKind && !root.viewOnceKind && root.modelData.kind !== "system"
-                text: qsTr("Unsupported message")
+                text: root.modelData.kind === "scheduled"
+                    ? qsTr("Scheduled message — your phone shows it at its time")
+                    : qsTr("Unsupported message")
                 color: Theme.textMuted
                 font.pixelSize: root.captionFontSize
                 font.italic: true
