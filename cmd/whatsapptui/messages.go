@@ -487,9 +487,13 @@ func (a *app) conversationLines(width int) (lines []string, from, to int) {
 	}
 	owned(-1)
 	a.lineOwners = owners
-	if hovered >= 0 {
+	switch {
+	case a.editing != "":
+		// A reply started now would send the words being changed as the
+		// answer.
+	case hovered >= 0:
 		a.replyTag(lines, hovered, hoverFrom, width)
-	} else if a.focus == paneConversation && !a.composing {
+	case a.focus == paneConversation && !a.composing:
 		a.replyTag(lines, a.cursor, from, width)
 	}
 	return lines, from, to

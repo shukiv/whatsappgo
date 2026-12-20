@@ -775,8 +775,11 @@ func (a *app) conversation(width, height int) string {
 	// Start at the bottom, then move only as far as it takes to show the
 	// message the keyboard is on - all of its bubble, not only its last row.
 	a.top = max(0, len(lines)-room)
-	if a.tagLine >= 0 && a.tagLine == from-1 {
-		from = a.tagLine // the tag above the bubble is shown with it
+	// The row above the bubble is shown with it, as its reply tag is drawn
+	// there. It is held whether the tag is there or on the bubble under the
+	// mouse, so the messages stay still while the tag follows the mouse.
+	if from >= 1 {
+		from--
 	}
 	if to >= 0 && from < a.top {
 		a.top = from
@@ -792,6 +795,7 @@ func (a *app) conversation(width, height int) string {
 			shown.message = a.lineOwners[at]
 		}
 		shown.tag = at == a.tagLine
+		shown.line = true
 		a.hits = append(a.hits, shown)
 	}
 	for len(rows) < height-len(box) {
