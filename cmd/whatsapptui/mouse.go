@@ -9,7 +9,7 @@ import (
 )
 
 // consoleMouse runs the window with the Linux console reporting clicks. The
-// console ignores the mouse modes Bubble Tea asks for (1002 and 1006): it
+// console ignores the mouse modes Bubble Tea asks for (1003 and 1006): it
 // reports only in the old way, mode 1000, and only while gpm runs. Bubble Tea
 // reads those reports too. The console has no wheel reports to give.
 func consoleMouse(out io.Writer, term string, window func() error) error {
@@ -38,6 +38,42 @@ type hit struct {
 
 var nothing = hit{message: -1, item: -1}
 
+// hoverAfter is, for the mouse moving with no button held, the message it is
+// then over, which carries the reply tag; moved is false for anything else.
+// The tag is on the row above the bubble, which belongs to no message, so on
+// that row the tag stays where it is and the mouse can reach it.
+func (a *app) hoverAfter(msg tea.MouseMsg) (hover string, moved bool) {
+	if msg.Action != tea.MouseActionMotion || msg.Button != tea.MouseButtonNone {
+		return "", false
+	}
+	listWidth, _, _ := a.layout()
+	row := msg.Y - 1
+	switch {
+	case msg.X <= listWidth || row < 0 || row >= len(a.hits) || a.prompt != nil || a.chooser != nil || a.picker != nil:
+		return "", true
+	case a.hits[row].tag:
+		return a.hover, true
+	case a.hits[row].message >= 0 && a.hits[row].message < len(a.messages):
+		return a.messages[a.hits[row].message].ID, true
+	}
+	return "", true
+}
+
+// stillHover drops a move of the mouse that leaves the reply tag where it
+// is. The mouse reports every cell it crosses, and each report the window
+// takes is a whole frame drawn again: tens of milliseconds in a long
+// conversation.
+func stillHover(model tea.Model, msg tea.Msg) tea.Msg {
+	if a, ok := model.(*app); ok {
+		if mouse, ok := msg.(tea.MouseMsg); ok {
+			if hover, moved := a.hoverAfter(mouse); moved && hover == a.hover {
+				return nil
+			}
+		}
+	}
+	return msg
+}
+
 // mouse does with a click what the keys would do with the thing clicked on,
 // and turns the wheel into moving up and down. A click on a conversation opens
 // it, a click on a message puts the keys on it, a click on an item of a list
@@ -47,6 +83,10 @@ func (a *app) mouse(msg tea.MouseMsg) tea.Cmd {
 	// The title is the first row of the window, so the panes start on the
 	// second.
 	row := msg.Y - 1
+	if hover, moved := a.hoverAfter(msg); moved {
+		a.hover = hover
+		return nil
+	}
 	if row < 0 || row >= paneHeight || a.prompt != nil {
 		return nil
 	}
@@ -62,6 +102,7 @@ func (a *app) mouse(msg tea.MouseMsg) tea.Cmd {
 
 	switch msg.Button {
 	case tea.MouseButtonWheelUp, tea.MouseButtonWheelDown:
+		a.hover = ""
 		step := tea.KeyMsg{Type: tea.KeyDown}
 		if msg.Button == tea.MouseButtonWheelUp {
 			step = tea.KeyMsg{Type: tea.KeyUp}
@@ -143,6 +184,9 @@ func (a *app) mouse(msg tea.MouseMsg) tea.Cmd {
 		}
 		return nil
 	case shown.tag && column >= a.tagFrom && column < a.tagTo:
+		// The tag may be on the bubble under the mouse rather than the one
+		// the keys are on; the keys go to the message it answers.
+		a.cursor = a.tagFor
 		return a.replyToSelected()
 	case shown.composer:
 		if shown.drop && dropButton(column, paneWidth) {
