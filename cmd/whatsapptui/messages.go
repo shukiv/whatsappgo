@@ -454,6 +454,7 @@ func (a *app) conversationLines(width int) (lines []string, from, to int) {
 		lines = append(lines, " "+styleMuted.Render("older messages above"))
 	}
 	lastDay := ""
+	hovered, hoverFrom := -1, 0
 	for index, message := range a.messages {
 		// A row of the window's own colour between two bubbles keeps them
 		// apart.
@@ -475,6 +476,9 @@ func (a *app) conversationLines(width int) (lines []string, from, to int) {
 		if here {
 			from = len(lines)
 		}
+		if a.hover != "" && message.ID == a.hover {
+			hovered, hoverFrom = index, len(lines)
+		}
 		lines = append(lines, a.messageLines(message, group, width, here)...)
 		owned(index)
 		if here {
@@ -483,20 +487,24 @@ func (a *app) conversationLines(width int) (lines []string, from, to int) {
 	}
 	owned(-1)
 	a.lineOwners = owners
-	a.replyTag(lines, from, width)
+	if hovered >= 0 {
+		a.replyTag(lines, hovered, hoverFrom, width)
+	} else if a.focus == paneConversation && !a.composing {
+		a.replyTag(lines, a.cursor, from, width)
+	}
 	return lines, from, to
 }
 
-// replyTag puts a "↩ Reply" tag on the row above the bubble the keys are on,
-// at its top right, as the design shows one on the bubble under the mouse. A
-// terminal does not say where the mouse is, so it goes where the keys are;
-// clicking it starts a reply, as r does. It takes the row that is already
-// there between two bubbles, so moving the keys does not move the messages.
-func (a *app) replyTag(lines []string, from, width int) {
-	message, ok := a.selectedMessage()
-	if !ok || from < 1 || a.focus != paneConversation || a.composing || a.onlyAdmins || message.Revoked {
+// replyTag puts a "↩ Reply" tag on the row above a bubble, at its top right:
+// on the bubble under the mouse, as the design does, or where the mouse is on
+// none, on the bubble the keys are on. Clicking it starts a reply to that
+// message, as r does. It takes the row that is already there between two
+// bubbles, so the tag coming and going does not move the messages.
+func (a *app) replyTag(lines []string, index, from, width int) {
+	if index < 0 || index >= len(a.messages) || from < 1 || a.onlyAdmins || a.messages[index].Revoked {
 		return
 	}
+	message := a.messages[index]
 	tag := lipgloss.NewStyle().Background(colourReplyTag).Foreground(colourKey).Render(picture(" ↩ Reply ", " < Reply "))
 	// Ours end a column short of the pane's edge, anybody else's where their
 	// row ends.
@@ -508,7 +516,7 @@ func (a *app) replyTag(lines []string, from, width int) {
 	above := lines[from-1]
 	above += strings.Repeat(" ", max(0, edge-ansi.StringWidth(above)))
 	lines[from-1] = ansi.Truncate(above, start, "") + tag + ansi.TruncateLeft(above, start+ansi.StringWidth(tag), "")
-	a.tagLine, a.tagFrom, a.tagTo = from-1, start, start+ansi.StringWidth(tag)
+	a.tagLine, a.tagFrom, a.tagTo, a.tagFor = from-1, start, start+ansi.StringWidth(tag), index
 }
 
 // messageLines draws one message as a bubble: what this account sent on the

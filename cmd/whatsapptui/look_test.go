@@ -366,6 +366,73 @@ func TestTheSelectedBubbleHasAReplyTag(t *testing.T) {
 	}
 }
 
+// The reply tag follows the mouse, as the design's does: over another bubble
+// it is on that one, it stays while the mouse goes up onto it, and a click
+// answers that message. With the mouse on no bubble, or after a key, it is
+// back on the bubble the keys are on. While writing it shows only under the
+// mouse.
+func TestTheReplyTagFollowsTheMouse(t *testing.T) {
+	current := openAlice(t, newFakeDaemon(), aliceMessages())
+	tagAt := func(want int) (x, y int) {
+		t.Helper()
+		if got := strings.Count(ansi.Strip(current.View()), "↩ Reply"); got != want {
+			t.Fatalf("%d reply tags, wanted %d:\n%s", got, want, ansi.Strip(current.View()))
+		}
+		if want == 0 {
+			return 0, 0
+		}
+		_, x, y = screenRow(t, current, "↩ Reply")
+		return x, y
+	}
+	_, m2x, m2y := screenRow(t, current, "on my way")
+	_, _, m1y := screenRow(t, current, "see you there")
+
+	current = pump(t, current, move(m2x, m2y))
+	x, y := tagAt(1)
+	if y != m2y-1 {
+		t.Fatalf("the tag is on row %d, not above the bubble under the mouse on row %d", y, m2y)
+	}
+	// A move that leaves the tag where it is never reaches the window, which
+	// would draw everything again for it; one onto another bubble does, and
+	// so does a click.
+	_, _, m3y := screenRow(t, current, "I am outside")
+	if stillHover(current, move(m2x+1, m2y)) != nil || stillHover(current, move(x+2, y)) != nil {
+		t.Fatal("a move within the bubble under the mouse, or onto its tag, is passed on")
+	}
+	if stillHover(current, move(m2x, m3y)) == nil || stillHover(current, click(m2x, m2y)) == nil {
+		t.Fatal("a move onto another bubble, or a click, is dropped")
+	}
+	current = pump(t, current, move(x+2, y))
+	if x2, y2 := tagAt(1); x2 != x || y2 != y {
+		t.Fatalf("the tag moved from %d,%d to %d,%d as the mouse went onto it", x, y, x2, y2)
+	}
+	current = pump(t, current, move(1, m2y))
+	if _, y := tagAt(1); y != m1y-1 {
+		t.Fatalf("with the mouse on the list the tag is on row %d, not above the keys' bubble on row %d", y, m1y)
+	}
+	current = pump(t, current, move(m2x, m2y))
+	tagAt(1)
+	current = pump(t, current, press("g"))
+	if _, y := tagAt(1); y != m1y-1 {
+		t.Fatalf("after a key the tag is on row %d, not above the keys' bubble on row %d", y, m1y)
+	}
+
+	current = pump(t, current, move(m2x, m2y))
+	x, y = tagAt(1)
+	current = pump(t, current, move(x+2, y))
+	tagAt(1)
+	current = pump(t, current, click(x+2, y))
+	if current.replyTo != "m2" || !current.composing {
+		t.Fatalf("a click on the tag over m2 started a reply to %q, writing %v", current.replyTo, current.composing)
+	}
+
+	_, m3x, m3y := screenRow(t, current, "I am outside")
+	current = pump(t, current, move(m3x, m3y))
+	tagAt(1)
+	current = pump(t, current, move(1, m3y))
+	tagAt(0)
+}
+
 // The reply row says who wrote the message and what it said, and its × drops
 // the reply but keeps what was typed, as the design's does; esc does the same.
 // A change that is dropped takes its wording with it, since that was the old

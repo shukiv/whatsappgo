@@ -13,6 +13,11 @@ func click(x, y int) tea.Msg {
 	return tea.MouseMsg{X: x, Y: y, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress}
 }
 
+// move is the mouse moving over a cell with no button held.
+func move(x, y int) tea.Msg {
+	return tea.MouseMsg{X: x, Y: y, Button: tea.MouseButtonNone, Action: tea.MouseActionMotion}
+}
+
 func wheel(x, y int, up bool) tea.Msg {
 	button := tea.MouseButtonWheelDown
 	if up {

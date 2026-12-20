@@ -73,9 +73,13 @@ type app struct {
 	hits       []hit
 	lineOwners []int
 	// Where the reply tag and the reply's × were last drawn: the tag's line of
-	// the conversation and its columns, and the × row of the message box.
-	tagLine, tagFrom, tagTo int
-	answerRow               int
+	// the conversation, its columns and the message it answers, and the × row
+	// of the message box.
+	tagLine, tagFrom, tagTo, tagFor int
+	answerRow                       int
+	// The message the mouse is over, which carries the reply tag. It goes
+	// with a key or the wheel, since those move what is under the mouse.
+	hover string
 
 	// The open conversation, and the page of it that has been read. The
 	// generation counts how many times a conversation has been opened, so an
@@ -352,6 +356,7 @@ func (a *app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// that stops after one goes quiet for the rest of the session.
 		return a, tea.Batch(a.announcement(rpc.Event(msg)), a.nextEvent())
 	case tea.KeyMsg:
+		a.hover = ""
 		return a, a.key(msg)
 	case tea.MouseMsg:
 		// The linking screen has nothing to click; its keys are on the footer.

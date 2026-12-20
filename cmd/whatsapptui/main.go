@@ -75,9 +75,11 @@ func run(profile, socket string) error {
 	plain = plainTerminal(os.Getenv)
 
 	// The mouse is read as well as the keys: a click on a conversation, a
-	// message or an item of a list does what the keys would do with it.
+	// message or an item of a list does what the keys would do with it. The
+	// terminal also says where the mouse moves, for the bubble under it to
+	// offer a reply.
 	program := tea.NewProgram(newApp(ctx, connection, profile),
-		tea.WithAltScreen(), tea.WithMouseCellMotion(), tea.WithContext(ctx))
+		tea.WithAltScreen(), tea.WithMouseAllMotion(), tea.WithFilter(stillHover), tea.WithContext(ctx))
 	return layingOutOurselves(os.Stdout, func() error {
 		return consoleMouse(os.Stdout, os.Getenv("TERM"), func() error {
 			final, err := program.Run()

@@ -15,7 +15,11 @@ use them; a rebuild does not replace an already running process.
 
 ## Changed
 
-- Nothing yet.
+- In the terminal client the "↩ Reply" button now follows the mouse: it
+  shows on the message you point at, and a click starts a reply to that
+  message, also while you are writing. With the mouse away from the
+  messages it stays on the message the keys are on, as before. Only the
+  terminal client changes.
 
 ## Known issues
 
