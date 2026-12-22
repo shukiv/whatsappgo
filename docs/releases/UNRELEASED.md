@@ -6,6 +6,12 @@ use them; a rebuild does not replace an already running process.
 
 ## Fixed
 
+- An AppImage that Gear Lever or AppImageLauncher has added to the menu no
+  longer shows up there twice (GitHub issue #58). WhatsAppGo still adds a
+  downloaded AppImage to the menu by itself, but not when it is started with
+  `DESKTOPINTEGRATION` set, as Gear Lever does, or when another menu entry
+  already starts the same file. Then it removes the entry it wrote before.
+  Only the desktop app changes.
 - The terminal client now takes the mouse on the Linux console, outside a
   desktop, while `gpm` is running (GitHub issue #45). The fix in v0.1.25 did
   not work: it asked the console for mouse reports, but `gpm` never has the
