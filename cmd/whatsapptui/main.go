@@ -81,7 +81,7 @@ func run(profile, socket string) error {
 	program := tea.NewProgram(newApp(ctx, connection, profile),
 		tea.WithAltScreen(), tea.WithMouseAllMotion(), tea.WithFilter(stillHover), tea.WithContext(ctx))
 	return layingOutOurselves(os.Stdout, func() error {
-		return consoleMouse(os.Stdout, os.Getenv("TERM"), func() error {
+		return consoleMouse(os.Getenv("TERM"), program.Send, func() error {
 			final, err := program.Run()
 			// A voice note still playing stops with the window.
 			if window, ok := final.(*app); ok {

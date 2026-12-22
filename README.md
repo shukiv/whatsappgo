@@ -90,8 +90,13 @@ at its foot, and under the open conversation's name who is in the group or
 when the person was last there. The keys that work at any moment are listed
 along the bottom. Anything else on the line goes to the terminal client, such as
 `--profile <name>` for another account. On the Linux console, outside a
-desktop, the mouse works while `gpm` is running; clicks reach the terminal
-client there, but the wheel does not.
+desktop, the terminal client takes the mouse from `gpm` while it is running:
+clicks, the wheel, and the "↩ Reply" button following the pointer. A click
+with Shift held still selects text, as `gpm` does. The console draws only the
+letters its font has: for Hebrew, load a font that has them, such as
+`setfont /usr/share/consolefonts/Hebrew-Fixed16.psf.gz` on Debian and Ubuntu,
+or choose Hebrew in `sudo dpkg-reconfigure console-setup` to keep it. Emoji
+show as squares there whatever the font.
 
 The published binaries are **unsigned**: the checksum confirms that the download
 arrived intact, not who built it. Building from source avoids the question.
