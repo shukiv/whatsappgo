@@ -1,25 +1,8 @@
 package main
 
 import (
-	"fmt"
-	"io"
-
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/x/ansi"
 )
-
-// consoleMouse runs the window with the Linux console reporting clicks. The
-// console ignores the mouse modes Bubble Tea asks for (1003 and 1006): it
-// reports only in the old way, mode 1000, and only while gpm runs. Bubble Tea
-// reads those reports too. The console has no wheel reports to give.
-func consoleMouse(out io.Writer, term string, window func() error) error {
-	if term != "linux" {
-		return window()
-	}
-	fmt.Fprint(out, ansi.SetNormalMouseMode)
-	defer fmt.Fprint(out, ansi.ResetNormalMouseMode)
-	return window()
-}
 
 // hit is what one row of the conversation pane showed when it was drawn: a
 // message, an item of a list being offered, or the message box.
