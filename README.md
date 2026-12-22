@@ -92,7 +92,11 @@ along the bottom. Anything else on the line goes to the terminal client, such as
 `--profile <name>` for another account. On the Linux console, outside a
 desktop, the terminal client takes the mouse from `gpm` while it is running:
 clicks, the wheel, and the "↩ Reply" button following the pointer. A click
-with Shift held still selects text, as `gpm` does.
+with Shift held still selects text, as `gpm` does. The console draws only the
+letters its font has: for Hebrew, load a font that has them, such as
+`setfont /usr/share/consolefonts/Hebrew-Fixed16.psf.gz` on Debian and Ubuntu,
+or choose Hebrew in `sudo dpkg-reconfigure console-setup` to keep it. Emoji
+show as squares there whatever the font.
 
 The published binaries are **unsigned**: the checksum confirms that the download
 arrived intact, not who built it. Building from source avoids the question.

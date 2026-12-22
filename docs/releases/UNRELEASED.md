@@ -20,6 +20,7 @@ use them; a rebuild does not replace an already running process.
 
 ## Known issues
 
-- The terminal client's mouse on the Linux console was tested against a
-  stand-in for `gpm`'s socket that follows `gpm`'s own source, not yet with a
-  real `gpm`.
+- On the Linux console, Hebrew shows as squares until the console has a font
+  with Hebrew letters, such as
+  `setfont /usr/share/consolefonts/Hebrew-Fixed16.psf.gz` on Debian and
+  Ubuntu. Emoji show as squares there whatever the font.
