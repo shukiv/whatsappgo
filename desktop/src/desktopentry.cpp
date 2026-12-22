@@ -4,6 +4,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QProcess>
 #include <QStandardPaths>
 
 namespace {
@@ -77,6 +78,30 @@ bool systemEntryExists()
     return false;
 }
 
+// Whether an entry other than this program's own already starts this very
+// file, as Gear Lever's or AppImageLauncher's does once it has taken the
+// program in.
+bool otherEntryStarts(const QString &applications, const QString &executable)
+{
+    const auto entries = QDir(applications).entryInfoList({QStringLiteral("*.desktop")}, QDir::Files);
+    for (const auto &info : entries) {
+        if (info.fileName() == QLatin1String(kEntryName))
+            continue;
+        QFile file(info.filePath());
+        if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
+            continue;
+        while (!file.atEnd()) {
+            const auto line = QString::fromUtf8(file.readLine()).trimmed();
+            if (line == QLatin1String("TryExec=") + executable)
+                return true;
+            if (line.startsWith(QLatin1String("Exec="))
+                    && QProcess::splitCommand(line.mid(5)).contains(executable))
+                return true;
+        }
+    }
+    return false;
+}
+
 } // namespace
 
 QStringList installDesktopEntry(const QString &executable)
@@ -92,16 +117,28 @@ QStringList installDesktopEntry(const QString &executable)
     if (dataRoot.isEmpty())
         return {};
 
+    const auto iconPath = QDir(dataRoot).filePath(QLatin1String("icons/hicolor/scalable/apps/")
+                                                  + QLatin1String(kIconName));
+    const auto entryPath = QDir(dataRoot).filePath(QLatin1String("applications/") + QLatin1String(kEntryName));
+
+    // An AppImage manager such as Gear Lever or AppImageLauncher puts the
+    // program in the menu itself, and starts it with DESKTOPINTEGRATION set.
+    // A second entry would list it twice (GitHub issue #58), so the one
+    // written before the manager took over goes as well.
+    if (!qEnvironmentVariableIsEmpty("DESKTOPINTEGRATION")
+            || otherEntryStarts(QDir(dataRoot).filePath(QStringLiteral("applications")), executable)) {
+        QFile::remove(entryPath);
+        QFile::remove(iconPath);
+        return {};
+    }
+
     QStringList written;
     // The icon first: an entry naming an icon that is not there yet is an
     // entry the shell draws blank, and it may not look again for a while.
-    const auto iconPath = QDir(dataRoot).filePath(QLatin1String("icons/hicolor/scalable/apps/")
-                                                  + QLatin1String(kIconName));
     QFile carried(QStringLiteral(":/org.whatsappgo.Desktop.svg"));
     if (carried.open(QIODevice::ReadOnly) && writeIfDifferent(iconPath, carried.readAll()))
         written.append(iconPath);
 
-    const auto entryPath = QDir(dataRoot).filePath(QLatin1String("applications/") + QLatin1String(kEntryName));
     if (writeIfDifferent(entryPath, entryContents(executable).toUtf8()))
         written.append(entryPath);
     return written;

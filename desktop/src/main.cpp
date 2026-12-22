@@ -610,6 +610,8 @@ int main(int argc, char *argv[])
         const auto shareRoot = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
         const auto entryPath = QDir(shareRoot).filePath(QStringLiteral("applications/org.whatsappgo.Desktop.desktop"));
         const auto iconPath = QDir(shareRoot).filePath(QStringLiteral("icons/hicolor/scalable/apps/org.whatsappgo.Desktop.svg"));
+        // Where an AppImage manager such as Gear Lever puts its own entry.
+        const auto managed = QDir(shareRoot).filePath(QStringLiteral("applications/whatsappgo.desktop"));
         const auto readAll = [](const QString &path) {
             QFile file(path);
             return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()) : QString();
@@ -618,6 +620,7 @@ int main(int argc, char *argv[])
         // begin from a computer that has never seen this program.
         QFile::remove(entryPath);
         QFile::remove(iconPath);
+        QFile::remove(managed);
 
         const auto downloaded = QStringLiteral("/home/someone/Downloads/WhatsAppGo-x86_64.AppImage");
         const auto first = installDesktopEntry(downloaded);
@@ -656,6 +659,38 @@ int main(int argc, char *argv[])
 
         // And nothing is written for a program with no path to start.
         if (!installDesktopEntry(QString()).isEmpty())
+            return WHATSAPPGO_TEST_FAILURE();
+
+        // An AppImage manager that made an entry of its own for the file has
+        // the menu covered (GitHub issue #58): nothing is written, and the
+        // entry written before it took over goes, with its icon.
+        const auto manage = [&managed](const QString &lines) {
+            QFile file(managed);
+            return file.open(QIODevice::WriteOnly | QIODevice::Truncate)
+                && file.write((QStringLiteral("[Desktop Entry]\nType=Application\nName=WhatsAppGo\n") + lines).toUtf8()) > 0;
+        };
+        if (!manage(QStringLiteral("Exec=\"%1\" %U\n").arg(moved))
+                || !installDesktopEntry(moved).isEmpty()
+                || QFile::exists(entryPath) || QFile::exists(iconPath))
+            return WHATSAPPGO_TEST_FAILURE();
+        // That entry starts the one file only: another copy still gets its own.
+        if (installDesktopEntry(downloaded).size() != 2)
+            return WHATSAPPGO_TEST_FAILURE();
+        // A manager may start the file through something else and name it only
+        // as the file that has to be there.
+        if (!manage(QStringLiteral("TryExec=%1\nExec=appimage-run %1-wrapped\n").arg(downloaded))
+                || !installDesktopEntry(downloaded).isEmpty() || QFile::exists(entryPath))
+            return WHATSAPPGO_TEST_FAILURE();
+        QFile::remove(managed);
+
+        // Started by a manager that says it has taken the program in, as Gear
+        // Lever does with DESKTOPINTEGRATION=1.
+        if (installDesktopEntry(downloaded).size() != 2)
+            return WHATSAPPGO_TEST_FAILURE();
+        qputenv("DESKTOPINTEGRATION", "1");
+        const auto told = installDesktopEntry(downloaded);
+        qunsetenv("DESKTOPINTEGRATION");
+        if (!told.isEmpty() || QFile::exists(entryPath) || QFile::exists(iconPath))
             return WHATSAPPGO_TEST_FAILURE();
         return EXIT_SUCCESS;
     }
