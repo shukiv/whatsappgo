@@ -97,10 +97,14 @@ Item {
     // fills in the transparency the sticker was drawn around, and it frames a
     // picture that is meant to be loose on the page.
     readonly property bool stickerKind: modelData.kind === "sticker"
+    // WhatsApp's animated stickers drawn with Lottie arrive as application/was,
+    // which no image reader decodes. Only the PNG thumbnail WhatsApp may send
+    // with one can be shown, and fetching the file again would not change that.
+    readonly property bool lottieSticker: stickerKind && String(modelData.media_mime || "") === "application/was"
     // A persisted cache path is not proof that its file survived a restore or
     // cache eviction. Reload a recovered file even when its path is unchanged.
     property int stickerRevision: 0
-    readonly property bool stickerPreviewFailed: stickerKind && hasPreview && mediaImage.status === Image.Error
+    readonly property bool stickerPreviewFailed: stickerKind && !lottieSticker && hasPreview && mediaImage.status === Image.Error
     readonly property bool gifKind: modelData.kind === "video" && Boolean(modelData.gif_playback)
     readonly property bool animatedSticker: stickerKind && Boolean(modelData.sticker_animated) && Boolean(modelData.sticker_source)
     readonly property bool animatedKind: gifKind || animatedSticker
@@ -207,7 +211,7 @@ Item {
     // thumbnail WhatsApp delivers with the message itself. Showing the
     // thumbnail means a photo or video is visible before it is fetched.
     readonly property string previewPath: {
-        if ((modelData.kind === "image" || modelData.kind === "sticker") && modelData.media_path)
+        if ((modelData.kind === "image" || (stickerKind && !lottieSticker)) && modelData.media_path)
             return String(modelData.media_path)
         if (videoPoster.path)
             return String(videoPoster.path)
@@ -363,7 +367,7 @@ Item {
             Playback.start(modelData.id, modelData.media_path || "", true)
             return
         }
-        if ((modelData.kind === "image" || modelData.kind === "sticker") && hasPreview) {
+        if ((modelData.kind === "image" || (stickerKind && !lottieSticker)) && hasPreview) {
             if (previewIsThumbnail)
                 backend.ensureMedia(modelData.id)
             imagePreviewRequested(modelData)
@@ -1014,8 +1018,9 @@ Item {
                     width: parent.width
                     spacing: 8
                     Label {
+                        objectName: "stickerUnavailable"
                         width: parent.width
-                        text: qsTr("Sticker unavailable")
+                        text: root.lottieSticker ? qsTr("Animated sticker") : qsTr("Sticker unavailable")
                         textFormat: Text.PlainText
                         wrapMode: Text.Wrap
                         horizontalAlignment: Text.AlignHCenter
@@ -1023,6 +1028,7 @@ Item {
                     }
                     Button {
                         objectName: "stickerRetry"
+                        visible: !root.lottieSticker
                         anchors.horizontalCenter: parent.horizontalCenter
                         text: qsTr("Retry")
                         enabled: root.actionsEnabled && !root.modelData.revoked
