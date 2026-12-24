@@ -4243,6 +4243,58 @@ QtObject {
         require(qvariant_cast<QColor>(photoBubble->property("color")).alpha() > 0,
                 QStringLiteral("a photo lost its bubble as well"));
 
+        // WhatsApp's Lottie stickers (application/was) are no picture Qt can
+        // read. One with the PNG thumbnail WhatsApp may send shows that, never
+        // the animation file; one without says what it is, with no Retry that
+        // could never help. A WebP sticker whose file is gone still offers it.
+        const auto stickerWith = [&](const QString &id, const QString &mime, const QString &path,
+                                     const QString &thumbnail) {
+            QVariantMap message = stickerMessage;
+            message[QStringLiteral("id")] = id;
+            message[QStringLiteral("media_mime")] = mime;
+            message[QStringLiteral("media_path")] = path;
+            message[QStringLiteral("media_thumbnail")] = thumbnail;
+            return std::unique_ptr<QObject>(component.createWithInitialProperties({
+                {QStringLiteral("width"), paneWidth},
+                {QStringLiteral("modelData"), message},
+            }));
+        };
+        const auto stickerPart = [](const std::unique_ptr<QObject> &delegate, const QString &name) {
+            return qobject_cast<QQuickItem *>(delegate->findChild<QObject *>(name));
+        };
+        const auto settle = [](const std::function<bool()> &done) {
+            QElapsedTimer waited;
+            waited.start();
+            while (!done() && waited.elapsed() < 3000)
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+            return done();
+        };
+        const auto missingWas = QDir(QDir::tempPath()).filePath(QStringLiteral("whatsappgo-layout-missing.was"));
+        auto lottieThumbnail = stickerWith(QStringLiteral("lottie-1"), QStringLiteral("application/was"),
+                                           missingWas, thumbnailPath);
+        auto lottieBare = stickerWith(QStringLiteral("lottie-2"), QStringLiteral("application/was"), missingWas, QString());
+        auto lostWebp = stickerWith(QStringLiteral("webp-lost"), QStringLiteral("image/webp"),
+                                    QDir(QDir::tempPath()).filePath(QStringLiteral("whatsappgo-layout-missing.webp")),
+                                    QString());
+        if (!lottieThumbnail || !lottieBare || !lostWebp)
+            return WHATSAPPGO_TEST_FAILURE();
+        auto *lottieImage = stickerPart(lottieThumbnail, QStringLiteral("messageMedia"));
+        require(settle([&] { return lottieImage != nullptr && lottieImage->isVisible(); })
+                    && lottieImage->property("source").toUrl().toLocalFile() == thumbnailPath,
+                QStringLiteral("a Lottie sticker with a thumbnail does not show it"));
+        auto *bareLabel = stickerPart(lottieBare, QStringLiteral("stickerUnavailable"));
+        auto *bareRetry = stickerPart(lottieBare, QStringLiteral("stickerRetry"));
+        require(settle([&] { return bareLabel != nullptr && bareLabel->isVisible(); })
+                    && bareLabel->property("text").toString() == QStringLiteral("Animated sticker")
+                    && bareRetry != nullptr && !bareRetry->isVisible(),
+                QStringLiteral("a Lottie sticker with nothing to show is not called an animated sticker without Retry"));
+        auto *lostLabel = stickerPart(lostWebp, QStringLiteral("stickerUnavailable"));
+        auto *lostRetry = stickerPart(lostWebp, QStringLiteral("stickerRetry"));
+        require(settle([&] { return lostLabel != nullptr && lostLabel->isVisible(); })
+                    && lostLabel->property("text").toString() == QStringLiteral("Sticker unavailable")
+                    && lostRetry != nullptr && lostRetry->isVisible(),
+                QStringLiteral("a WebP sticker whose file is gone no longer offers Retry"));
+
         // Playback is a lazy singleton. A video must wait until Main's overlay
         // has supplied its VideoOutput; starting the decoder against a null
         // surface produces audio with a permanently blank video pane.

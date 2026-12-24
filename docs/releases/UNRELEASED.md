@@ -19,6 +19,10 @@ use them; a rebuild does not replace an already running process.
   programs built with `gpm`'s library do. Clicks and the wheel work there, and
   the "↩ Reply" button follows the pointer. A click with Shift held still
   selects text, as `gpm` does. Only the terminal client changes.
+- An animated sticker WhatsApp draws with Lottie no longer shows as "Sticker
+  unavailable" with a Retry button that could never help. The desktop app
+  shows the still picture WhatsApp sends with it, and "Animated sticker" when
+  there is none. Only the desktop app changes.
 
 ## Changed
 
@@ -30,3 +34,6 @@ use them; a rebuild does not replace an already running process.
   with Hebrew letters, such as
   `setfont /usr/share/consolefonts/Hebrew-Fixed16.psf.gz` on Debian and
   Ubuntu. Emoji show as squares there whatever the font.
+
+- Animated stickers drawn with Lottie do not play in WhatsAppGo yet, and the
+  sticker's emoji is not shown beside "Animated sticker".
