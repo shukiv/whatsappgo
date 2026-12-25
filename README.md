@@ -5,8 +5,8 @@
 <h1 align="center">WhatsAppGo</h1>
 
 <p align="center">
-  <strong>A native WhatsApp client for Linux, Windows and macOS, with a terminal
-  client and a local API for scripts and AI assistants.</strong><br>
+  <strong>An unofficial, native WhatsApp client for Linux, Windows and macOS,
+  with a terminal client and a local API for scripts and AI assistants.</strong><br>
   Qt 6 and QML on the outside, Go and
   <a href="https://github.com/tulir/whatsmeow">whatsmeow</a> underneath.
   No browser inside.
@@ -302,8 +302,7 @@ to keep it. Emoji show as squares there whatever the font.
 
 - Starting voice or video calls. Call records may be displayed when WhatsApp
   supplies them.
-- Playing animated stickers drawn with Lottie. WhatsAppGo shows their still
-  picture when the sticker carries one, and otherwise says it is animated.
+- Playing animated stickers drawn with Lottie.
 - Intel Macs: no Intel build is published.
 
 ## Automation and the local API
@@ -326,8 +325,12 @@ A source build makes the programs in `bin/`:
 make tools        # bin/whatsappd, bin/whatsappctl, bin/whatsappmcp
 ```
 
-The Debian, RPM, Windows and macOS builds install `whatsappctl` beside the
-application. Inside the Flatpak, run it with
+The AppImage carries `whatsappctl` inside;
+[Installing WhatsAppGo](INSTALL.md#install-the-appimage-on-linux) shows how to
+take a copy out to script with. The Windows and macOS builds put `whatsappctl`
+beside the application's own executable (on macOS, inside the app bundle's
+`Contents/MacOS`), not on `PATH`. The Debian and RPM packaging definitions
+install it with the application, and inside the Flatpak it runs as
 `flatpak run --command=whatsappctl org.whatsappgo.Desktop`.
 
 ### whatsappctl
@@ -407,7 +410,7 @@ as notifications and privacy. The rest is on the command line.
 | --- | --- |
 | `--profile <name>` | Opens an isolated account profile |
 | `--chat <jid>` | Opens a conversation |
-| `--tui` | Opens the terminal client in place of the window; the other arguments go to it |
+| `--tui` | Linux AppImage: opens the terminal client in place of the window; the other arguments go to it |
 | `--uninstall` | Removes WhatsAppGo's data from this computer (see [Uninstall](#uninstall)) |
 
 **Environment variables**
