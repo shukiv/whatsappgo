@@ -15,6 +15,11 @@
   <url type="bugtracker">https://github.com/shukiv/whatsappgo/issues</url>
   <provides><binary>whatsappgo</binary></provides>
   <releases>
+    <release version="0.1.28" date="2026-12-25">
+      <description>
+        <p>An AppImage added to the menu by Gear Lever or AppImageLauncher shows there once, the terminal client's mouse works on the Linux console, and an animated sticker no longer shows as unavailable.</p>
+      </description>
+    </release>
     <release version="0.1.27" date="2026-12-20">
       <description>
         <p>A scheduled message shows as a marker instead of disappearing, and the terminal client's reply button follows the mouse.</p>
