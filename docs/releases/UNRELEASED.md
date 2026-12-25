@@ -10,7 +10,9 @@ use them; a rebuild does not replace an already running process.
 
 ## Changed
 
-- Nothing yet.
+- The AppImage carries a PNG icon at its top (`.DirIcon`), the one file
+  managers and the AppImage catalog show for it. Until now it had only the
+  SVG, which neither accepts. Only the AppImage changes.
 
 ## Known issues
 
