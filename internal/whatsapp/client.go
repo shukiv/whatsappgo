@@ -66,6 +66,11 @@ type Client struct {
 	// Set while the post-connection sweep is running, so a reconnect does not
 	// start a second one beside it.
 	connectSweepRunning bool
+	// The people whose last seen this device asked for most recently, so a
+	// reconnect can ask again. presenceOverride stands in for the
+	// WhatsApp client in tests.
+	watchedPresence  []types.JID
+	presenceOverride presenceWire
 	// The reaction backfill outlives the sweep that started it, so a
 	// reconnect must not set a second one going beside it: it would ask
 	// WhatsApp for the same twenty-five pages again.
@@ -1286,7 +1291,7 @@ func (c *Client) SubscribePresence(ctx context.Context, chatJID string) error {
 	if contact.Server == types.GroupServer || contact.Server == types.BroadcastServer {
 		return nil
 	}
-	return c.wa.SubscribePresence(ctx, contact.ToNonAD())
+	return c.watchPresence(ctx, contact.ToNonAD())
 }
 
 func (c *Client) SetTyping(ctx context.Context, chatJID string, typing bool) error {
