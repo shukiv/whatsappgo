@@ -550,6 +550,7 @@ private:
     void refreshOneMessage(const QString &messageId);
     void acknowledgeIncoming(const QVariantMap &message);
     void acknowledgeOpenConversation();
+    void subscribeSelectedPresence();
     void scheduleStarredRefresh();
     void rememberMessages(const QString &chatJid, const QVariantList &messages);
     void forgetMessages(const QString &chatJid);
@@ -585,6 +586,9 @@ private:
     bool m_chatRefreshInFlight = false;
     bool m_chatRefreshAgain = false;
     QTimer m_chatPresenceExpiryTimer;
+    // Running for a minute after each last-seen request, so coming back to
+    // the window asks again without asking on every change of focus.
+    QTimer m_presenceRefreshCooldown;
     QHash<QString, QTimer *> m_groupPresenceTimers;
     QByteArray m_readBuffer;
     quint64 m_nextId = 0;

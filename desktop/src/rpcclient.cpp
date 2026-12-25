@@ -335,6 +335,10 @@ RpcClient::RpcClient(const QString &initialProfile, const QString &initialChat, 
         if (clearChatPresence())
             emit selectedPresenceChanged();
     });
+    m_presenceRefreshCooldown.setParent(this);
+    m_presenceRefreshCooldown.setObjectName(QStringLiteral("presenceRefreshCooldown"));
+    m_presenceRefreshCooldown.setInterval(60000);
+    m_presenceRefreshCooldown.setSingleShot(true);
     // Chat-list refreshes arrive in bursts, and each one would otherwise
     // replay the live query. One replay per burst is enough and keeps the
     // request queue clear for the search the reader is waiting on.
@@ -371,11 +375,7 @@ RpcClient::RpcClient(const QString &initialProfile, const QString &initialChat, 
         // the open conversation, and the presence subscription went with the
         // socket. Reopening the chat by hand used to be the only way back.
         if (!m_selectedChat.isEmpty()) {
-            const auto jid = m_selectedChat.value(QStringLiteral("jid")).toString();
-            if (!jid.isEmpty() && !jid.endsWith(QStringLiteral("@g.us"))
-                    && !jid.endsWith(QStringLiteral("@broadcast")))
-                sendRequest(QStringLiteral("contact.presence.subscribe"), {{QStringLiteral("chat_jid"), jid}},
-                            {}, OnFailure::StayQuiet);
+            subscribeSelectedPresence();
             refreshOpenMessages();
             refreshChatInfo();
         }
@@ -1495,10 +1495,7 @@ void RpcClient::openChat(const QString &jid, const QString &title)
     emit selectedChatChanged();
     emit selectedPresenceChanged();
     emit chatOpened(jid);
-    if (!jid.endsWith(QStringLiteral("@g.us")) && !jid.endsWith(QStringLiteral("@broadcast"))
-            && !jid.endsWith(QStringLiteral("@newsletter")))
-        sendRequest(QStringLiteral("contact.presence.subscribe"), {{QStringLiteral("chat_jid"), jid}},
-                    {}, OnFailure::StayQuiet);
+    subscribeSelectedPresence();
     refreshChatInfo();
     // Whether this account may send here at all: a group where only admins
     // send has no message box for anybody else.
@@ -5047,6 +5044,22 @@ void RpcClient::setConversationActive(bool active)
     emit conversationActiveChanged();
     if (active && m_deferredReadPage && !m_openingMessages)
         acknowledgeOpenConversation();
+    // A window left open for hours shows the last seen it had when the
+    // conversation was opened. Coming back to it asks WhatsApp again.
+    if (active && !m_presenceRefreshCooldown.isActive())
+        subscribeSelectedPresence();
+}
+
+// Only a person has a last seen: not a group, a status broadcast or a channel.
+void RpcClient::subscribeSelectedPresence()
+{
+    const auto jid = m_selectedChat.value(QStringLiteral("jid")).toString();
+    if (jid.isEmpty() || jid.endsWith(QStringLiteral("@g.us")) || jid.endsWith(QStringLiteral("@broadcast"))
+            || jid.endsWith(QStringLiteral("@newsletter")))
+        return;
+    m_presenceRefreshCooldown.start();
+    sendRequest(QStringLiteral("contact.presence.subscribe"), {{QStringLiteral("chat_jid"), jid}},
+                {}, OnFailure::StayQuiet);
 }
 
 void RpcClient::acknowledgeOpenConversation()
