@@ -1,5 +1,5 @@
 Name:           whatsappgo
-Version:        0.1.27
+Version:        0.1.28
 Release:        1%{?dist}
 Summary:        Low-memory native WhatsApp client for Linux
 License:        GPL-3.0-or-later
@@ -46,6 +46,11 @@ install -Dm644 packaging/metainfo/org.whatsappgo.Desktop.metainfo.xml %{buildroo
 %{_metainfodir}/org.whatsappgo.Desktop.metainfo.xml
 
 %changelog
+* Fri Dec 25 2026 WhatsAppGo Contributors <maintainers@whatsappgo.org> - 0.1.28-1
+- Leave the menu entry to AppImage managers such as Gear Lever
+- Take the mouse from gpm on the Linux console in the terminal client
+- Show an animated Lottie sticker's still picture instead of "unavailable"
+
 * Sun Dec 20 2026 WhatsAppGo Contributors <maintainers@whatsappgo.org> - 0.1.27-1
 - Show a marker for a scheduled message instead of dropping it
 - Put the terminal client's reply button on the message under the mouse
