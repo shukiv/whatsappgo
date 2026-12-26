@@ -823,6 +823,12 @@ func (c *Client) handleMessage(evt *waEvents.Message) {
 		c.reportUnmappedMessage(evt)
 		return
 	}
+	// WhatsApp may name a person by either address it knows them by, and the
+	// store keeps the conversation under one. The window opens a conversation
+	// at the address its notification carries, and a picture fetched there
+	// came back under the stored one and was dropped: it stayed on Download
+	// until the conversation was opened again from the list.
+	msg.ChatJID = c.store.CanonicalChatJID(context.Background(), msg.ChatJID)
 	previous, previousErr := c.store.GetMessage(context.Background(), msg.ChatJID, msg.ID)
 	if messageIsEdit(evt) && previousErr == nil && previous.Body != "" && previous.Body != msg.Body {
 		// Keep the version being replaced before the upsert overwrites it, so

@@ -22,6 +22,7 @@ import (
 
 	"github.com/shukiv/whatsappgo/internal/gateway"
 	"github.com/shukiv/whatsappgo/internal/model"
+	"github.com/shukiv/whatsappgo/internal/notify"
 	localstore "github.com/shukiv/whatsappgo/internal/store"
 )
 
@@ -1558,3 +1559,66 @@ func TestHistorySyncPutsBothAddressesOfOnePersonInOneConversation(t *testing.T) 
 		t.Fatalf("phone address still opens its own conversation: %q", st.CanonicalChatJID(ctx, phone.String()))
 	}
 }
+
+func TestAMessageUnderTheOtherAddressArrivesUnderTheStoredConversation(t *testing.T) {
+	st, err := localstore.OpenMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	ctx := context.Background()
+	// An avatar on file keeps the notification from fetching one.
+	if err := st.UpsertChat(ctx, model.Chat{JID: "alice@lid", Title: "Alice", AvatarPath: "/nonexistent/alice.jpg"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.LinkChatAliases(ctx, "alice@lid", "15551234567@s.whatsapp.net"); err != nil {
+		t.Fatal(err)
+	}
+	notifier := &recordingNotifier{got: make(chan notify.Message, 1)}
+	c := &Client{store: st, baseCtx: ctx, notifier: notifier, subs: make(map[uint64]func(gateway.Event))}
+	var upserted []model.Message
+	var notified []string
+	c.Subscribe(func(event gateway.Event) {
+		switch event.Name {
+		case "message.upsert":
+			upserted = append(upserted, event.Data.(model.Message))
+		case "notification.received":
+			notified = append(notified, event.Data.(map[string]string)["chat_jid"])
+		}
+	})
+	phone := types.NewJID("15551234567", types.DefaultUserServer)
+	c.handleMessage(&waEvents.Message{
+		Info:    types.MessageInfo{MessageSource: types.MessageSource{Chat: phone, Sender: phone}, ID: "hello-1", Timestamp: time.UnixMilli(5)},
+		Message: &waE2E.Message{Conversation: proto.String("hello")},
+	})
+	// The window matches answers to the open conversation by this address;
+	// the one the message arrived under would have it drop them.
+	if len(upserted) != 1 || upserted[0].ChatJID != "alice@lid" {
+		t.Fatalf("message.upsert = %#v, want it under alice@lid", upserted)
+	}
+	stored, err := st.GetMessage(ctx, "alice@lid", "hello-1")
+	if err != nil || stored.ChatJID != "alice@lid" {
+		t.Fatalf("stored message = %#v, %v", stored, err)
+	}
+	// A click on the notification opens the conversation at this address.
+	if len(notified) != 1 || notified[0] != "alice@lid" {
+		t.Fatalf("notification.received chat_jid = %q, want alice@lid", notified)
+	}
+	select {
+	case shown := <-notifier.got:
+		if shown.ChatJID != "alice@lid" {
+			t.Fatalf("desktop notification opens %q, want alice@lid", shown.ChatJID)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("no desktop notification was shown")
+	}
+}
+
+type recordingNotifier struct{ got chan notify.Message }
+
+func (r *recordingNotifier) Notify(_ context.Context, message notify.Message) error {
+	r.got <- message
+	return nil
+}
+func (r *recordingNotifier) Presents() bool { return true }
+func (r *recordingNotifier) Close() error   { return nil }
