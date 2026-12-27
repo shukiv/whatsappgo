@@ -1,5 +1,5 @@
 Name:           whatsappgo
-Version:        0.1.28
+Version:        0.1.29
 Release:        1%{?dist}
 Summary:        Low-memory native WhatsApp client for Linux
 License:        GPL-3.0-or-later
@@ -46,6 +46,13 @@ install -Dm644 packaging/metainfo/org.whatsappgo.Desktop.metainfo.xml %{buildroo
 %{_metainfodir}/org.whatsappgo.Desktop.metainfo.xml
 
 %changelog
+* Sun Dec 27 2026 WhatsAppGo Contributors <maintainers@whatsappgo.org> - 0.1.29-1
+- Show who in a group read, received or played a message in Message info
+- Keep the last seen at the top of a conversation up to date
+- Load a picture in a chat opened from its notification
+- Keep a hidden window hidden when the tray goes away on a locked screen
+- Give the AppImage a PNG .DirIcon
+
 * Fri Dec 25 2026 WhatsAppGo Contributors <maintainers@whatsappgo.org> - 0.1.28-1
 - Leave the menu entry to AppImage managers such as Gear Lever
 - Take the mouse from gpm on the Linux console in the terminal client
