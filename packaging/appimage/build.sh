@@ -40,6 +40,12 @@ install -Dm755 "${project_root}/bin/whatsappctl" "${appdir}/usr/bin/whatsappctl"
 #   ./WhatsAppGo-x86_64.AppImage --tui
 install -Dm755 "${project_root}/bin/whatsapptui" "${appdir}/usr/bin/whatsapptui"
 install -Dm644 "${project_root}/packaging/metainfo/org.whatsappgo.Desktop.metainfo.xml" "${appdir}/usr/share/metainfo/org.whatsappgo.Desktop.metainfo.xml"
+# File managers and the AppImage catalog show the image by its .DirIcon,
+# which has to be a PNG: an SVG is not accepted, and linuxdeploy makes none
+# from the SVG the desktop installs. The PNG is rendered from that SVG at
+# 256x256 and goes in the icon theme beside it and at the top of the AppDir.
+install -Dm644 "${project_root}/assets/org.whatsappgo.Desktop.png" "${appdir}/usr/share/icons/hicolor/256x256/apps/org.whatsappgo.Desktop.png"
+install -Dm644 "${project_root}/assets/org.whatsappgo.Desktop.png" "${appdir}/.DirIcon"
 
 arch="$(uname -m)"
 case "${arch}" in
