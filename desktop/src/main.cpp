@@ -1128,11 +1128,14 @@ int main(int argc, char *argv[])
             updateTrayStatus();
             icon->show();
         };
-        const auto syncTrayAvailability = [&app, &trayIcon, applicationWindow, activateWindow, makeTrayIcon, &trayAvailable] {
+        const auto syncTrayAvailability = [&app, &trayIcon, makeTrayIcon, &trayAvailable] {
             const bool availableNow = QSystemTrayIcon::isSystemTrayAvailable();
             const bool trayAppeared = availableNow && !trayAvailable;
-            if (!availableNow && trayAvailable && applicationWindow != nullptr && !applicationWindow->isVisible())
-                activateWindow();
+            // A tray that goes away is no reason to show a hidden window.
+            // GNOME turns the AppIndicator extension off while the screen is
+            // locked, so the window used to come up behind the lock screen
+            // after every lock. Opening WhatsAppGo again, or a notification,
+            // still brings it back.
             trayAvailable = availableNow;
             app.setQuitOnLastWindowClosed(!TrayBehavior::shouldKeepRunning(trayAvailable));
             if (trayAppeared && QGuiApplication::platformName() == QLatin1String("xcb"))

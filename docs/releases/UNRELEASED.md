@@ -6,6 +6,13 @@ use them; a rebuild does not replace an already running process.
 
 ## Fixed
 
+- A hidden WhatsAppGo window no longer comes up by itself, behind other
+  windows, after the screen is locked and unlocked. GNOME turns the
+  AppIndicator extension off on the lock screen, so the tray icon went away
+  for a while, and WhatsAppGo showed its window so as not to leave it with
+  no way back. It now stays hidden; opening WhatsAppGo again from the
+  applications menu, or clicking one of its notifications, brings it back.
+  Only the desktop app changes.
 - A picture in a conversation opened from its notification no longer stays
   on Download, with "Loading the full photo..." that never finishes. WhatsApp
   can name a person by either of two addresses, and the notification carried

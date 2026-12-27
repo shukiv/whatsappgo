@@ -277,6 +277,9 @@ icons. On Debian/Ubuntu, install `gnome-shell-extension-appindicator`, enable
 **AppIndicator and KStatusNotifierItem Support** in GNOME Extensions, and sign
 out and back in. WhatsAppGo notices a tray host that appears after it starts;
 the icon then offers connection status, **Open/Hide**, and **Quit WhatsAppGo**.
+If the tray goes away while the window is hidden (GNOME turns the extension off
+while the screen is locked), the window stays hidden; open WhatsAppGo from the
+applications menu, or click one of its notifications, to bring it back.
 Minimizing always works as in any other app, tray or not. If the desktop exposes
 no tray host, WhatsAppGo quits when its last window closes and still sends
 notifications through the
