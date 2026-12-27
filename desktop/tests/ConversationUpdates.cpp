@@ -333,6 +333,26 @@ int main(int argc, char **argv)
     if (client.messageList()->byId(QStringLiteral("m1090")).value(QStringLiteral("starred")).toBool())
         return testFatal("the star landed on another message as well");
 
+    // A group member reading a message changes nothing on the bubble, but
+    // Message info lists who read it and has to hear of every receipt, for
+    // any conversation, so it can ask again.
+    QString reportedChat;
+    QStringList reportedIds;
+    QObject::connect(&client, &RpcClient::messageReceiptReported, &client,
+                     [&](const QString &chat, const QStringList &ids) { reportedChat = chat; reportedIds = ids; });
+    connection->write(QJsonDocument(QJsonObject{
+        {QStringLiteral("version"), 1},
+        {QStringLiteral("event"), QStringLiteral("message.receipt")},
+        {QStringLiteral("data"), QJsonObject{{QStringLiteral("chat_jid"), QStringLiteral("120363000000000000@g.us")},
+                                             {QStringLiteral("message_ids"), QJsonArray{QStringLiteral("sent-1")}},
+                                             {QStringLiteral("status"), QStringLiteral("read")},
+                                             {QStringLiteral("timestamp"), 4000}}},
+    }).toJson(QJsonDocument::Compact) + '\n');
+    if (!waitFor([&] { return !reportedIds.isEmpty(); }))
+        return testFatal("a group receipt never reached Message info");
+    if (reportedChat != QStringLiteral("120363000000000000@g.us") || reportedIds != QStringList{QStringLiteral("sent-1")})
+        return testFatal("Message info heard of the wrong receipt", reportedChat + QLatin1Char(' ') + reportedIds.join(QLatin1Char(',')));
+
     // 4. A message that arrives while its conversation is open is acknowledged.
     readRequests = 0;
     readIds = {};

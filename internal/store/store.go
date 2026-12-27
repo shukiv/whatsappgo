@@ -146,6 +146,16 @@ CREATE TABLE IF NOT EXISTS message_revisions (
   PRIMARY KEY (chat_jid, message_id, revision),
   FOREIGN KEY (chat_jid) REFERENCES chats(jid) ON DELETE CASCADE
 );
+CREATE TABLE IF NOT EXISTS message_receipts (
+  chat_jid TEXT NOT NULL,
+  message_id TEXT NOT NULL,
+  participant_jid TEXT NOT NULL,
+  delivered_at INTEGER NOT NULL DEFAULT 0,
+  read_at INTEGER NOT NULL DEFAULT 0,
+  played_at INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (chat_jid, message_id, participant_jid),
+  FOREIGN KEY (chat_jid) REFERENCES chats(jid) ON DELETE CASCADE
+);
 CREATE TABLE IF NOT EXISTS message_pins (
   chat_jid TEXT PRIMARY KEY,
   message_id TEXT NOT NULL,
@@ -1417,6 +1427,7 @@ func (s *Store) DeleteChat(ctx context.Context, chatJID string) error {
 		// keys are enforced. Saying it here keeps the deletion a property of
 		// the statement rather than of the connection's settings.
 		`DELETE FROM message_revisions WHERE chat_jid=?`,
+		`DELETE FROM message_receipts WHERE chat_jid=?`,
 		`DELETE FROM prompt_choices WHERE chat_jid=?`,
 		`DELETE FROM messages WHERE chat_jid=?`,
 		`DELETE FROM chat_aliases WHERE canonical_jid=? OR alias_jid=?`,
@@ -2092,6 +2103,8 @@ func (s *Store) ClearChatMessages(ctx context.Context, chatJID string) error {
 		// conversation left them behind, because this table hangs off the chat
 		// row rather than the message rows, and the chat row is kept here.
 		`DELETE FROM message_revisions WHERE chat_jid=?`,
+		// Who read a message goes with the message.
+		`DELETE FROM message_receipts WHERE chat_jid=?`,
 		`DELETE FROM prompt_choices WHERE chat_jid=?`,
 		`DELETE FROM messages WHERE chat_jid=?`,
 	} {
@@ -2169,6 +2182,76 @@ func (s *Store) UpdateReceipt(ctx context.Context, chatJID string, ids []string,
 	// intermediate receipt, use the known upper-bound rather than hiding it.
 	_, err := s.db.ExecContext(ctx, `UPDATE messages SET `+assignment+` WHERE chat_jid=? AND id IN (`+placeholders+`)`, args...)
 	return err
+}
+
+// RecordParticipantReceipt notes that one group member's phone reported a
+// message as delivered, read or played. A later step implies the earlier ones,
+// because WhatsApp does not always send each. The earliest time of each step is
+// kept, as receipts can arrive more than once and out of order.
+func (s *Store) RecordParticipantReceipt(ctx context.Context, chatJID string, ids []string, participantJID, status string, timestamp int64) error {
+	chatJID = s.canonicalChatJID(ctx, strings.TrimSpace(chatJID))
+	participantJID = strings.TrimSpace(participantJID)
+	if chatJID == "" || participantJID == "" || len(ids) == 0 {
+		return nil
+	}
+	if timestamp <= 0 {
+		timestamp = time.Now().UnixMilli()
+	}
+	var delivered, read, played int64
+	switch status {
+	case "played":
+		played, read, delivered = timestamp, timestamp, timestamp
+	case "read":
+		read, delivered = timestamp, timestamp
+	case "delivered":
+		delivered = timestamp
+	default:
+		return fmt.Errorf("invalid receipt status %q", status)
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, id := range ids {
+		if id == "" {
+			continue
+		}
+		// A receipt for a conversation this profile does not have is dropped
+		// rather than failing on the missing chat row.
+		if _, err := tx.ExecContext(ctx, `INSERT INTO message_receipts
+		 (chat_jid,message_id,participant_jid,delivered_at,read_at,played_at)
+		 SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM chats WHERE jid=?)
+		 ON CONFLICT(chat_jid,message_id,participant_jid) DO UPDATE SET
+		 delivered_at=CASE WHEN excluded.delivered_at>0 AND (delivered_at=0 OR excluded.delivered_at<delivered_at) THEN excluded.delivered_at ELSE delivered_at END,
+		 read_at=CASE WHEN excluded.read_at>0 AND (read_at=0 OR excluded.read_at<read_at) THEN excluded.read_at ELSE read_at END,
+		 played_at=CASE WHEN excluded.played_at>0 AND (played_at=0 OR excluded.played_at<played_at) THEN excluded.played_at ELSE played_at END`,
+			chatJID, id, participantJID, delivered, read, played, chatJID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// MessageReceipts lists how far each group member got with one message.
+// Members with no receipt yet are not listed.
+func (s *Store) MessageReceipts(ctx context.Context, chatJID, messageID string) ([]model.ParticipantReceipt, error) {
+	chatJID = s.canonicalChatJID(ctx, chatJID)
+	rows, err := s.db.QueryContext(ctx, `SELECT participant_jid,delivered_at,read_at,played_at
+	 FROM message_receipts WHERE chat_jid=? AND message_id=? ORDER BY participant_jid`, chatJID, messageID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	receipts := []model.ParticipantReceipt{}
+	for rows.Next() {
+		var receipt model.ParticipantReceipt
+		if err := rows.Scan(&receipt.JID, &receipt.DeliveredAt, &receipt.ReadAt, &receipt.PlayedAt); err != nil {
+			return nil, err
+		}
+		receipts = append(receipts, receipt)
+	}
+	return receipts, rows.Err()
 }
 
 func (s *Store) UpsertCallLog(ctx context.Context, call model.CallLog) error {

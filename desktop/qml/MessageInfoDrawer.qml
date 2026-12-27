@@ -9,7 +9,116 @@ Rectangle {
 
     property bool opened: false
     property var message: ({})
+    property string chatJid: ""
+    // The group's roster, to put a name and picture to each receipt.
+    property var members: []
+    property var receipts: []
+    property string loadToken: ""
+    property int serial: 0
     signal closeRequested()
+
+    readonly property string messageId: String(message.id || "")
+    readonly property bool groupReceipts: chatJid.endsWith("@g.us") && Boolean(message.from_me)
+
+    function reloadReceipts() {
+        if (!opened || !groupReceipts || messageId === "") {
+            loadToken = ""
+            receipts = []
+            return
+        }
+        serial += 1
+        loadToken = "receipts-" + serial
+        backend.loadMessageReceipts(chatJid, messageId, loadToken)
+    }
+    onOpenedChanged: reloadReceipts()
+    onMessageIdChanged: { receipts = []; reloadReceipts() }
+    onChatJidChanged: { receipts = []; reloadReceipts() }
+
+    Connections {
+        target: backend
+        function onMessageReceiptsLoaded(token, loaded, error) {
+            // A failed reload keeps what is on screen rather than blanking it.
+            if (token === "" || token !== root.loadToken || error !== "") return
+            root.receipts = loaded
+        }
+        function onMessageReceiptReported(chat, ids) {
+            if (root.opened && chat === root.chatJid && ids.indexOf(root.messageId) >= 0)
+                root.reloadReceipts()
+        }
+    }
+
+    function memberFor(jid) {
+        for (let i = 0; i < members.length; ++i) {
+            const member = members[i]
+            if (String(member.jid || "") === jid || (member.aliases || []).indexOf(jid) >= 0)
+                return member
+        }
+        return null
+    }
+
+    function memberName(entry) {
+        const member = entry.member
+        if (member && member.name)
+            return String(member.name)
+        if (member && member.phone)
+            return "+" + String(member.phone)
+        if (entry.jid.endsWith("@s.whatsapp.net"))
+            return "+" + entry.jid.split("@")[0]
+        return qsTr("WhatsApp member")
+    }
+
+    // Each member once, under the furthest step they reached, newest first,
+    // like the phone's Message info.
+    readonly property var receiptSections: {
+        if (!groupReceipts || receipts.length === 0)
+            return []
+        const entries = {}
+        const order = []
+        for (let i = 0; i < receipts.length; ++i) {
+            const receipt = receipts[i]
+            const jid = String(receipt.jid || "")
+            const member = memberFor(jid)
+            if (member && member.is_self)
+                continue
+            const key = member ? String(member.jid) : jid
+            let entry = entries[key]
+            if (!entry) {
+                entry = { key: key, jid: jid, member: member, delivered_at: 0, read_at: 0, played_at: 0 }
+                entries[key] = entry
+                order.push(entry)
+            }
+            for (const field of ["delivered_at", "read_at", "played_at"]) {
+                const at = Number(receipt[field] || 0)
+                if (at > 0 && (entry[field] === 0 || at < entry[field]))
+                    entry[field] = at
+            }
+        }
+        const playable = message.kind === "audio" || message.kind === "video"
+        const played = [], read = [], delivered = []
+        for (const entry of order) {
+            if (playable && entry.played_at > 0) played.push(entry)
+            else if (entry.read_at > 0) read.push(entry)
+            else if (entry.delivered_at > 0) delivered.push(entry)
+        }
+        const newestFirst = field => (a, b) => b[field] - a[field]
+        played.sort(newestFirst("played_at"))
+        read.sort(newestFirst("read_at"))
+        delivered.sort(newestFirst("delivered_at"))
+        let total = 0
+        for (let i = 0; i < members.length; ++i)
+            if (!members[i].is_self) total += 1
+        const known = list => list.filter(entry => entry.member !== null).length
+        const remaining = reached => total > 0 ? Math.max(0, total - reached) : 0
+        const sections = []
+        if (playable)
+            sections.push({ kind: "played", title: qsTr("Played by"), field: "played_at",
+                            people: played, remaining: remaining(known(played)) })
+        sections.push({ kind: "read", title: qsTr("Read by"), field: "read_at",
+                        people: read, remaining: remaining(known(played) + known(read)) })
+        sections.push({ kind: "delivered", title: qsTr("Delivered to"), field: "delivered_at",
+                        people: delivered, remaining: remaining(known(played) + known(read) + known(delivered)) })
+        return sections.filter(section => section.people.length > 0 || section.remaining > 0)
+    }
 
     width: Math.min(540, parent ? parent.width : 540)
     visible: opened
@@ -144,7 +253,9 @@ Rectangle {
                 }
 
                 Repeater {
-                    model: root.milestones
+                    // Group messages listed member by member say all of this
+                    // already; messages from before that was kept have only it.
+                    model: root.receiptSections.length > 0 ? [] : root.milestones
 
                     Rectangle {
                         required property var modelData
@@ -206,6 +317,117 @@ Rectangle {
                             anchors.leftMargin: 70
                             height: 1
                             color: Theme.border
+                        }
+                    }
+                }
+
+                Repeater {
+                    model: root.receiptSections
+
+                    Column {
+                        id: section
+                        required property var modelData
+                        objectName: "messageInfoReceiptSection_" + modelData.kind
+                        width: parent.width
+
+                        RowLayout {
+                            width: parent.width
+                            height: 56
+                            spacing: 18
+
+                            Item {
+                                Layout.leftMargin: 24
+                                Layout.preferredWidth: 28
+                                Layout.preferredHeight: 28
+
+                                TintedIcon {
+                                    visible: section.modelData.kind === "played"
+                                    anchors.fill: parent
+                                    anchors.margins: 3
+                                    source: Qt.resolvedUrl("icons/mic.svg")
+                                    tint: Theme.readReceipt
+                                }
+
+                                ReadReceipt {
+                                    visible: section.modelData.kind !== "played"
+                                    anchors.centerIn: parent
+                                    scale: 1.55
+                                    status: section.modelData.kind === "read" ? "read" : "delivered"
+                                }
+                            }
+
+                            Label {
+                                Layout.fillWidth: true
+                                Layout.rightMargin: 24
+                                text: section.modelData.title
+                                color: Theme.text
+                                font.pixelSize: 17
+                                font.weight: Font.Medium
+                            }
+                        }
+
+                        Repeater {
+                            model: section.modelData.people
+
+                            RowLayout {
+                                id: receiptRow
+                                required property var modelData
+                                objectName: "messageInfoReceipt_" + modelData.key
+                                property string name: root.memberName(modelData)
+                                property string time: root.formatTimestamp(modelData[section.modelData.field], true)
+                                width: parent.width
+                                height: 64
+                                spacing: 14
+                                Accessible.role: Accessible.ListItem
+                                Accessible.name: name + ", " + time
+
+                                Avatar {
+                                    Layout.leftMargin: 24
+                                    diameter: 40
+                                    title: receiptRow.name
+                                    source: Theme.fileUrl(receiptRow.modelData.member ? receiptRow.modelData.member.avatar_path || "" : "")
+                                    fallbackIdentity: !(receiptRow.modelData.member && receiptRow.modelData.member.avatar_path)
+                                }
+
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    Layout.rightMargin: 24
+                                    spacing: 3
+
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: receiptRow.name
+                                        color: Theme.text
+                                        font.pixelSize: 16
+                                        elide: Text.ElideRight
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: receiptRow.time
+                                        color: Theme.textMuted
+                                        font.pixelSize: 13
+                                        elide: Text.ElideRight
+                                    }
+                                }
+                            }
+                        }
+
+                        Label {
+                            objectName: "messageInfoRemaining_" + section.modelData.kind
+                            visible: section.modelData.remaining > 0
+                            x: 24
+                            width: parent.width - 48
+                            height: visible ? 44 : 0
+                            verticalAlignment: Text.AlignVCenter
+                            text: qsTr("%n remaining", "", section.modelData.remaining)
+                            color: Theme.textMuted
+                            font.pixelSize: 14
+                        }
+
+                        Rectangle {
+                            width: parent.width
+                            height: 8
+                            color: Theme.emptyBackground
                         }
                     }
                 }

@@ -2119,3 +2119,69 @@ func TestHistoryReadStateMarksNothingWhenTheHistoryIsShorterThanTheCount(t *test
 		t.Fatalf("message marked %q when the phone counts more unread than this device holds", status)
 	}
 }
+
+func TestEachGroupMemberKeepsHowFarTheyGotWithAMessage(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	const group = "120363000000000000@g.us"
+	msg := model.Message{ID: "sent-1", ChatJID: group, SenderJID: "me@s.whatsapp.net", Timestamp: 1000, Kind: "text", Body: "hi", FromMe: true, Status: "sent"}
+	if err := s.UpsertMessage(ctx, msg, "Family", false); err != nil {
+		t.Fatal(err)
+	}
+	record := func(member, status string, at int64) {
+		t.Helper()
+		if err := s.RecordParticipantReceipt(ctx, group, []string{msg.ID}, member, status, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	record("alice@s.whatsapp.net", "delivered", 2000)
+	// Read without a delivered receipt first: reading means it got there.
+	record("bob@s.whatsapp.net", "read", 3000)
+	// A late delivered receipt with an earlier time moves delivery back.
+	record("bob@s.whatsapp.net", "delivered", 2500)
+	record("alice@s.whatsapp.net", "read", 5000)
+	// A repeat of the same step keeps the earliest time.
+	record("alice@s.whatsapp.net", "read", 4000)
+	record("alice@s.whatsapp.net", "read", 6000)
+	record("carol@lid", "played", 7000)
+
+	got, err := s.MessageReceipts(ctx, group, msg.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []model.ParticipantReceipt{
+		{JID: "alice@s.whatsapp.net", DeliveredAt: 2000, ReadAt: 4000},
+		{JID: "bob@s.whatsapp.net", DeliveredAt: 2500, ReadAt: 3000},
+		{JID: "carol@lid", DeliveredAt: 7000, ReadAt: 7000, PlayedAt: 7000},
+	}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("receipts = %+v, want %+v", got, want)
+	}
+	if err := s.RecordParticipantReceipt(ctx, group, []string{msg.ID}, "dave@s.whatsapp.net", "server-error", 8000); err == nil {
+		t.Fatal("a receipt that reports no progress was accepted")
+	}
+	// A conversation this profile does not have is skipped, not an error.
+	if err := s.RecordParticipantReceipt(ctx, "999@g.us", []string{"x"}, "alice@s.whatsapp.net", "read", 9000); err != nil {
+		t.Fatalf("receipt for an unknown conversation failed: %v", err)
+	}
+	if other, err := s.MessageReceipts(ctx, "999@g.us", "x"); err != nil || len(other) != 0 {
+		t.Fatalf("unknown conversation kept receipts %+v, %v", other, err)
+	}
+
+	if err := s.ClearChatMessages(ctx, group); err != nil {
+		t.Fatal(err)
+	}
+	if left, err := s.MessageReceipts(ctx, group, msg.ID); err != nil || len(left) != 0 {
+		t.Fatalf("clearing the chat left receipts %+v, %v", left, err)
+	}
+	if err := s.UpsertMessage(ctx, msg, "Family", false); err != nil {
+		t.Fatal(err)
+	}
+	record("alice@s.whatsapp.net", "read", 4000)
+	if err := s.DeleteChat(ctx, group); err != nil {
+		t.Fatal(err)
+	}
+	if left, err := s.MessageReceipts(ctx, group, msg.ID); err != nil || len(left) != 0 {
+		t.Fatalf("deleting the chat left receipts %+v, %v", left, err)
+	}
+}

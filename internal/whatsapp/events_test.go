@@ -369,6 +369,42 @@ func TestSelfReadReceiptClearsChatUnreadCount(t *testing.T) {
 	}
 }
 
+func TestAGroupMembersReceiptIsKeptForMessageInfo(t *testing.T) {
+	st, err := localstore.OpenMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	ctx := context.Background()
+	group := types.NewJID("120363000000000000", types.GroupServer)
+	if err := st.UpsertChat(ctx, model.Chat{JID: group.String(), Title: "Family", IsGroup: true}); err != nil {
+		t.Fatal(err)
+	}
+	c := &Client{store: st}
+	receipt := func(sender types.JID, fromMe bool, kind types.ReceiptType) {
+		c.handleReceipt(&waEvents.Receipt{
+			MessageSource: types.MessageSource{Chat: group, Sender: sender, IsFromMe: fromMe, IsGroup: true},
+			MessageIDs:    []types.MessageID{"sent-1"},
+			Timestamp:     time.UnixMilli(5000),
+			Type:          kind,
+		})
+	}
+	// Alice's phone is a linked device of hers; the member is Alice.
+	receipt(types.JID{User: "111", Server: types.DefaultUserServer, Device: 3}, false, types.ReceiptTypeRead)
+	// This account's own phone, and receipts that report no progress, are not members.
+	receipt(types.NewJID("999", types.DefaultUserServer), true, types.ReceiptTypeDelivered)
+	receipt(types.NewJID("222", types.DefaultUserServer), false, types.ReceiptTypeRetry)
+	receipt(types.NewJID("333", types.DefaultUserServer), false, types.ReceiptTypeSender)
+
+	got, err := st.MessageReceipts(ctx, group.String(), "sent-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].JID != "111@s.whatsapp.net" || got[0].ReadAt != 5000 || got[0].DeliveredAt != 5000 {
+		t.Fatalf("receipts = %+v, want only Alice read at 5000", got)
+	}
+}
+
 func TestFavoritesAppStateEventUpdatesLocalChats(t *testing.T) {
 	st, err := localstore.OpenMemory()
 	if err != nil {

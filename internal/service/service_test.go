@@ -465,6 +465,35 @@ func TestDiscoveryListsCompleteAutomationSurface(t *testing.T) {
 	}
 }
 
+func TestMessageReceiptsListsWhoGotHowFar(t *testing.T) {
+	st, err := store.Open("file:" + t.Name() + "?mode=memory&cache=shared")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	svc := New(st, &fakeGateway{}, events.New())
+	defer svc.Close()
+	ctx := context.Background()
+	const group = "120363000000000000@g.us"
+	if err := st.UpsertMessage(ctx, model.Message{ID: "sent-1", ChatJID: group, Timestamp: 1000, Kind: "text", Body: "hi", FromMe: true, Status: "sent"}, "Family", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RecordParticipantReceipt(ctx, group, []string{"sent-1"}, "111@s.whatsapp.net", "read", 4000); err != nil {
+		t.Fatal(err)
+	}
+	result, err := svc.Handle(ctx, "message.receipts", json.RawMessage(`{"chat_jid":"`+group+`","message_id":"sent-1"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := result.([]model.ParticipantReceipt)
+	if len(got) != 1 || got[0].JID != "111@s.whatsapp.net" || got[0].ReadAt != 4000 {
+		t.Fatalf("message.receipts = %+v", got)
+	}
+	if _, err := svc.Handle(ctx, "message.receipts", json.RawMessage(`{"chat_jid":"`+group+`"}`)); err == nil {
+		t.Fatal("message.receipts answered without a message id")
+	}
+}
+
 func TestConnectionErrorsAreRewrittenForTheReader(t *testing.T) {
 	st, err := store.Open("file:" + t.Name() + "?mode=memory&cache=shared")
 	if err != nil {

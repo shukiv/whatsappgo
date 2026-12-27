@@ -3485,6 +3485,9 @@ ApplicationWindow {
 				anchors.bottom: parent.bottom
 				opened: window.messageInfoOpen
 				message: window.messageInfoMessage
+				chatJid: window.messageInfoChatJid
+				members: String((backend.groupInfo || {}).jid || "") === window.messageInfoChatJid
+					? (backend.groupInfo.participants || []) : []
 				onCloseRequested: {
 					window.messageInfoOpen = false
 					window.messageInfoMessage = ({})

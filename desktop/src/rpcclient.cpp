@@ -1000,14 +1000,17 @@ void RpcClient::processEvent(const QString &name, const QJsonValue &data)
         // Receipts were stored but never reached the open conversation, so a
         // sent message kept its single mark until the chat was reopened.
         const auto payload = data.toObject();
-        if (payload.value(QStringLiteral("chat_jid")).toString() == m_selectedChat.value(QStringLiteral("jid")).toString()) {
-            QStringList ids;
-            const auto reported = payload.value(QStringLiteral("message_ids")).toArray();
-            for (const auto &id : reported)
-                ids.append(id.toString());
+        const auto chatJid = payload.value(QStringLiteral("chat_jid")).toString();
+        QStringList ids;
+        const auto reported = payload.value(QStringLiteral("message_ids")).toArray();
+        for (const auto &id : reported)
+            ids.append(id.toString());
+        if (chatJid == m_selectedChat.value(QStringLiteral("jid")).toString())
             m_messages.applyReceipt(ids, payload.value(QStringLiteral("status")).toString(),
 							payload.value(QStringLiteral("timestamp")).toVariant().toLongLong());
-        }
+        // In a group one member reading leaves the message's own mark as it
+        // was, so Message info listens for every receipt.
+        emit messageReceiptReported(chatJid, ids);
         refreshChats();
     } else if (name == QStringLiteral("message.revoked") || name == QStringLiteral("message.reaction") || name == QStringLiteral("message.edited")) {
         // Reloading the conversation for a reaction threw away every older page
@@ -2176,6 +2179,25 @@ void RpcClient::loadMessageRevisions(const QString &chatJid, const QString &mess
                 message = tr("Earlier versions could not be loaded.");
             emit messageRevisionsLoaded(token, message.isEmpty() ? result.toArray().toVariantList() : QVariantList{},
                                         message);
+        }, OnFailure::StayQuiet);
+}
+
+void RpcClient::loadMessageReceipts(const QString &chatJid, const QString &messageId, const QString &token)
+{
+    if (chatJid.isEmpty() || messageId.isEmpty()) {
+        emit messageReceiptsLoaded(token, {}, tr("Who read this could not be loaded."));
+        return;
+    }
+    const auto profile = m_profile;
+    sendRequest(QStringLiteral("message.receipts"),
+        {{QStringLiteral("chat_jid"), chatJid}, {QStringLiteral("message_id"), messageId}},
+        [this, token, profile](const QJsonValue &result, const QJsonObject &error) {
+            if (profile != m_profile) return;
+            auto message = error.value(QStringLiteral("message")).toString();
+            if ((!error.isEmpty() || !result.isArray()) && message.isEmpty())
+                message = tr("Who read this could not be loaded.");
+            emit messageReceiptsLoaded(token, message.isEmpty() ? result.toArray().toVariantList() : QVariantList{},
+                                       message);
         }, OnFailure::StayQuiet);
 }
 
