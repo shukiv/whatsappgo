@@ -6,6 +6,14 @@ use them; a rebuild does not replace an already running process.
 
 ## Fixed
 
+- A picture in a conversation opened from its notification no longer stays
+  on Download, with "Loading the full photo..." that never finishes. WhatsApp
+  can name a person by either of two addresses, and the notification carried
+  the one the message arrived under, not the one the conversation is kept
+  under. The picture was fetched, then dropped on its way to the window,
+  until the conversation was opened again from the list. A new message now
+  takes the conversation's own address before it is shown or announced.
+  Only the background service changes.
 - The last seen at the top of a conversation changes again instead of
   keeping a time from hours before. After a reconnect while an earlier
   sync was still running, WhatsAppGo stopped telling WhatsApp it was
