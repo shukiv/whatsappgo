@@ -707,6 +707,7 @@ if(BUILD_TESTING)
     set_tests_properties(desktop-sticker-animation PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     set_tests_properties(desktop-sticker-grid PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     add_test(NAME desktop-message-history COMMAND whatsappgo --message-history-test)
+    add_test(NAME desktop-message-receipts COMMAND whatsappgo --message-receipts-test)
     add_test(NAME desktop-clipboard-images COMMAND whatsappgo --clipboard-image-test)
     add_test(NAME desktop-layout-regressions COMMAND whatsappgo --layout-regression-test)
     add_test(NAME desktop-media-preview COMMAND whatsappgo --media-preview-test)
@@ -804,6 +805,10 @@ if(BUILD_TESTING)
         TIMEOUT 10
     )
     set_tests_properties(desktop-message-history PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+        TIMEOUT 30
+    )
+    set_tests_properties(desktop-message-receipts PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
         TIMEOUT 30
     )

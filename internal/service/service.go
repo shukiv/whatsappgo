@@ -1495,6 +1495,18 @@ func (s *Service) handle(ctx context.Context, method string, raw json.RawMessage
 			return nil, err
 		}
 		return revisions, nil
+	case "message.receipts":
+		var p struct {
+			ChatJID   string `json:"chat_jid"`
+			MessageID string `json:"message_id"`
+		}
+		if err := decode(raw, &p); err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(p.ChatJID) == "" || strings.TrimSpace(p.MessageID) == "" {
+			return nil, errors.New("chat_jid and message_id are required")
+		}
+		return s.store.MessageReceipts(ctx, p.ChatJID, p.MessageID)
 	case "chat.avatar":
 		var p messageListParams
 		if err := decode(raw, &p); err != nil {

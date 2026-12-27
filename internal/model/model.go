@@ -108,6 +108,16 @@ type MessageRevision struct {
 	Reason string `json:"reason"`
 }
 
+// ParticipantReceipt is how far one group member got with a message this
+// account sent: when it reached their phone, when they read it and, for a
+// voice note or video, when they played it. Zero means not yet.
+type ParticipantReceipt struct {
+	JID         string `json:"jid"`
+	DeliveredAt int64  `json:"delivered_at"`
+	ReadAt      int64  `json:"read_at"`
+	PlayedAt    int64  `json:"played_at"`
+}
+
 type Message struct {
 	ID              string    `json:"id"`
 	ChatJID         string    `json:"chat_jid"`

@@ -398,6 +398,8 @@ int main(int argc, char *argv[])
     parser.addOption(messageInteractionTestOption);
     QCommandLineOption messageHistoryTestOption(QStringLiteral("message-history-test"), QStringLiteral("Verify every earlier version of a message is offered and listed"));
     parser.addOption(messageHistoryTestOption);
+    QCommandLineOption messageReceiptsTestOption(QStringLiteral("message-receipts-test"), QStringLiteral("Verify Message info lists who in a group got and read a message"));
+    parser.addOption(messageReceiptsTestOption);
     QCommandLineOption promptChoicesTestOption(QStringLiteral("prompt-choices-test"), QStringLiteral("Verify a received question draws its answers and reports the one pressed"));
     parser.addOption(promptChoicesTestOption);
     QCommandLineOption interactiveMethodsTestOption(QStringLiteral("interactive-methods-test"), QStringLiteral("Verify every method the interface asks for is one the client will send"));
@@ -700,6 +702,7 @@ int main(int argc, char *argv[])
     const bool messageInteractionTest = parser.isSet(messageInteractionTestOption);
     const bool scheduleSendTest = parser.isSet(scheduleSendTestOption);
     const bool messageHistoryTest = parser.isSet(messageHistoryTestOption);
+    const bool messageReceiptsTest = parser.isSet(messageReceiptsTestOption);
     const bool promptChoicesTest = parser.isSet(promptChoicesTestOption);
     const bool interactiveMethodsTest = parser.isSet(interactiveMethodsTestOption);
     const bool bundledFontTest = parser.isSet(bundledFontTestOption);
@@ -738,7 +741,7 @@ int main(int argc, char *argv[])
     const auto screenshotRemoveAccount = parser.value(removeProfileOption);
     const auto screenshotConversationSearch = parser.value(conversationSearchOption);
     const auto screenshotChat = parser.value(screenshotChatOption);
-    const bool automatedRun = smokeTest || searchNavigationTest || messageInteractionTest || messageHistoryTest || promptChoicesTest || scheduleSendTest || clipboardImageTest
+    const bool automatedRun = smokeTest || searchNavigationTest || messageInteractionTest || messageHistoryTest || messageReceiptsTest || promptChoicesTest || scheduleSendTest || clipboardImageTest
         || layoutRegressionTest || mediaPreviewTest || chatFilterTest || chatRowMenuTest || searchResultsTest || archivedListTest || videoDownloadTest || profileRemovalTest
         || backendLifecycleTest || resizeRenderingTest || channelRowTest
         || messageLayoutTest || messageScrollTest || desktopIntegrationTest || contactInfoTest || statusStoriesTest
@@ -2825,6 +2828,228 @@ QtObject {
                 && tombstone.value(QStringLiteral("at")).toLongLong() == 5000
                 && unkeptEntries.size() == 1
                 && entryAt(unkeptEntries, 0).value(QStringLiteral("label")).toString() == QStringLiteral("Current")
+            ? EXIT_SUCCESS
+            : EXIT_FAILURE;
+    }
+
+    if (messageReceiptsTest) {
+        // A message sent to a group says who has it and who read it, one
+        // member at a time, the way the phone's Message info does: each member
+        // once, under the furthest they got, newest first, with a count of the
+        // members still to come.
+        QQmlComponent component(&engine);
+        component.setData(R"QML(
+            import QtQuick
+            import QtQuick.Controls
+            import org.whatsappgo
+            ApplicationWindow {
+                width: 600
+                height: 900
+                visible: true
+                MessageInfoDrawer {
+                    objectName: "receiptsDrawer"
+                    anchors.top: parent.top
+                    anchors.bottom: parent.bottom
+                    anchors.right: parent.right
+                }
+            }
+        )QML", QUrl(QStringLiteral("qrc:/message-receipts-test.qml")));
+        std::unique_ptr<QObject> harness(component.create());
+        if (!harness) {
+            qWarning().noquote() << component.errorString();
+            return WHATSAPPGO_TEST_FAILURE();
+        }
+        auto *drawer = harness->findChild<QObject *>(QStringLiteral("receiptsDrawer"));
+        if (drawer == nullptr)
+            return WHATSAPPGO_TEST_FAILURE();
+        // Shown from the start, as in the window: Qt picks the edge a Hebrew
+        // name sits on as it first lays the row out, which a hidden drawer
+        // does not do.
+        drawer->setProperty("visible", true);
+        const auto group = QStringLiteral("120363000000000000@g.us");
+        const auto receipt = [](const QString &jid, qint64 delivered, qint64 read, qint64 played) {
+            return QVariantMap{{QStringLiteral("jid"), jid}, {QStringLiteral("delivered_at"), delivered},
+                               {QStringLiteral("read_at"), read}, {QStringLiteral("played_at"), played}};
+        };
+        drawer->setProperty("chatJid", group);
+        drawer->setProperty("members", QVariantList{
+            QVariantMap{{QStringLiteral("jid"), QStringLiteral("me@lid")}, {QStringLiteral("is_self"), true}},
+            QVariantMap{{QStringLiteral("jid"), QStringLiteral("alice@lid")}, {QStringLiteral("name"), QStringLiteral("Alice")},
+                        {QStringLiteral("aliases"), QStringList{QStringLiteral("15550000001@s.whatsapp.net")}}},
+            // Somebody else picks this name; markup in it is text.
+            QVariantMap{{QStringLiteral("jid"), QStringLiteral("bob@lid")},
+                        {QStringLiteral("name"), QStringLiteral("<img src=\"https://example.invalid/x.png\">Bob")}},
+            QVariantMap{{QStringLiteral("jid"), QStringLiteral("carol@lid")}, {QStringLiteral("phone"), QStringLiteral("15550000003")}},
+            // A Hebrew name, which Qt would push to the far edge on its own.
+            QVariantMap{{QStringLiteral("jid"), QStringLiteral("dave@lid")}, {QStringLiteral("name"), QStringLiteral("\u05D3\u05D5\u05D3")}},
+        });
+        drawer->setProperty("message", QVariantMap{
+            {QStringLiteral("id"), QStringLiteral("sent-1")}, {QStringLiteral("kind"), QStringLiteral("text")},
+            {QStringLiteral("body"), QStringLiteral("hello")}, {QStringLiteral("from_me"), true},
+            {QStringLiteral("timestamp"), 1000}, {QStringLiteral("status"), QStringLiteral("read")}});
+        drawer->setProperty("receipts", QVariantList{
+            // Alice's receipt came under her phone number; the roster knows it.
+            receipt(QStringLiteral("15550000001@s.whatsapp.net"), 2000, 4000, 0),
+            receipt(QStringLiteral("bob@lid"), 2500, 5000, 0),
+            receipt(QStringLiteral("carol@lid"), 3000, 0, 0),
+            // This account is in the roster too, and is nobody to list.
+            receipt(QStringLiteral("me@lid"), 1500, 1500, 0),
+        });
+        QCoreApplication::processEvents();
+        const auto sectionAt = [](const QVariantList &sections, int index) {
+            return index >= 0 && index < sections.size() ? sections.at(index).toMap() : QVariantMap{};
+        };
+        const auto keysOf = [](const QVariantMap &section) {
+            QStringList keys;
+            for (const auto &person : section.value(QStringLiteral("people")).toList())
+                keys.append(person.toMap().value(QStringLiteral("key")).toString());
+            return keys.join(QLatin1Char(','));
+        };
+        const auto textSections = drawer->property("receiptSections").toList();
+        const auto readBy = sectionAt(textSections, 0);
+        const auto deliveredTo = sectionAt(textSections, 1);
+        // Repeater rows hang off the item tree, not the object tree.
+        const auto findItem = [](auto &&self, QQuickItem *parent, const QString &name) -> QQuickItem * {
+            if (parent == nullptr || parent->objectName() == name)
+                return parent;
+            for (auto *child : parent->childItems())
+                if (auto *found = self(self, child, name))
+                    return found;
+            return nullptr;
+        };
+        auto *drawerItem = qobject_cast<QQuickItem *>(drawer);
+        const auto itemNamed = [&](const QString &name) { return findItem(findItem, drawerItem, name); };
+        const auto nameOf = [&](const QString &key) {
+            auto *row = itemNamed(QStringLiteral("messageInfoReceipt_") + key);
+            return row ? row->property("name").toString() : QStringLiteral("missing");
+        };
+        auto *readRemaining = itemNamed(QStringLiteral("messageInfoRemaining_read"));
+        const auto aliceName = nameOf(QStringLiteral("alice@lid"));
+        const auto carolName = nameOf(QStringLiteral("carol@lid"));
+        const bool selfListed = itemNamed(QStringLiteral("messageInfoReceipt_me@lid")) != nullptr;
+        auto *bobLabel = itemNamed(QStringLiteral("messageInfoReceiptName_bob@lid"));
+        const bool bobPlain = bobLabel != nullptr
+            && bobLabel->property("textFormat").toInt() == Qt::PlainText
+            && bobLabel->property("text").toString().startsWith(QStringLiteral("<img"));
+        const auto remainingText = readRemaining ? readRemaining->property("text").toString() : QString();
+        // "2 remaining" opens into who they are: everybody in the group but
+        // this account who has not read it, in the group's own order.
+        const auto waitingOf = [](const QVariantMap &section) {
+            QStringList keys;
+            for (const auto &person : section.value(QStringLiteral("waiting")).toList())
+                keys.append(person.toMap().value(QStringLiteral("key")).toString());
+            return keys.join(QLatin1Char(','));
+        };
+        auto *readToggle = itemNamed(QStringLiteral("messageInfoRemainingToggle_read"));
+        const bool toggled = readToggle != nullptr && QMetaObject::invokeMethod(readToggle, "click");
+        QCoreApplication::processEvents();
+        if (auto *window = qobject_cast<QQuickWindow *>(harness.get()))
+            window->grabWindow();
+        const bool carolWaiting = itemNamed(QStringLiteral("messageInfoWaiting_read_carol@lid")) != nullptr;
+        const bool daveWaiting = itemNamed(QStringLiteral("messageInfoWaiting_read_dave@lid")) != nullptr;
+        const bool readerWaiting = itemNamed(QStringLiteral("messageInfoWaiting_read_alice@lid")) != nullptr
+            || itemNamed(QStringLiteral("messageInfoWaiting_read_me@lid")) != nullptr;
+        auto *daveLabel = itemNamed(QStringLiteral("messageInfoWaitingName_dave@lid"));
+        const bool daveBesidePicture = daveLabel != nullptr
+            && daveLabel->property("effectiveHorizontalAlignment").toInt() == Qt::AlignLeft
+            && daveLabel->property("text").toString() == QStringLiteral("\u05D3\u05D5\u05D3");
+        // --screenshot keeps a picture of the open drawer to compare with the phone.
+        if (!screenshotPath.isEmpty()) {
+            drawer->setProperty("opened", true);
+            QCoreApplication::processEvents();
+            auto *window = qobject_cast<QQuickWindow *>(harness.get());
+            if (window == nullptr || !window->grabWindow().save(screenshotPath))
+                return WHATSAPPGO_TEST_FAILURE();
+            drawer->setProperty("opened", false);
+        }
+        const bool foldClicked = readToggle != nullptr && QMetaObject::invokeMethod(readToggle, "click");
+        QCoreApplication::processEvents();
+        const bool foldedAgain = foldClicked
+            && itemNamed(QStringLiteral("messageInfoWaiting_read_dave@lid")) == nullptr;
+
+        // A voice note adds who played it; a member who played it is not
+        // listed again under read.
+        drawer->setProperty("message", QVariantMap{
+            {QStringLiteral("id"), QStringLiteral("voice-1")}, {QStringLiteral("kind"), QStringLiteral("audio")},
+            {QStringLiteral("from_me"), true}, {QStringLiteral("timestamp"), 1000}, {QStringLiteral("status"), QStringLiteral("read")}});
+        drawer->setProperty("receipts", QVariantList{
+            receipt(QStringLiteral("bob@lid"), 2500, 5000, 6000),
+            receipt(QStringLiteral("alice@lid"), 2000, 4000, 0),
+        });
+        QCoreApplication::processEvents();
+        const auto voiceSections = drawer->property("receiptSections").toList();
+
+        // Opening asks for the list, and a receipt for this message asks again.
+        const int before = drawer->property("serial").toInt();
+        drawer->setProperty("opened", true);
+        QCoreApplication::processEvents();
+        const int afterOpen = drawer->property("serial").toInt();
+        emit backend.messageReceiptReported(group, QStringList{QStringLiteral("voice-1")});
+        emit backend.messageReceiptReported(group, QStringList{QStringLiteral("another")});
+        emit backend.messageReceiptReported(QStringLiteral("15550000009@s.whatsapp.net"), QStringList{QStringLiteral("voice-1")});
+        QCoreApplication::processEvents();
+        const int afterReceipts = drawer->property("serial").toInt();
+
+        // The answer lands only under the token last asked for, and a failed
+        // answer leaves the list on screen. The handlers run as each signal is
+        // emitted, so nothing here waits on the event loop: where a daemon is
+        // reachable, as on CI, its own answer to the requests above would
+        // otherwise land in between and replace the list.
+        const auto token = drawer->property("loadToken").toString();
+        drawer->setProperty("receipts", QVariantList{
+            receipt(QStringLiteral("bob@lid"), 2500, 5000, 6000),
+            receipt(QStringLiteral("alice@lid"), 2000, 4000, 0),
+        });
+        const QVariantList fresh{receipt(QStringLiteral("dave@lid"), 8000, 9000, 0)};
+        emit backend.messageReceiptsLoaded(QStringLiteral("receipts-stale"), fresh, QString());
+        emit backend.messageReceiptsLoaded(token, QVariantList{}, QStringLiteral("not connected"));
+        const int keptAfterNoise = drawer->property("receipts").toList().size();
+        emit backend.messageReceiptsLoaded(token, fresh, QString());
+        const auto loadedSections = drawer->property("receiptSections").toList();
+        QString loadedRead;
+        for (const auto &entry : loadedSections)
+            if (entry.toMap().value(QStringLiteral("kind")).toString() == QStringLiteral("read"))
+                loadedRead = keysOf(entry.toMap());
+
+        // Outside a group there is nobody to list.
+        drawer->setProperty("chatJid", QStringLiteral("15550000009@s.whatsapp.net"));
+        drawer->setProperty("receipts", QVariantList{receipt(QStringLiteral("15550000009@s.whatsapp.net"), 2000, 3000, 0)});
+        QCoreApplication::processEvents();
+        const auto directSections = drawer->property("receiptSections").toList();
+
+        qInfo().noquote() << QStringLiteral("message receipts: text=%1 read=%2/%3 delivered=%4/%5 names=%6,%7 self=%8 '%9' voice=%10 serial=%11,%12,%13 direct=%14")
+                                 .arg(textSections.size()).arg(keysOf(readBy)).arg(readBy.value(QStringLiteral("remaining")).toInt())
+                                 .arg(keysOf(deliveredTo)).arg(deliveredTo.value(QStringLiteral("remaining")).toInt())
+                                 .arg(aliceName, carolName).arg(selfListed).arg(remainingText)
+                                 .arg(voiceSections.size()).arg(before).arg(afterOpen).arg(afterReceipts).arg(directSections.size())
+                             + QStringLiteral(" plain=%1 kept=%2 loaded=%3").arg(bobPlain).arg(keptAfterNoise).arg(loadedRead)
+                             + QStringLiteral(" waiting=%1/%2 shown=%3,%4,%5 hebrewLeft=%6 folded=%7")
+                                   .arg(waitingOf(readBy), waitingOf(deliveredTo))
+                                   .arg(carolWaiting && toggled).arg(daveWaiting).arg(readerWaiting)
+                                   .arg(daveBesidePicture).arg(foldedAgain)
+                             + QStringLiteral(" align=%1/%2").arg(daveLabel ? daveLabel->property("horizontalAlignment").toInt() : -1)
+                                   .arg(daveLabel ? daveLabel->property("effectiveHorizontalAlignment").toInt() : -1);
+        return textSections.size() == 2
+                && readBy.value(QStringLiteral("kind")).toString() == QStringLiteral("read")
+                && keysOf(readBy) == QStringLiteral("bob@lid,alice@lid")
+                && readBy.value(QStringLiteral("remaining")).toInt() == 2
+                && deliveredTo.value(QStringLiteral("kind")).toString() == QStringLiteral("delivered")
+                && keysOf(deliveredTo) == QStringLiteral("carol@lid")
+                && deliveredTo.value(QStringLiteral("remaining")).toInt() == 1
+                && aliceName == QStringLiteral("Alice") && carolName == QStringLiteral("+15550000003")
+                && !selfListed && remainingText == QStringLiteral("2 remaining")
+                && voiceSections.size() == 3
+                && sectionAt(voiceSections, 0).value(QStringLiteral("kind")).toString() == QStringLiteral("played")
+                && keysOf(sectionAt(voiceSections, 0)) == QStringLiteral("bob@lid")
+                && keysOf(sectionAt(voiceSections, 1)) == QStringLiteral("alice@lid")
+                && afterOpen == before + 1 && afterReceipts == afterOpen + 1
+                && bobPlain && !token.isEmpty() && keptAfterNoise == 2
+                && waitingOf(readBy) == QStringLiteral("carol@lid,dave@lid")
+                && waitingOf(deliveredTo) == QStringLiteral("dave@lid")
+                && toggled && carolWaiting && daveWaiting && !readerWaiting
+                && daveBesidePicture && foldedAgain
+                && loadedRead == QStringLiteral("dave@lid")
+                && directSections.isEmpty()
             ? EXIT_SUCCESS
             : EXIT_FAILURE;
     }

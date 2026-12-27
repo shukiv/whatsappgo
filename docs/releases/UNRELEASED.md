@@ -28,8 +28,22 @@ use them; a rebuild does not replace an already running process.
 - The AppImage carries a PNG icon at its top (`.DirIcon`), the one file
   managers and the AppImage catalog show for it. Until now it had only the
   SVG, which neither accepts. Only the AppImage changes.
+- Message info for a message you sent to a group lists the members one by
+  one, as the phone does: **Read by** and **Delivered to**, plus **Played by**
+  for a voice note or video, each with the member's name, picture and time,
+  and how many members are still to come; that count opens into who they
+  are. The list updates while it is open.
+  The local API answers the same question with `message.receipts`.
 
 ## Known issues
 
 - The last-seen fix was checked with tests that record what WhatsAppGo
   sends, not yet against WhatsApp with a live account.
+- Who read a group message is kept from this version on. A message sent
+  earlier shows only when it was first delivered and first read, until a
+  member's phone reports on it again; from then on it lists only the members
+  heard from since, and counts the others as still to come.
+- The member-by-member list has been tried on one live group, where every
+  member who read or received a message was named. A member whose receipt
+  arrives under an address the group's member list does not know would be
+  shown as "WhatsApp member" and may be counted twice.
