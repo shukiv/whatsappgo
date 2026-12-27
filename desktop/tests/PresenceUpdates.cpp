@@ -41,6 +41,7 @@ int main(int argc, char **argv)
         return testFatal("could not listen on the socket", socketPath + QStringLiteral(": ") + server.errorString());
 
     bool subscribed = false;
+    int subscriptions = 0;
     bool onlineSeen = false;
     bool typingSeen = false;
     bool offlineSeen = false;
@@ -69,6 +70,7 @@ int main(int argc, char **argv)
                     result = QJsonObject{{QStringLiteral("messages"), QJsonArray{}},
                                          {QStringLiteral("has_more"), false}};
                 } else if (method == QStringLiteral("contact.presence.subscribe")) {
+                    ++subscriptions;
                     subscribed = request.value(QStringLiteral("params")).toObject()
                                      .value(QStringLiteral("chat_jid")).toString() == QStringLiteral("alice@lid");
                 }
@@ -130,6 +132,26 @@ int main(int argc, char **argv)
         QTimer::singleShot(milliseconds, &loop, &QEventLoop::quit);
         loop.exec();
     };
+    // Coming back to the window asks again for the last seen, at most once a
+    // minute however often the focus changes.
+    auto *cooldown = client.findChild<QTimer *>(QStringLiteral("presenceRefreshCooldown"));
+    if (!cooldown || cooldown->interval() != 60000 || !cooldown->isSingleShot() || !cooldown->isActive())
+        return testFatal("a last-seen request must start a one-minute single-shot cooldown");
+    const auto asked = subscriptions;
+    client.setConversationActive(false);
+    client.setConversationActive(true);
+    settle(30);
+    if (subscriptions != asked)
+        return testFatal("a change of focus within a minute asked for the last seen again");
+    cooldown->stop();
+    client.setConversationActive(false);
+    settle(30);
+    if (subscriptions != asked)
+        return testFatal("leaving the window asked for the last seen");
+    client.setConversationActive(true);
+    settle(30);
+    if (subscriptions != asked + 1 || !cooldown->isActive())
+        return testFatal("coming back to the window did not ask for the last seen again");
     const auto composing = [&](const QString &media = QString()) {
         eventSocket->write(eventLine(QStringLiteral("chat.presence"),
                                     {{QStringLiteral("chat_jid"), QStringLiteral("alice@lid")},
