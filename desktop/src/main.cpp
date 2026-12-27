@@ -2862,6 +2862,10 @@ QtObject {
         auto *drawer = harness->findChild<QObject *>(QStringLiteral("receiptsDrawer"));
         if (drawer == nullptr)
             return WHATSAPPGO_TEST_FAILURE();
+        // Shown from the start, as in the window: Qt picks the edge a Hebrew
+        // name sits on as it first lays the row out, which a hidden drawer
+        // does not do.
+        drawer->setProperty("visible", true);
         const auto group = QStringLiteral("120363000000000000@g.us");
         const auto receipt = [](const QString &jid, qint64 delivered, qint64 read, qint64 played) {
             return QVariantMap{{QStringLiteral("jid"), jid}, {QStringLiteral("delivered_at"), delivered},
@@ -2876,7 +2880,8 @@ QtObject {
             QVariantMap{{QStringLiteral("jid"), QStringLiteral("bob@lid")},
                         {QStringLiteral("name"), QStringLiteral("<img src=\"https://example.invalid/x.png\">Bob")}},
             QVariantMap{{QStringLiteral("jid"), QStringLiteral("carol@lid")}, {QStringLiteral("phone"), QStringLiteral("15550000003")}},
-            QVariantMap{{QStringLiteral("jid"), QStringLiteral("dave@lid")}, {QStringLiteral("name"), QStringLiteral("Dave")}},
+            // A Hebrew name, which Qt would push to the far edge on its own.
+            QVariantMap{{QStringLiteral("jid"), QStringLiteral("dave@lid")}, {QStringLiteral("name"), QStringLiteral("\u05D3\u05D5\u05D3")}},
         });
         drawer->setProperty("message", QVariantMap{
             {QStringLiteral("id"), QStringLiteral("sent-1")}, {QStringLiteral("kind"), QStringLiteral("text")},
@@ -2927,6 +2932,27 @@ QtObject {
             && bobLabel->property("textFormat").toInt() == Qt::PlainText
             && bobLabel->property("text").toString().startsWith(QStringLiteral("<img"));
         const auto remainingText = readRemaining ? readRemaining->property("text").toString() : QString();
+        // "2 remaining" opens into who they are: everybody in the group but
+        // this account who has not read it, in the group's own order.
+        const auto waitingOf = [](const QVariantMap &section) {
+            QStringList keys;
+            for (const auto &person : section.value(QStringLiteral("waiting")).toList())
+                keys.append(person.toMap().value(QStringLiteral("key")).toString());
+            return keys.join(QLatin1Char(','));
+        };
+        auto *readToggle = itemNamed(QStringLiteral("messageInfoRemainingToggle_read"));
+        const bool toggled = readToggle != nullptr && QMetaObject::invokeMethod(readToggle, "click");
+        QCoreApplication::processEvents();
+        if (auto *window = qobject_cast<QQuickWindow *>(harness.get()))
+            window->grabWindow();
+        const bool carolWaiting = itemNamed(QStringLiteral("messageInfoWaiting_read_carol@lid")) != nullptr;
+        const bool daveWaiting = itemNamed(QStringLiteral("messageInfoWaiting_read_dave@lid")) != nullptr;
+        const bool readerWaiting = itemNamed(QStringLiteral("messageInfoWaiting_read_alice@lid")) != nullptr
+            || itemNamed(QStringLiteral("messageInfoWaiting_read_me@lid")) != nullptr;
+        auto *daveLabel = itemNamed(QStringLiteral("messageInfoWaitingName_dave@lid"));
+        const bool daveBesidePicture = daveLabel != nullptr
+            && daveLabel->property("effectiveHorizontalAlignment").toInt() == Qt::AlignLeft
+            && daveLabel->property("text").toString() == QStringLiteral("\u05D3\u05D5\u05D3");
         // --screenshot keeps a picture of the open drawer to compare with the phone.
         if (!screenshotPath.isEmpty()) {
             drawer->setProperty("opened", true);
@@ -2936,6 +2962,10 @@ QtObject {
                 return WHATSAPPGO_TEST_FAILURE();
             drawer->setProperty("opened", false);
         }
+        const bool foldClicked = readToggle != nullptr && QMetaObject::invokeMethod(readToggle, "click");
+        QCoreApplication::processEvents();
+        const bool foldedAgain = foldClicked
+            && itemNamed(QStringLiteral("messageInfoWaiting_read_dave@lid")) == nullptr;
 
         // A voice note adds who played it; a member who played it is not
         // listed again under read.
@@ -2992,7 +3022,13 @@ QtObject {
                                  .arg(keysOf(deliveredTo)).arg(deliveredTo.value(QStringLiteral("remaining")).toInt())
                                  .arg(aliceName, carolName).arg(selfListed).arg(remainingText)
                                  .arg(voiceSections.size()).arg(before).arg(afterOpen).arg(afterReceipts).arg(directSections.size())
-                             + QStringLiteral(" plain=%1 kept=%2 loaded=%3").arg(bobPlain).arg(keptAfterNoise).arg(loadedRead);
+                             + QStringLiteral(" plain=%1 kept=%2 loaded=%3").arg(bobPlain).arg(keptAfterNoise).arg(loadedRead)
+                             + QStringLiteral(" waiting=%1/%2 shown=%3,%4,%5 hebrewLeft=%6 folded=%7")
+                                   .arg(waitingOf(readBy), waitingOf(deliveredTo))
+                                   .arg(carolWaiting && toggled).arg(daveWaiting).arg(readerWaiting)
+                                   .arg(daveBesidePicture).arg(foldedAgain)
+                             + QStringLiteral(" align=%1/%2").arg(daveLabel ? daveLabel->property("horizontalAlignment").toInt() : -1)
+                                   .arg(daveLabel ? daveLabel->property("effectiveHorizontalAlignment").toInt() : -1);
         return textSections.size() == 2
                 && readBy.value(QStringLiteral("kind")).toString() == QStringLiteral("read")
                 && keysOf(readBy) == QStringLiteral("bob@lid,alice@lid")
@@ -3008,6 +3044,10 @@ QtObject {
                 && keysOf(sectionAt(voiceSections, 1)) == QStringLiteral("alice@lid")
                 && afterOpen == before + 1 && afterReceipts == afterOpen + 1
                 && bobPlain && !token.isEmpty() && keptAfterNoise == 2
+                && waitingOf(readBy) == QStringLiteral("carol@lid,dave@lid")
+                && waitingOf(deliveredTo) == QStringLiteral("dave@lid")
+                && toggled && carolWaiting && daveWaiting && !readerWaiting
+                && daveBesidePicture && foldedAgain
                 && loadedRead == QStringLiteral("dave@lid")
                 && directSections.isEmpty()
             ? EXIT_SUCCESS

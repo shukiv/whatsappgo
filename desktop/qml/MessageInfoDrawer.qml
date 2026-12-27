@@ -31,7 +31,7 @@ Rectangle {
         backend.loadMessageReceipts(chatJid, messageId, loadToken)
     }
     onOpenedChanged: reloadReceipts()
-    onMessageIdChanged: { receipts = []; reloadReceipts() }
+    onMessageIdChanged: { receipts = []; expandedKinds = ({}); reloadReceipts() }
     onChatJidChanged: { receipts = []; reloadReceipts() }
 
     Connections {
@@ -104,20 +104,92 @@ Rectangle {
         played.sort(newestFirst("played_at"))
         read.sort(newestFirst("read_at"))
         delivered.sort(newestFirst("delivered_at"))
-        let total = 0
-        for (let i = 0; i < members.length; ++i)
-            if (!members[i].is_self) total += 1
-        const known = list => list.filter(entry => entry.member !== null).length
-        const remaining = reached => total > 0 ? Math.max(0, total - reached) : 0
+        // The members still to come, in roster order, for "N remaining".
+        const others = members.filter(member => !member.is_self)
+        const waitingFor = reached => {
+            const keys = {}
+            for (const entry of reached) keys[entry.key] = true
+            return others.filter(member => !keys[String(member.jid)]).map(member => ({
+                key: String(member.jid), jid: String(member.jid), member: member,
+                delivered_at: 0, read_at: 0, played_at: 0 }))
+        }
+        const section = (kind, title, field, people, reached) => {
+            const waiting = waitingFor(reached)
+            return { kind: kind, title: title, field: field, people: people,
+                     waiting: waiting, remaining: waiting.length }
+        }
         const sections = []
         if (playable)
-            sections.push({ kind: "played", title: qsTr("Played by"), field: "played_at",
-                            people: played, remaining: remaining(known(played)) })
-        sections.push({ kind: "read", title: qsTr("Read by"), field: "read_at",
-                        people: read, remaining: remaining(known(played) + known(read)) })
-        sections.push({ kind: "delivered", title: qsTr("Delivered to"), field: "delivered_at",
-                        people: delivered, remaining: remaining(known(played) + known(read) + known(delivered)) })
-        return sections.filter(section => section.people.length > 0 || section.remaining > 0)
+            sections.push(section("played", qsTr("Played by"), "played_at", played, played))
+        sections.push(section("read", qsTr("Read by"), "read_at", read, played.concat(read)))
+        sections.push(section("delivered", qsTr("Delivered to"), "delivered_at", delivered,
+                              played.concat(read, delivered)))
+        return sections.filter(entry => entry.people.length > 0 || entry.remaining > 0)
+    }
+
+    // Which "N remaining" lists are open. Kept here, not in the section, so a
+    // receipt arriving while one is open does not fold it away.
+    property var expandedKinds: ({})
+    function toggleWaiting(kind) {
+        const next = Object.assign({}, expandedKinds)
+        next[kind] = !next[kind]
+        expandedKinds = next
+    }
+
+    component PersonRow: RowLayout {
+        id: personRow
+        property var entry: ({})
+        property string detail: ""
+        property bool waiting: false
+        readonly property string name: root.memberName(entry)
+        height: detail !== "" ? 64 : 56
+        spacing: 14
+        Accessible.role: Accessible.ListItem
+        Accessible.name: detail !== "" ? name + ", " + detail : name
+        // The roster has no picture for a member until someone asks; Group
+        // info asks the same way.
+        Component.onCompleted: {
+            const member = entry.member
+            if (member && member.jid && !member.avatar_path)
+                backend.refreshChatAvatar(String(member.jid))
+        }
+
+        Avatar {
+            Layout.leftMargin: 24
+            diameter: 40
+            title: personRow.name
+            source: Theme.fileUrl(personRow.entry.member ? personRow.entry.member.avatar_path || "" : "")
+            fallbackIdentity: !(personRow.entry.member && personRow.entry.member.avatar_path)
+        }
+
+        ColumnLayout {
+            Layout.fillWidth: true
+            Layout.rightMargin: 24
+            spacing: 3
+
+            Label {
+                objectName: (personRow.waiting ? "messageInfoWaitingName_" : "messageInfoReceiptName_") + personRow.entry.key
+                Layout.fillWidth: true
+                // Names are chosen by other people: never markup. A Hebrew
+                // name stays beside its picture, as in the chat list.
+                textFormat: Text.PlainText
+                horizontalAlignment: Text.AlignLeft
+                text: personRow.name
+                color: Theme.text
+                font.pixelSize: 16
+                elide: Text.ElideRight
+            }
+            Label {
+                visible: personRow.detail !== ""
+                Layout.fillWidth: true
+                textFormat: Text.PlainText
+                horizontalAlignment: Text.AlignLeft
+                text: personRow.detail
+                color: Theme.textMuted
+                font.pixelSize: 13
+                elide: Text.ElideRight
+            }
+        }
     }
 
     width: Math.min(540, parent ? parent.width : 540)
@@ -327,6 +399,7 @@ Rectangle {
                     Column {
                         id: section
                         required property var modelData
+                        readonly property bool expanded: Boolean(root.expandedKinds[modelData.kind])
                         objectName: "messageInfoReceiptSection_" + modelData.kind
                         width: parent.width
 
@@ -369,70 +442,59 @@ Rectangle {
                         Repeater {
                             model: section.modelData.people
 
-                            RowLayout {
-                                id: receiptRow
+                            PersonRow {
                                 required property var modelData
                                 objectName: "messageInfoReceipt_" + modelData.key
-                                property string name: root.memberName(modelData)
-                                property string time: root.formatTimestamp(modelData[section.modelData.field], true)
                                 width: parent.width
-                                height: 64
-                                spacing: 14
-                                Accessible.role: Accessible.ListItem
-                                Accessible.name: name + ", " + time
-                                // The roster has no picture for a member until
-                                // someone asks; Group info asks the same way.
-                                Component.onCompleted: {
-                                    const member = modelData.member
-                                    if (member && member.jid && !member.avatar_path)
-                                        backend.refreshChatAvatar(String(member.jid))
-                                }
+                                entry: modelData
+                                detail: root.formatTimestamp(modelData[section.modelData.field], true)
+                            }
+                        }
 
-                                Avatar {
-                                    Layout.leftMargin: 24
-                                    diameter: 40
-                                    title: receiptRow.name
-                                    source: Theme.fileUrl(receiptRow.modelData.member ? receiptRow.modelData.member.avatar_path || "" : "")
-                                    fallbackIdentity: !(receiptRow.modelData.member && receiptRow.modelData.member.avatar_path)
-                                }
-
-                                ColumnLayout {
+                        // "N remaining" opens into who they are.
+                        ItemDelegate {
+                            objectName: "messageInfoRemainingToggle_" + section.modelData.kind
+                            visible: section.modelData.remaining > 0
+                            width: parent.width
+                            height: visible ? 48 : 0
+                            leftPadding: 24
+                            rightPadding: 24
+                            Accessible.name: remainingLabel.text
+                            Accessible.description: section.expanded ? qsTr("Hide who they are") : qsTr("Show who they are")
+                            onClicked: root.toggleWaiting(section.modelData.kind)
+                            background: Rectangle { color: parent.hovered ? Theme.hoverRow : "transparent" }
+                            contentItem: RowLayout {
+                                spacing: 8
+                                Label {
+                                    id: remainingLabel
+                                    objectName: "messageInfoRemaining_" + section.modelData.kind
                                     Layout.fillWidth: true
-                                    Layout.rightMargin: 24
-                                    spacing: 3
-
-                                    Label {
-                                        objectName: "messageInfoReceiptName_" + receiptRow.modelData.key
-                                        Layout.fillWidth: true
-                                        // Names are chosen by other people: never markup.
-                                        textFormat: Text.PlainText
-                                        text: receiptRow.name
-                                        color: Theme.text
-                                        font.pixelSize: 16
-                                        elide: Text.ElideRight
-                                    }
-                                    Label {
-                                        Layout.fillWidth: true
-                                        textFormat: Text.PlainText
-                                        text: receiptRow.time
-                                        color: Theme.textMuted
-                                        font.pixelSize: 13
-                                        elide: Text.ElideRight
-                                    }
+                                    horizontalAlignment: Text.AlignLeft
+                                    verticalAlignment: Text.AlignVCenter
+                                    text: qsTr("%n remaining", "", section.modelData.remaining)
+                                    color: Theme.textMuted
+                                    font.pixelSize: 14
+                                }
+                                TintedIcon {
+                                    Layout.preferredWidth: 20
+                                    Layout.preferredHeight: 20
+                                    source: Qt.resolvedUrl("icons/chevron-down.svg")
+                                    tint: Theme.iconMuted
+                                    rotation: section.expanded ? 180 : 0
                                 }
                             }
                         }
 
-                        Label {
-                            objectName: "messageInfoRemaining_" + section.modelData.kind
-                            visible: section.modelData.remaining > 0
-                            x: 24
-                            width: parent.width - 48
-                            height: visible ? 44 : 0
-                            verticalAlignment: Text.AlignVCenter
-                            text: qsTr("%n remaining", "", section.modelData.remaining)
-                            color: Theme.textMuted
-                            font.pixelSize: 14
+                        Repeater {
+                            model: section.expanded ? section.modelData.waiting : []
+
+                            PersonRow {
+                                required property var modelData
+                                objectName: "messageInfoWaiting_" + section.modelData.kind + "_" + modelData.key
+                                width: parent.width
+                                entry: modelData
+                                waiting: true
+                            }
                         }
 
                         Rectangle {
