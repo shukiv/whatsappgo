@@ -238,6 +238,15 @@ int main(int argc, char **argv)
                 } else if (method == QStringLiteral("chat.read")) {
                     ++readRequests;
                     readIds = params.value(QStringLiteral("message_ids")).toArray();
+                } else if (method == QStringLiteral("message.receipts")) {
+                    // Answer only the message that was asked about.
+                    result = params.value(QStringLiteral("message_id")).toString() == QStringLiteral("sent-1")
+                            && params.value(QStringLiteral("chat_jid")).toString() == QStringLiteral("120363000000000000@g.us")
+                        ? QJsonValue(QJsonArray{QJsonObject{{QStringLiteral("jid"), QStringLiteral("alice@lid")},
+                                                            {QStringLiteral("delivered_at"), 2000},
+                                                            {QStringLiteral("read_at"), 4000},
+                                                            {QStringLiteral("played_at"), 0}}})
+                        : QJsonValue(QJsonArray{});
                 }
                 reply(id, result);
             }
@@ -352,6 +361,22 @@ int main(int argc, char **argv)
         return testFatal("a group receipt never reached Message info");
     if (reportedChat != QStringLiteral("120363000000000000@g.us") || reportedIds != QStringList{QStringLiteral("sent-1")})
         return testFatal("Message info heard of the wrong receipt", reportedChat + QLatin1Char(' ') + reportedIds.join(QLatin1Char(',')));
+    // It then asks who got how far, and the answer comes back under its token.
+    QString loadedToken;
+    QVariantList loadedReceipts;
+    QObject::connect(&client, &RpcClient::messageReceiptsLoaded, &client,
+                     [&](const QString &token, const QVariantList &receipts, const QString &) {
+                         loadedToken = token;
+                         loadedReceipts = receipts;
+                     });
+    client.loadMessageReceipts(QStringLiteral("120363000000000000@g.us"), QStringLiteral("sent-1"), QStringLiteral("receipts-7"));
+    if (!waitFor([&] { return !loadedToken.isEmpty(); }))
+        return testFatal("who read a group message was never answered");
+    const auto firstReceipt = loadedReceipts.value(0).toMap();
+    if (loadedToken != QStringLiteral("receipts-7") || loadedReceipts.size() != 1
+        || firstReceipt.value(QStringLiteral("jid")).toString() != QStringLiteral("alice@lid")
+        || firstReceipt.value(QStringLiteral("read_at")).toLongLong() != 4000)
+        return testFatal("who read a group message came back wrong", loadedToken);
 
     // 4. A message that arrives while its conversation is open is acknowledged.
     readRequests = 0;

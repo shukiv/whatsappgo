@@ -380,6 +380,13 @@ Rectangle {
                                 spacing: 14
                                 Accessible.role: Accessible.ListItem
                                 Accessible.name: name + ", " + time
+                                // The roster has no picture for a member until
+                                // someone asks; Group info asks the same way.
+                                Component.onCompleted: {
+                                    const member = modelData.member
+                                    if (member && member.jid && !member.avatar_path)
+                                        backend.refreshChatAvatar(String(member.jid))
+                                }
 
                                 Avatar {
                                     Layout.leftMargin: 24
@@ -395,7 +402,10 @@ Rectangle {
                                     spacing: 3
 
                                     Label {
+                                        objectName: "messageInfoReceiptName_" + receiptRow.modelData.key
                                         Layout.fillWidth: true
+                                        // Names are chosen by other people: never markup.
+                                        textFormat: Text.PlainText
                                         text: receiptRow.name
                                         color: Theme.text
                                         font.pixelSize: 16
@@ -403,6 +413,7 @@ Rectangle {
                                     }
                                     Label {
                                         Layout.fillWidth: true
+                                        textFormat: Text.PlainText
                                         text: receiptRow.time
                                         color: Theme.textMuted
                                         font.pixelSize: 13

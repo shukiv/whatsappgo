@@ -1011,7 +1011,9 @@ func (c *Client) handleReceipt(evt *waEvents.Receipt) {
 	// In a group each member's phone reports on its own. Message info lists
 	// who got how far, so keep each one. This account's other devices are not
 	// members, and the *Self receipts are about messages sent to this account.
-	if evt.IsGroup && !evt.IsFromMe && !evt.Sender.IsEmpty() {
+	// whatsmeow marks broadcast lists and status views as groups too; those
+	// are not a group's Message info.
+	if evt.Chat.Server == types.GroupServer && !evt.IsFromMe && !evt.Sender.IsEmpty() {
 		switch evt.Type {
 		case types.ReceiptTypeDelivered, types.ReceiptTypeRead, types.ReceiptTypePlayed:
 			_ = c.store.RecordParticipantReceipt(context.Background(), evt.Chat.String(), ids,

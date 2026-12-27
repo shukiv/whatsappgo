@@ -2872,7 +2872,9 @@ QtObject {
             QVariantMap{{QStringLiteral("jid"), QStringLiteral("me@lid")}, {QStringLiteral("is_self"), true}},
             QVariantMap{{QStringLiteral("jid"), QStringLiteral("alice@lid")}, {QStringLiteral("name"), QStringLiteral("Alice")},
                         {QStringLiteral("aliases"), QStringList{QStringLiteral("15550000001@s.whatsapp.net")}}},
-            QVariantMap{{QStringLiteral("jid"), QStringLiteral("bob@lid")}, {QStringLiteral("name"), QStringLiteral("Bob")}},
+            // Somebody else picks this name; markup in it is text.
+            QVariantMap{{QStringLiteral("jid"), QStringLiteral("bob@lid")},
+                        {QStringLiteral("name"), QStringLiteral("<img src=\"https://example.invalid/x.png\">Bob")}},
             QVariantMap{{QStringLiteral("jid"), QStringLiteral("carol@lid")}, {QStringLiteral("phone"), QStringLiteral("15550000003")}},
             QVariantMap{{QStringLiteral("jid"), QStringLiteral("dave@lid")}, {QStringLiteral("name"), QStringLiteral("Dave")}},
         });
@@ -2920,7 +2922,20 @@ QtObject {
         const auto aliceName = nameOf(QStringLiteral("alice@lid"));
         const auto carolName = nameOf(QStringLiteral("carol@lid"));
         const bool selfListed = itemNamed(QStringLiteral("messageInfoReceipt_me@lid")) != nullptr;
+        auto *bobLabel = itemNamed(QStringLiteral("messageInfoReceiptName_bob@lid"));
+        const bool bobPlain = bobLabel != nullptr
+            && bobLabel->property("textFormat").toInt() == Qt::PlainText
+            && bobLabel->property("text").toString().startsWith(QStringLiteral("<img"));
         const auto remainingText = readRemaining ? readRemaining->property("text").toString() : QString();
+        // --screenshot keeps a picture of the open drawer to compare with the phone.
+        if (!screenshotPath.isEmpty()) {
+            drawer->setProperty("opened", true);
+            QCoreApplication::processEvents();
+            auto *window = qobject_cast<QQuickWindow *>(harness.get());
+            if (window == nullptr || !window->grabWindow().save(screenshotPath))
+                return WHATSAPPGO_TEST_FAILURE();
+            drawer->setProperty("opened", false);
+        }
 
         // A voice note adds who played it; a member who played it is not
         // listed again under read.
@@ -2945,6 +2960,22 @@ QtObject {
         QCoreApplication::processEvents();
         const int afterReceipts = drawer->property("serial").toInt();
 
+        // The answer lands only under the token last asked for, and a failed
+        // answer leaves the list on screen.
+        const auto token = drawer->property("loadToken").toString();
+        const QVariantList fresh{receipt(QStringLiteral("dave@lid"), 8000, 9000, 0)};
+        emit backend.messageReceiptsLoaded(QStringLiteral("receipts-stale"), fresh, QString());
+        emit backend.messageReceiptsLoaded(token, QVariantList{}, QStringLiteral("not connected"));
+        QCoreApplication::processEvents();
+        const int keptAfterNoise = drawer->property("receipts").toList().size();
+        emit backend.messageReceiptsLoaded(token, fresh, QString());
+        QCoreApplication::processEvents();
+        const auto loadedSections = drawer->property("receiptSections").toList();
+        QString loadedRead;
+        for (const auto &entry : loadedSections)
+            if (entry.toMap().value(QStringLiteral("kind")).toString() == QStringLiteral("read"))
+                loadedRead = keysOf(entry.toMap());
+
         // Outside a group there is nobody to list.
         drawer->setProperty("chatJid", QStringLiteral("15550000009@s.whatsapp.net"));
         drawer->setProperty("receipts", QVariantList{receipt(QStringLiteral("15550000009@s.whatsapp.net"), 2000, 3000, 0)});
@@ -2955,7 +2986,8 @@ QtObject {
                                  .arg(textSections.size()).arg(keysOf(readBy)).arg(readBy.value(QStringLiteral("remaining")).toInt())
                                  .arg(keysOf(deliveredTo)).arg(deliveredTo.value(QStringLiteral("remaining")).toInt())
                                  .arg(aliceName, carolName).arg(selfListed).arg(remainingText)
-                                 .arg(voiceSections.size()).arg(before).arg(afterOpen).arg(afterReceipts).arg(directSections.size());
+                                 .arg(voiceSections.size()).arg(before).arg(afterOpen).arg(afterReceipts).arg(directSections.size())
+                             + QStringLiteral(" plain=%1 kept=%2 loaded=%3").arg(bobPlain).arg(keptAfterNoise).arg(loadedRead);
         return textSections.size() == 2
                 && readBy.value(QStringLiteral("kind")).toString() == QStringLiteral("read")
                 && keysOf(readBy) == QStringLiteral("bob@lid,alice@lid")
@@ -2970,6 +3002,8 @@ QtObject {
                 && keysOf(sectionAt(voiceSections, 0)) == QStringLiteral("bob@lid")
                 && keysOf(sectionAt(voiceSections, 1)) == QStringLiteral("alice@lid")
                 && afterOpen == before + 1 && afterReceipts == afterOpen + 1
+                && bobPlain && !token.isEmpty() && keptAfterNoise == 2
+                && loadedRead == QStringLiteral("dave@lid")
                 && directSections.isEmpty()
             ? EXIT_SUCCESS
             : EXIT_FAILURE;

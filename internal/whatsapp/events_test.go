@@ -395,6 +395,20 @@ func TestAGroupMembersReceiptIsKeptForMessageInfo(t *testing.T) {
 	receipt(types.NewJID("999", types.DefaultUserServer), true, types.ReceiptTypeDelivered)
 	receipt(types.NewJID("222", types.DefaultUserServer), false, types.ReceiptTypeRetry)
 	receipt(types.NewJID("333", types.DefaultUserServer), false, types.ReceiptTypeSender)
+	// Somebody viewing this account's status is not a group member reading.
+	status := types.NewJID("status", types.BroadcastServer)
+	if err := st.UpsertChat(ctx, model.Chat{JID: status.String(), Title: "Status"}); err != nil {
+		t.Fatal(err)
+	}
+	c.handleReceipt(&waEvents.Receipt{
+		MessageSource: types.MessageSource{Chat: status, Sender: types.NewJID("444", types.DefaultUserServer), IsGroup: true},
+		MessageIDs:    []types.MessageID{"sent-1"},
+		Timestamp:     time.UnixMilli(5000),
+		Type:          types.ReceiptTypeRead,
+	})
+	if viewed, err := st.MessageReceipts(ctx, status.String(), "sent-1"); err != nil || len(viewed) != 0 {
+		t.Fatalf("a status view was kept as a group receipt: %+v, %v", viewed, err)
+	}
 
 	got, err := st.MessageReceipts(ctx, group.String(), "sent-1")
 	if err != nil {
