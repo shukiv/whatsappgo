@@ -54,6 +54,10 @@ func (c *Client) handleEvent(raw any) {
 		// which wait on the network and can take minutes.
 		go c.backfillThumbnails()
 		go c.backfillLinkPreviews()
+		// Every connection, not only the one that starts a sweep: a
+		// reconnect while a sweep runs used to leave this device offline to
+		// WhatsApp, and the last seen shown here stopped changing.
+		go c.renewPresence(context.Background())
 		// Reconnecting is routine on a flaky network, and a sweep can run for
 		// hours. Without this guard a second sweep races the first: its page
 		// requests are suppressed as duplicates, it waits for answers that
@@ -64,7 +68,6 @@ func (c *Client) handleEvent(raw any) {
 		}
 		go func() {
 			defer c.endConnectSweep()
-			_ = c.wa.SendPresence(context.Background(), types.PresenceAvailable)
 			c.syncDirectory()
 			if err := c.store.RecalculateUnreadCounts(context.Background()); err == nil {
 				c.emit(gateway.Event{Name: "chat.updated"})
@@ -823,6 +826,12 @@ func (c *Client) handleMessage(evt *waEvents.Message) {
 		c.reportUnmappedMessage(evt)
 		return
 	}
+	// WhatsApp may name a person by either address it knows them by, and the
+	// store keeps the conversation under one. The window opens a conversation
+	// at the address its notification carries, and a picture fetched there
+	// came back under the stored one and was dropped: it stayed on Download
+	// until the conversation was opened again from the list.
+	msg.ChatJID = c.store.CanonicalChatJID(context.Background(), msg.ChatJID)
 	previous, previousErr := c.store.GetMessage(context.Background(), msg.ChatJID, msg.ID)
 	if messageIsEdit(evt) && previousErr == nil && previous.Body != "" && previous.Body != msg.Body {
 		// Keep the version being replaced before the upsert overwrites it, so
