@@ -2961,15 +2961,20 @@ QtObject {
         const int afterReceipts = drawer->property("serial").toInt();
 
         // The answer lands only under the token last asked for, and a failed
-        // answer leaves the list on screen.
+        // answer leaves the list on screen. The handlers run as each signal is
+        // emitted, so nothing here waits on the event loop: where a daemon is
+        // reachable, as on CI, its own answer to the requests above would
+        // otherwise land in between and replace the list.
         const auto token = drawer->property("loadToken").toString();
+        drawer->setProperty("receipts", QVariantList{
+            receipt(QStringLiteral("bob@lid"), 2500, 5000, 6000),
+            receipt(QStringLiteral("alice@lid"), 2000, 4000, 0),
+        });
         const QVariantList fresh{receipt(QStringLiteral("dave@lid"), 8000, 9000, 0)};
         emit backend.messageReceiptsLoaded(QStringLiteral("receipts-stale"), fresh, QString());
         emit backend.messageReceiptsLoaded(token, QVariantList{}, QStringLiteral("not connected"));
-        QCoreApplication::processEvents();
         const int keptAfterNoise = drawer->property("receipts").toList().size();
         emit backend.messageReceiptsLoaded(token, fresh, QString());
-        QCoreApplication::processEvents();
         const auto loadedSections = drawer->property("receiptSections").toList();
         QString loadedRead;
         for (const auto &entry : loadedSections)
