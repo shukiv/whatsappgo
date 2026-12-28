@@ -1025,6 +1025,33 @@ int main(int argc, char *argv[])
     if (applicationWindow != nullptr)
         installResizeRepaintGuard(applicationWindow);
 
+    // Every way WhatsAppGo brings its window up goes through here and says
+    // why, and a window that comes up any other way says that too. "It opens
+    // by itself" (GitHub #68) cannot be traced without knowing which it was.
+    const char *windowShowReason = nullptr;
+    const auto activateWindow = [applicationWindow, &windowShowReason](const char *reason) {
+        if (applicationWindow == nullptr)
+            return;
+        windowShowReason = reason;
+        applicationWindow->show();
+        applicationWindow->raise();
+        applicationWindow->requestActivate();
+        windowShowReason = nullptr;
+    };
+    if (applicationWindow != nullptr && !automatedRun) {
+        QObject::connect(applicationWindow, &QWindow::visibilityChanged, &app,
+                         [&windowShowReason, wasOnScreen = TrayBehavior::isOnScreen(applicationWindow->visibility())](
+                             QWindow::Visibility visibility) mutable {
+                             const bool onScreen = TrayBehavior::isOnScreen(visibility);
+                             if (onScreen && !wasOnScreen)
+                                 qInfo().noquote() << "WhatsAppGo: the window came up:"
+                                                   << (windowShowReason != nullptr
+                                                           ? windowShowReason
+                                                           : "none of WhatsAppGo's own ways of opening it asked for it");
+                             wasOnScreen = onScreen;
+                         });
+    }
+
     // Built for every interactive run, but never for the offscreen test
     // platform, whose widget teardown is not tray-safe.
     //
@@ -1051,13 +1078,6 @@ int main(int argc, char *argv[])
         auto *trayQuitAction = trayMenu->addAction(QStringLiteral("Quit WhatsAppGo"));
         trayQuitAction->setObjectName(QStringLiteral("trayQuitAction"));
 
-        const auto activateWindow = [applicationWindow] {
-            if (applicationWindow == nullptr)
-                return;
-            applicationWindow->show();
-            applicationWindow->raise();
-            applicationWindow->requestActivate();
-        };
         const auto updateToggleAction = [applicationWindow, trayToggleAction] {
             trayToggleAction->setText(applicationWindow != nullptr
                                               && TrayBehavior::isOnScreen(applicationWindow->visibility())
@@ -1070,7 +1090,7 @@ int main(int argc, char *argv[])
             if (TrayBehavior::isOnScreen(applicationWindow->visibility()))
                 applicationWindow->hide();
             else
-                activateWindow();
+                activateWindow("Open WhatsAppGo was chosen in the tray menu");
             updateToggleAction();
         });
         QObject::connect(trayQuitAction, &QAction::triggered, &app, &QApplication::quit);
@@ -1092,8 +1112,10 @@ int main(int argc, char *argv[])
             icon->setContextMenu(menu);
             QObject::connect(icon, &QSystemTrayIcon::activated, icon,
                              [activateWindow](QSystemTrayIcon::ActivationReason reason) {
-                                 if (reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick)
-                                     activateWindow();
+                                 if (reason == QSystemTrayIcon::Trigger)
+                                     activateWindow("the tray icon was clicked");
+                                 else if (reason == QSystemTrayIcon::DoubleClick)
+                                     activateWindow("the tray icon was double-clicked");
                              });
             // Where the daemon has no notification service of its own - Windows
             // and macOS both route notifications through the foreground
@@ -1108,7 +1130,7 @@ int main(int argc, char *argv[])
             QObject::connect(icon, &QSystemTrayIcon::messageClicked, icon,
                              [&backend, activateWindow, &lastNotifiedChat] {
                                  const auto chatJid = lastNotifiedChat;
-                                 activateWindow();
+                                 activateWindow("a notification shown by the tray icon was clicked");
                                  if (!chatJid.isEmpty())
                                      backend.openChat(chatJid, chatJid);
                              });
@@ -7231,17 +7253,14 @@ QtObject {
     }
     QObject::connect(&instanceServer, &QLocalServer::newConnection, &app, [&] {
         while (auto *socket = instanceServer.nextPendingConnection()) {
-            auto activate = [socket, &backend, &engine] {
+            auto activate = [socket, &backend, activateWindow] {
                 const auto chat = QString::fromUtf8(socket->readLine()).trimmed();
                 if (!chat.isEmpty())
                     backend.openChat(chat, chat);
-                if (!engine.rootObjects().isEmpty()) {
-                    if (auto *window = qobject_cast<QWindow *>(engine.rootObjects().constFirst())) {
-                        window->show();
-                        window->raise();
-                        window->requestActivate();
-                    }
-                }
+                // The background service sends a chat when one of its
+                // notifications is clicked; a second start sends none.
+                activateWindow(chat.isEmpty() ? "WhatsAppGo was started again"
+                                              : "a notification was clicked (or WhatsAppGo was started again with --chat)");
                 socket->disconnectFromServer();
             };
             QObject::connect(socket, &QLocalSocket::readyRead, socket, activate);

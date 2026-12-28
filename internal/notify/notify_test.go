@@ -344,3 +344,19 @@ func TestEscapingLeavesOrdinaryMessagesAlone(t *testing.T) {
 		}
 	}
 }
+
+func TestTheLoggedActionIsTheSignalsSecondValue(t *testing.T) {
+	for _, tc := range []struct {
+		body []any
+		want string
+	}{
+		{[]any{uint32(7), "default"}, `"default"`},
+		{[]any{"portal-id", "open", []any{}}, `"open"`},
+		{[]any{uint32(7)}, "(none)"},
+		{[]any{uint32(7), uint32(1)}, "(not a string)"},
+	} {
+		if got := signalAction(tc.body); got != tc.want {
+			t.Errorf("signalAction(%v) = %s, want %s", tc.body, got, tc.want)
+		}
+	}
+}

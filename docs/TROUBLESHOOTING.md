@@ -285,6 +285,24 @@ no tray host, WhatsAppGo quits when its last window closes and still sends
 notifications through the
 desktop service or portal.
 
+## The window comes up by itself
+
+Start WhatsAppGo from a terminal with its background service's messages
+forwarded:
+
+```bash
+WHATSAPPGO_BACKEND_LOGS=1 ./WhatsAppGo-x86_64.AppImage
+```
+
+Each time the hidden window comes up, WhatsAppGo prints a line saying why,
+such as `WhatsAppGo: the window came up: the tray icon was clicked` or
+`... WhatsAppGo was started again`. When a notification click opened it, the
+background service also prints `notification 12: the desktop reported action
+"default"; opening its chat`, so a click the desktop reported without anyone
+making it shows up there. `none of WhatsAppGo's own ways of opening it asked
+for it` means the window was shown by something outside these paths. Quote
+the line when you report it.
+
 ## A voice note or video opens a web browser
 
 Older builds handed media to `xdg-open`. On a system with no registered handler
