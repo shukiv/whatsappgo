@@ -39,10 +39,14 @@ jobs:
             runner: ubuntu-22.04
             max-glibc: '2.35'
             fuse: libfuse2
+            # This runner has the GStreamer libraries already, and its
+            # libunwind blocks the -dev packages that would bring them.
+            gstreamer: ''
           - arch: aarch64
             runner: ubuntu-24.04-arm
             max-glibc: '2.39'
             fuse: libfuse2t64
+            gstreamer: libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libgstreamer-plugins-bad1.0-dev
     runs-on: ${{ matrix.runner }}
     # The tag is the version the binaries call themselves. Without it they are
     # "dev" builds, which are never behind a release and never offer an update.
@@ -63,12 +67,11 @@ jobs:
       # workflow published told the reader they were unavailable, and the
       # build said so only in a warning nobody reads. firejail, xvfb, xdotool
       # and x11-utils are for check.sh. Qt Multimedia's GStreamer plugin goes
-      # into the image with the GStreamer libraries it links; the x86_64
-      # runner happens to have them, the arm64 one does not. The -dev packages
-      # are the simplest way to get every one of them.
+      # into the image with the GStreamer libraries it links, which the arm64
+      # runner lacks; its -dev packages are the simplest way to get them all.
       - run: >-
           sudo apt-get update && sudo apt-get install -y ninja-build ${{ matrix.fuse }} libxcb-cursor0 libwebp-dev
-          libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libgstreamer-plugins-bad1.0-dev
+          ${{ matrix.gstreamer }}
           qt6-xdgdesktopportal-platformtheme qt6-gtk-platformtheme firejail xvfb xdotool x11-utils
       - run: packaging/appimage/build.sh
       - name: The AppImage needs no newer glibc than its runner has and starts with no network
