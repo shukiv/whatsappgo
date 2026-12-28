@@ -15,6 +15,11 @@
   <url type="bugtracker">https://github.com/shukiv/whatsappgo/issues</url>
   <provides><binary>whatsappgo</binary></provides>
   <releases>
+    <release version="0.1.31" date="2026-12-28">
+      <description>
+        <p>When the hidden window comes up, WhatsAppGo prints why, to help find what still brings it up on KDE Plasma.</p>
+      </description>
+    </release>
     <release version="0.1.30" date="2026-12-28">
       <description>
         <p>The AppImage starts on Ubuntu 22.04 again.</p>
