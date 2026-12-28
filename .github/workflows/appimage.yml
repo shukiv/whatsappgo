@@ -34,8 +34,10 @@ jobs:
         include:
           - arch: x86_64
             runner: ubuntu-22.04
+            qt: '6.9.3'
           - arch: aarch64
             runner: ubuntu-22.04-arm
+            qt: '6.8.3'
     runs-on: ${{ matrix.runner }}
     # The tag is the version the binaries call themselves. Without it they are
     # "dev" builds, which are never behind a release and never offer an update.
@@ -50,7 +52,7 @@ jobs:
       # The same Qt as release.yml's QT_VERSION.
       - uses: jurplel/install-qt-action@v4
         with:
-          version: '6.9.3'
+          version: ${{ matrix.qt }}
           modules: 'qtmultimedia'
       # libwebp decodes animated stickers. Without it every AppImage this
       # workflow published told the reader they were unavailable, and the
