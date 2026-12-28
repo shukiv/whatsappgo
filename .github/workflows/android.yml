@@ -8,8 +8,8 @@ name: Android
 #
 # An emulator is the only Android CI can run, and GitHub's are x86_64. An
 # x86_64 build of the app does not run (see packaging/android/build.sh), so
-# the emulator runs this arm64 build through Android's ARM translation, from
-# a copy signed with a key made for the run. That copy is never uploaded.
+# the emulator runs the arm64 build through Android's ARM translation, from a
+# copy it signs with a key made for the run. That copy is never uploaded.
 on:
   workflow_call:
     inputs:
@@ -55,30 +55,46 @@ jobs:
           name: WhatsAppGo-android-arm64-v8a-unsigned
           path: desktop/build-android-arm64-v8a/android-build/whatsappgo.apk
           if-no-files-found: error
+
+  emulator:
+    needs: apk
+    # API 34's ARM translation stops at an instruction the Go runtime uses
+    # (MRS CNTFRQ_EL0, in procyield), which an arm64 phone runs; newer images
+    # are tried for one that translates it.
+    strategy:
+      fail-fast: false
+      matrix:
+        api-level: [35, 36]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: WhatsAppGo-android-arm64-v8a-unsigned
+          path: apk
       # Not a secret: the key exists for this run only, signs only the copy the
       # emulator installs, and is gone with the runner.
-      - name: A copy for the emulator, signed with a key for this run
+      - name: A copy signed with a key for this run
         run: |
           keytool -genkeypair -keystore "${RUNNER_TEMP}/run.keystore" -alias run -keyalg RSA -keysize 2048 \
                   -validity 2 -storepass run-only-key -keypass run-only-key -dname CN=whatsappgo-ci
-          "${ANDROID_HOME}/build-tools/35.0.0/apksigner" sign --ks "${RUNNER_TEMP}/run.keystore" \
-                  --ks-pass pass:run-only-key --out "${RUNNER_TEMP}/emulator.apk" \
-                  desktop/build-android-arm64-v8a/android-build/whatsappgo.apk
+          "$(ls -d "${ANDROID_HOME}"/build-tools/* | sort -V | tail -n 1)/apksigner" sign \
+                  --ks "${RUNNER_TEMP}/run.keystore" --ks-pass pass:run-only-key \
+                  --out "${RUNNER_TEMP}/emulator.apk" apk/whatsappgo.apk
       - name: Let the emulator use KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      # Google's x86_64 images from Android 11 on carry the ARM translation.
       # The action runs each line of script on its own, so it is one command.
       - uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 34
+          api-level: ${{ matrix.api-level }}
           arch: x86_64
           target: google_apis
           script: packaging/android/smoke.sh ${{ runner.temp }}/emulator.apk android-smoke
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: android-smoke
+          name: android-smoke-api${{ matrix.api-level }}
           path: android-smoke

@@ -36,7 +36,7 @@ adb shell pidof "${package}" >/dev/null && alive=1
 adb logcat -d > "${out}/logcat.txt"
 adb exec-out screencap -p > "${out}/screen.png"
 # A native crash or a seccomp kill shows here, not as an exit status.
-grep -E 'Fatal signal|FATAL EXCEPTION|SYS_SECCOMP' "${out}/logcat.txt" || true
+grep -E 'Fatal signal|FATAL EXCEPTION|SYS_SECCOMP|Undefined instruction' "${out}/logcat.txt" || true
 
 if [ "${listening}" -ne 1 ]; then
     echo "The daemon inside the app never said it was listening; see ${out}/logcat.txt" >&2
