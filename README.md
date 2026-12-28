@@ -128,6 +128,12 @@ The checksum line has to print `WhatsAppGo-x86_64.AppImage: OK` before the file
 is worth running. On a system without FUSE, start it with
 `./WhatsAppGo-x86_64.AppImage --appimage-extract-and-run`.
 
+On arm64 Linux, such as a phone running Mobian, Fedora or Manjaro ARM, a
+Raspberry Pi 4 or 5, or an arm64 laptop, use `WhatsAppGo-aarch64.AppImage` in
+the commands above instead. It needs glibc 2.39 or newer (Debian 13, Ubuntu
+24.04, Fedora 40), so it does not start on Debian 12. Systems built on musl,
+such as postmarketOS, cannot run AppImages at all.
+
 ### Windows
 
 `WhatsAppGo-Setup.exe` installs the application; `WhatsAppGo-windows-x64.zip` is
