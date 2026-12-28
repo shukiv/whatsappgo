@@ -13,6 +13,8 @@ mkdir -p "${out}"
 
 adb wait-for-device
 adb install -r "${apk}"
+# The daemon in the app logs only when asked; its "listening on" line is the check.
+adb shell setprop debug.whatsappgo.logs 1
 adb logcat -c
 adb shell monkey -p "${package}" -c android.intent.category.LAUNCHER 1 >/dev/null
 

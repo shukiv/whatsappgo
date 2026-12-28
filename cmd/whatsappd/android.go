@@ -12,15 +12,23 @@ package main
 #cgo LDFLAGS: -llog
 #include <stdlib.h>
 #include <android/log.h>
+#include <sys/system_properties.h>
 
 static void whatsappgo_logcat(const char *line) {
 	__android_log_write(ANDROID_LOG_INFO, "whatsappd", line);
+}
+
+// adb shell setprop debug.whatsappgo.logs 1, before the app starts.
+static int whatsappgo_logs_wanted(void) {
+	char value[PROP_VALUE_MAX] = {0};
+	return __system_property_get("debug.whatsappgo.logs", value) > 0 && value[0] == '1';
 }
 */
 import "C"
 
 import (
 	"context"
+	"io"
 	"log"
 	"os"
 	"path/filepath"
@@ -29,8 +37,9 @@ import (
 	"unsafe"
 )
 
-// logcat carries the daemon's log to Android's log. Standard error goes
-// nowhere in an app.
+// logcat carries the daemon's log to Android's log, only when asked for: the
+// log names chats and contacts, and the desktop throws it away too unless
+// WHATSAPPGO_BACKEND_LOGS is set.
 type logcat struct{}
 
 func (logcat) Write(p []byte) (int, error) {
@@ -77,7 +86,13 @@ func WhatsAppGoStartDaemon(profile, dataHome, cacheHome, runtimeDir *C.char) C.i
 	if _, running := daemons[name]; running {
 		return 0
 	}
-	logOnce.Do(func() { log.SetOutput(logcat{}) })
+	logOnce.Do(func() {
+		if C.whatsappgo_logs_wanted() != 0 {
+			log.SetOutput(logcat{})
+		} else {
+			log.SetOutput(io.Discard)
+		}
+	})
 	for _, dir := range dirs {
 		os.Setenv(dir[0], dir[1])
 	}

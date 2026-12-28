@@ -194,8 +194,18 @@ daemon. It is not in a release yet.
   as a shared library (`-buildmode=c-shared`), and `cmd/whatsappd/android.go`
   exports `WhatsAppGoStartDaemon` and `WhatsAppGoStopDaemon`. The window calls
   them where the desktop starts and stops a process. The daemon still listens
-  on the account's socket, so nothing else in the window changes. Its log goes
-  to logcat under the tag `whatsappd`.
+  on the account's socket, so nothing else in the window changes. Its log
+  names chats and contacts, so like the desktop's it is thrown away unless
+  asked for: `adb shell setprop debug.whatsappgo.logs 1` before the app starts
+  sends it to logcat under the tag `whatsappd`.
+- **What stays on the phone.** An account's files hold its linked-device keys,
+  and a copy restored on another phone is the same device twice, which
+  WhatsApp unlinks. `packaging/android/package/AndroidManifest.xml` turns off
+  backup and the transfer to a new phone.
+- **No arguments.** Qt turns the `applicationArguments` extra of the intent that
+  starts the app into its arguments, and any app can start it with one. So on
+  Android `main.cpp` reads none: the desktop's options remove accounts and run
+  tests.
 - **The directories.** Android has no XDG directories. `main.cpp` sets
   `XDG_DATA_HOME`, `XDG_CONFIG_HOME`, `XDG_CACHE_HOME` and `XDG_RUNTIME_DIR` to
   the app's own storage. The window then reads them as on Linux, and hands the

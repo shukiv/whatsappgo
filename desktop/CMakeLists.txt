@@ -383,6 +383,8 @@ if(ANDROID)
     math(EXPR WHATSAPPGO_VERSION_CODE
          "${PROJECT_VERSION_MAJOR} * 1000000 + ${PROJECT_VERSION_MINOR} * 1000 + ${PROJECT_VERSION_PATCH}")
     set_target_properties(whatsappgo PROPERTIES
+        # The manifest turns backup and transfer off; it says why.
+        QT_ANDROID_PACKAGE_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../packaging/android/package"
         QT_ANDROID_PACKAGE_NAME "org.whatsappgo.app"
         QT_ANDROID_APP_NAME "WhatsAppGo"
         QT_ANDROID_MIN_SDK_VERSION 28

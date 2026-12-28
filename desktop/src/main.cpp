@@ -262,6 +262,13 @@ static int runTerminalClient(int argc, char *argv[])
 
 int main(int argc, char *argv[])
 {
+#ifdef Q_OS_ANDROID
+    // Qt passes the "applicationArguments" extra of the intent that started
+    // the app as arguments, and any other app can start it with one. None of
+    // the options below is for a phone, and some remove an account or run a
+    // test, so none is read.
+    argc = qMin(argc, 1);
+#endif
 #ifdef Q_OS_UNIX
     for (int at = 1; at < argc; ++at) {
         if (qstrcmp(argv[at], "--tui") == 0)
