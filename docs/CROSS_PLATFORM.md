@@ -212,12 +212,17 @@ daemon. It is not in a release yet.
   same ones to the daemon. Go in a library does not see the environment the
   app sets, which is why they are passed in and not inherited.
 - **Building.** `packaging/android/build.sh` builds the library with the NDK and
-  the app with Qt for Android. It needs `QT_ANDROID` (Qt for Android of one
-  ABI), `QT_HOST` (the desktop Qt of the same version), `ANDROID_SDK_ROOT`
-  and `ANDROID_NDK_ROOT`. `ABI=x86_64` builds for the emulator. Without
-  `QT_ANDROID_KEYSTORE_PATH` and its three companions, the APK is unsigned.
-- **CI.** `.github/workflows/android.yml` builds both ABIs and starts the
-  x86_64 one on an emulator with `packaging/android/smoke.sh`. That checks the
+  the app with Qt for Android. It needs `QT_ANDROID` (Qt for Android,
+  arm64), `QT_HOST` (the desktop Qt of the same version), `ANDROID_SDK_ROOT`
+  and `ANDROID_NDK_ROOT`. Without `QT_ANDROID_KEYSTORE_PATH` and its three
+  companions, the APK is unsigned.
+- **arm64 only.** An x86_64 build does not run: modernc's libc, under the
+  store, calls `lstat` on x86_64, and Android's seccomp filter kills an app
+  that does (`SIGSYS`, `SYS_SECCOMP`, syscall 6). arm64 has no `lstat` and
+  takes `newfstatat`.
+- **CI.** `.github/workflows/android.yml` builds the arm64 APK, signs a copy
+  with a key made for the run, and starts it on an x86_64 emulator, through
+  Android's ARM translation, with `packaging/android/smoke.sh`. That checks the
   daemon inside the app says it is listening and the app stays up. It keeps
   the log and a screenshot.
 

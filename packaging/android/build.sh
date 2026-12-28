@@ -2,24 +2,21 @@
 # Builds the Android app: the daemon as a Go shared library, then the window
 # with Qt for Android, packed into an APK.
 #
-#   QT_ANDROID  Qt for Android of one ABI, e.g. ~/Qt/6.9.3/android_arm64_v8a
+#   QT_ANDROID  Qt for Android, arm64, e.g. ~/Qt/6.9.3/android_arm64_v8a
 #   QT_HOST     the desktop Qt of the same version, e.g. ~/Qt/6.9.3/gcc_64
 #   ANDROID_SDK_ROOT, ANDROID_NDK_ROOT
-#   ABI         arm64-v8a (default) or x86_64, which the emulator runs
 set -euo pipefail
 
 project_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-abi="${ABI:-arm64-v8a}"
+# Phones only. An x86_64 build does not run: modernc's libc, under the
+# store, calls lstat on x86_64, and Android's seccomp filter kills an app
+# that does. The emulator runs this arm64 build through ARM translation.
+abi=arm64-v8a
 : "${QT_ANDROID:?set QT_ANDROID to Qt for Android, e.g. ~/Qt/6.9.3/android_arm64_v8a}"
 : "${QT_HOST:?set QT_HOST to the desktop Qt of the same version}"
 : "${ANDROID_SDK_ROOT:?}"
 : "${ANDROID_NDK_ROOT:?}"
 
-case "${abi}" in
-    arm64-v8a) goarch=arm64 clang=aarch64-linux-android ;;
-    x86_64) goarch=amd64 clang=x86_64-linux-android ;;
-    *) echo "ABI must be arm64-v8a or x86_64, not ${abi}" >&2; exit 1 ;;
-esac
 # Qt 6.9 needs Android 9 (API 28) at least; the daemon is built for the same.
 api=28
 toolchain="${ANDROID_NDK_ROOT}/toolchains/llvm/prebuilt/linux-x86_64/bin"
@@ -30,7 +27,7 @@ lib_dir="${project_root}/bin/android/${abi}"
 mkdir -p "${lib_dir}"
 # The SONAME is what the window's library records as its dependency. Without
 # one it records this machine's path to the file, and a phone cannot load it.
-GOOS=android GOARCH="${goarch}" CGO_ENABLED=1 CC="${toolchain}/${clang}${api}-clang" \
+GOOS=android GOARCH=arm64 CGO_ENABLED=1 CC="${toolchain}/aarch64-linux-android${api}-clang" \
     go build -trimpath -buildmode=c-shared \
     -ldflags "-s -w -X main.version=${version} -extldflags=-Wl,-soname,libwhatsappd.so" \
     -o "${lib_dir}/libwhatsappd.so" ./cmd/whatsappd

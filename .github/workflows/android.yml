@@ -1,12 +1,15 @@
 name: Android
 
 # Builds the Android app: the window with Qt for Android, and the daemon as a
-# Go library inside it (cmd/whatsappd/android.go). An emulator is the only
-# Android CI can run, and GitHub's run x86_64, so the x86_64 build is signed
-# with a key made for the run and started there. The arm64 build, the one for
-# phones, stays unsigned until the release key exists: a phone that installed
-# a build signed with a throwaway key could only take a later update by
+# Go library inside it (cmd/whatsappd/android.go), for arm64 phones. The APK
+# it keeps is unsigned until the release key exists: a phone that installed a
+# build signed with a throwaway key could take a later update only by
 # uninstalling, which unlinks WhatsApp.
+#
+# An emulator is the only Android CI can run, and GitHub's are x86_64. An
+# x86_64 build of the app does not run (see packaging/android/build.sh), so
+# the emulator runs this arm64 build through Android's ARM translation, from
+# a copy signed with a key made for the run. That copy is never uploaded.
 on:
   workflow_call:
     inputs:
@@ -17,22 +20,9 @@ on:
 
 jobs:
   apk:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - abi: arm64-v8a
-            qt-arch: android_arm64_v8a
-            artifact: WhatsAppGo-android-arm64-v8a-unsigned
-            sign: false
-          - abi: x86_64
-            qt-arch: android_x86_64
-            artifact: WhatsAppGo-android-x86_64-emulator
-            sign: true
     runs-on: ubuntu-24.04
     env:
       WHATSAPPGO_VERSION: ${{ inputs.version }}
-      ABI: ${{ matrix.abi }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v6
@@ -54,52 +44,39 @@ jobs:
         run: |
           pip install aqtinstall==3.3.0
           aqt install-qt linux desktop 6.9.3 linux_gcc_64 -O "${RUNNER_TEMP}/Qt" -m qtmultimedia qtshadertools
-          aqt install-qt all_os android 6.9.3 ${{ matrix.qt-arch }} -O "${RUNNER_TEMP}/Qt" -m qtmultimedia qtshadertools
-      # Not a secret: the key exists for this run only, signs nothing but the
-      # emulator build, and is gone when the runner is.
-      - name: A key for this run
-        if: matrix.sign
-        run: |
-          keytool -genkeypair -keystore "${RUNNER_TEMP}/run.keystore" -alias run -keyalg RSA -keysize 2048 \
-                  -validity 2 -storepass run-only-key -keypass run-only-key -dname CN=whatsappgo-ci
-          {
-            echo "QT_ANDROID_KEYSTORE_PATH=${RUNNER_TEMP}/run.keystore"
-            echo "QT_ANDROID_KEYSTORE_ALIAS=run"
-            echo "QT_ANDROID_KEYSTORE_STORE_PASS=run-only-key"
-            echo "QT_ANDROID_KEYSTORE_KEY_PASS=run-only-key"
-          } >> "${GITHUB_ENV}"
+          aqt install-qt all_os android 6.9.3 android_arm64_v8a -O "${RUNNER_TEMP}/Qt" -m qtmultimedia qtshadertools
       - name: Build
         run: |
-          QT_ANDROID="${RUNNER_TEMP}/Qt/6.9.3/${{ matrix.qt-arch }}" QT_HOST="${RUNNER_TEMP}/Qt/6.9.3/gcc_64" \
+          QT_ANDROID="${RUNNER_TEMP}/Qt/6.9.3/android_arm64_v8a" QT_HOST="${RUNNER_TEMP}/Qt/6.9.3/gcc_64" \
           ANDROID_SDK_ROOT="${ANDROID_HOME}" ANDROID_NDK_ROOT="${ANDROID_HOME}/ndk/26.1.10909125" \
           packaging/android/build.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.artifact }}
-          path: desktop/build-android-${{ matrix.abi }}/android-build/whatsappgo.apk
+          name: WhatsAppGo-android-arm64-v8a-unsigned
+          path: desktop/build-android-arm64-v8a/android-build/whatsappgo.apk
           if-no-files-found: error
-
-  emulator:
-    needs: apk
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: WhatsAppGo-android-x86_64-emulator
-          path: apk
+      # Not a secret: the key exists for this run only, signs only the copy the
+      # emulator installs, and is gone with the runner.
+      - name: A copy for the emulator, signed with a key for this run
+        run: |
+          keytool -genkeypair -keystore "${RUNNER_TEMP}/run.keystore" -alias run -keyalg RSA -keysize 2048 \
+                  -validity 2 -storepass run-only-key -keypass run-only-key -dname CN=whatsappgo-ci
+          "${ANDROID_HOME}/build-tools/35.0.0/apksigner" sign --ks "${RUNNER_TEMP}/run.keystore" \
+                  --ks-pass pass:run-only-key --out "${RUNNER_TEMP}/emulator.apk" \
+                  desktop/build-android-arm64-v8a/android-build/whatsappgo.apk
       - name: Let the emulator use KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+      # Google's x86_64 images from Android 11 on carry the ARM translation.
       # The action runs each line of script on its own, so it is one command.
       - uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
           arch: x86_64
           target: google_apis
-          script: packaging/android/smoke.sh apk/whatsappgo.apk android-smoke
+          script: packaging/android/smoke.sh ${{ runner.temp }}/emulator.apk android-smoke
       - if: always()
         uses: actions/upload-artifact@v4
         with:
