@@ -20,6 +20,7 @@ permissions:
 # as well would only mean discovering a red suite after the tag exists.
 
 env:
+  # appimage.yml pins its own copy of this: keep the two the same.
   QT_VERSION: '6.9.3'
 
 jobs:
@@ -45,44 +46,13 @@ jobs:
 
   linux:
     needs: draft
-    # The AppImage carries libraries from this runner, and they need a glibc at
-    # least as new as the runner's. ubuntu-latest became 26.04 (glibc 2.43),
-    # and v0.1.18's AppImage would not start on Debian 13 (2.41) or Ubuntu
-    # 24.04 (2.39). Build on the oldest Ubuntu GitHub still offers.
-    runs-on: ubuntu-24.04
-    # The tag is the version the binaries call themselves. Without it they are
-    # "dev" builds, which are never behind a release and never offer an update.
-    env:
-      WHATSAPPGO_VERSION: ${{ needs.draft.outputs.tag }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v6
-        with:
-          go-version: '1.26.x'
-          cache: true
-      - uses: jurplel/install-qt-action@v4
-        with:
-          version: ${{ env.QT_VERSION }}
-          modules: 'qtmultimedia'
-      # libwebp decodes animated stickers. Without it every AppImage this
-      # workflow published told the reader they were unavailable, and the
-      # build said so only in a warning nobody reads.
-      - run: sudo apt-get update && sudo apt-get install -y libfuse2 libxcb-cursor0 libwebp-dev qt6-xdgdesktopportal-platformtheme qt6-gtk-platformtheme
-      - run: packaging/appimage/build.sh
-      # Fails the release if anything in the AppImage needs a glibc newer than
-      # Ubuntu 24.04's, so a runner change cannot ship one that will not start.
-      - name: The AppImage runs on glibc 2.39
-        run: |
-          mkdir -p build/glibc-check && cd build/glibc-check
-          ../WhatsAppGo-*.AppImage --appimage-extract >/dev/null
-          need=$(find squashfs-root -type f -exec objdump -T {} + 2>/dev/null | grep -o 'GLIBC_2\.[0-9]*' | sort -uV | tail -1)
-          echo "newest glibc symbol needed: ${need:-none}"
-          [ "$(printf '%s\nGLIBC_2.39\n' "$need" | sort -V | tail -1)" = GLIBC_2.39 ]
-      # The .zsync is what AppImage managers such as Gear Lever look for: the
-      # update information inside the AppImage names it in the latest release.
-      - run: gh release upload "${{ needs.draft.outputs.tag }}" build/WhatsAppGo-*.AppImage build/WhatsAppGo-*.AppImage.zsync --clobber
-        env:
-          GH_TOKEN: ${{ github.token }}
+    # Built on Ubuntu 22.04 and tested there with no network, the way the
+    # AppImage catalog tests it; appimage.yml says why. CI runs the same
+    # workflow on every push.
+    uses: ./.github/workflows/appimage.yml
+    with:
+      version: ${{ needs.draft.outputs.tag }}
+      release: ${{ needs.draft.outputs.tag }}
 
   windows:
     needs: draft

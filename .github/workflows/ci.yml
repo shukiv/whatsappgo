@@ -222,3 +222,9 @@ jobs:
           name: whatsappgo-macos
           path: build/macos/*.dmg
           if-no-files-found: error
+
+  appimage:
+    # The release AppImage, built and tested the way the AppImage catalog
+    # tests it (Ubuntu 22.04, no network). Here so a change that breaks it
+    # shows up before a tag, not in a draft release or in the catalog.
+    uses: ./.github/workflows/appimage.yml
