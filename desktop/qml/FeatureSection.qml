@@ -8,6 +8,8 @@ RowLayout {
     objectName: "featureSection"
 
     required property string section
+    // One pane only: the list fills the section and the empty side goes.
+    property bool narrow: false
     spacing: 0
     property string searchText: ""
     readonly property var filteredModel: {
@@ -94,7 +96,8 @@ RowLayout {
     }
 
     Rectangle {
-        Layout.preferredWidth: Math.max(360, Math.min(520, root.width * 0.30))
+        Layout.preferredWidth: root.narrow ? -1 : Math.max(360, Math.min(520, root.width * 0.30))
+        Layout.fillWidth: root.narrow
         Layout.fillHeight: true
         color: Theme.surface
         border.color: Theme.border
@@ -383,6 +386,7 @@ RowLayout {
     Rectangle {
         Layout.fillWidth: true
         Layout.fillHeight: true
+        visible: !root.narrow
         color: Theme.emptyBackground
         Column {
             anchors.centerIn: parent

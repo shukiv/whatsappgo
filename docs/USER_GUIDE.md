@@ -721,6 +721,28 @@ colors.
 Qt's software renderer is the default for consistent behavior on Linux. Users
 with a known-good GPU driver may launch with `QT_QUICK_BACKEND=rhi`.
 
+## Phones, portrait screens and touch
+
+The window can be as narrow as 360 pixels, and its first size never runs past
+the screen. Below 760 pixels it shows one pane at a time, the way the
+phone app does:
+
+- The chat list fills the window. Opening a chat gives the conversation the
+  whole window, and the navigation rail steps aside.
+- The arrow at the left of the conversation's header goes back to the list,
+  and so does Escape. Whatever you were typing is still there when you open
+  the chat again.
+- Contact and message information open over the whole window.
+- Calls, Status, Channels, Communities, Media and Profile show their list
+  alone, without the empty pane beside it.
+- **WhatsAppGo settings** and **Report a problem** move from the list's header
+  into its **⋮** menu, so the title keeps its room.
+
+On a touch screen, hold a chat for its menu, or hold a message for its menu
+and the reactions above it. Lifting the finger after a hold does nothing else,
+even when it was on a link or a picture. A tap still opens what it is on. With
+a mouse, holding the button down on a chat opens its menu too.
+
 ## Notifications and presence
 
 Open the profile icon, then **Notifications**, to configure this account's

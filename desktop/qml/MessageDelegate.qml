@@ -1996,10 +1996,43 @@ Item {
     TapHandler {
 		enabled: root.actionsEnabled && !root.selectionActive
         acceptedButtons: Qt.RightButton
+        // A touch passes any button filter; a tap must not open the menu.
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
         onTapped: (eventPoint, button) => {
             root.ensureActions()
             const mapped = root.mapToItem(contextMenu.parent, eventPoint.position.x, eventPoint.position.y)
             root.openMessageMenuAt(mapped.x, mapped.y)
+        }
+    }
+
+    // A touch screen has no right button and no hover: holding a message is
+    // how its menu and reactions are reached there. The handler sits above
+    // the bubble because text or a link in it takes the touch for itself, and
+    // a handler underneath never hears of it. It only watches, so a tap still
+    // reaches whatever is under the finger.
+    property bool heldForMenu: false
+    Binding {
+        target: bubble
+        property: "enabled"
+        value: false
+        when: root.heldForMenu
+    }
+    Item {
+        anchors.fill: parent
+        z: 1000
+        TapHandler {
+            objectName: "messageLongPressHandler"
+			enabled: root.actionsEnabled && !root.selectionActive && root.modelData.kind !== "system"
+            acceptedDevices: PointerDevice.TouchScreen | PointerDevice.Stylus
+            onLongPressed: {
+                // The link or picture under the finger lets go of it, so
+                // lifting the finger opens the menu and nothing else.
+                root.heldForMenu = true
+                root.ensureActions()
+                const mapped = parent.mapToItem(contextMenu.parent, point.position.x, point.position.y)
+                root.openMessageMenuAt(mapped.x, mapped.y)
+            }
+            onPressedChanged: if (!pressed) root.heldForMenu = false
         }
     }
 

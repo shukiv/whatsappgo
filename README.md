@@ -215,7 +215,9 @@ It has a look of its own, in a dark terminal or a light one: a search box
 at its foot, and under the open conversation's name who is in the group or
 when the person was last there. The keys that work at any moment are listed
 along the bottom. Anything else on the line goes to the terminal client, such as
-`--profile <name>` for another account.
+`--profile <name>` for another account. A terminal narrower than 80 columns
+shows the list or the conversation, not both: opening a chat gives it the whole
+width, and Esc or the `‹` at its top goes back to the list.
 
 On the Linux console, outside a desktop, the terminal client takes the mouse
 from `gpm` while it is running: clicks, the wheel, and the "↩ Reply" button
@@ -274,6 +276,8 @@ to keep it. Emoji show as squares there whatever the font.
 - a compact desktop shell measured against the installed WhatsApp Web PWA,
   including 64 px navigation/header geometry, responsive filter overflow, and
   menus that reposition inside the window instead of being clipped
+- phones and portrait screens: down to 360 px wide the window shows one pane at
+  a time with a way back, and a held finger opens a chat's or a message's menu
 - native system notifications with sender avatars and message sounds,
   independent of the tray
 - close-to-tray with late GNOME AppIndicator discovery

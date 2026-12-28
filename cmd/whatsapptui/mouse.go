@@ -14,6 +14,9 @@ type hit struct {
 	bar bool
 	// The row of the conversation's head with its buttons.
 	head bool
+	// A row of the head in a narrow window, whose square goes back to the
+	// list the way esc does.
+	back bool
 	// The row above the selected bubble that holds its reply tag, and the
 	// message box's reply row, whose × drops the reply.
 	tag, drop bool
@@ -157,10 +160,23 @@ func (a *app) mouse(msg tea.MouseMsg) tea.Cmd {
 		}
 		return tea.Batch(left, a.openChat(a.chats[at]), a.enterComposer())
 	}
-	if !inPane || row >= len(a.hits) || a.open.JID == "" {
+	if !inPane || row >= len(a.hits) {
 		return nil
 	}
 	column := msg.X - listWidth - 1
+	// Back to the list takes the keys out of the message box first, as tab
+	// does: left in it, they would type into a conversation no longer shown.
+	if a.hits[row].back && column <= squareWidth {
+		var left tea.Cmd
+		if a.composing {
+			left = a.leaveComposer()
+		}
+		a.focus = paneChats
+		return left
+	}
+	if a.open.JID == "" {
+		return nil
+	}
 	switch shown := a.hits[row]; {
 	case shown.head:
 		switch a.headButton(msg.X-listWidth-1, paneWidth) {

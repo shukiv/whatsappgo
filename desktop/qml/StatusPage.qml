@@ -8,6 +8,8 @@ RowLayout {
     property var groups: []
     property string ownName: qsTr("My status")
     property url ownAvatar
+    // One pane only: the list fills the page and the empty side goes.
+    property bool narrow: false
     signal groupRequested(int index)
     signal avatarRequested(string jid)
     signal textStatusRequested()
@@ -25,7 +27,8 @@ RowLayout {
     }
 
     Rectangle {
-        Layout.preferredWidth: Math.max(420, Math.min(560, root.width * 0.34))
+        Layout.preferredWidth: root.narrow ? -1 : Math.max(420, Math.min(560, root.width * 0.34))
+        Layout.fillWidth: root.narrow
         Layout.fillHeight: true
         color: Theme.surface
         border.color: Theme.border
@@ -216,6 +219,7 @@ RowLayout {
     Rectangle {
         Layout.fillWidth: true
         Layout.fillHeight: true
+        visible: !root.narrow
         color: Theme.emptyBackground
 
         ColumnLayout {

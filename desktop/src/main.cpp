@@ -29,6 +29,9 @@
 #include <QTimer>
 #include <QWindow>
 #include <QQuickWindow>
+#include <QScreen>
+#include <QPointingDevice>
+#include <QtGui/qtestsupport_gui.h>
 #include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -448,6 +451,8 @@ int main(int argc, char *argv[])
     parser.addOption(chatRowMenuTestOption);
     QCommandLineOption searchResultsTestOption(QStringLiteral("search-results-test"), QStringLiteral("Verify the sidebar search swaps the chat list for grouped results"));
     parser.addOption(searchResultsTestOption);
+    QCommandLineOption narrowLayoutTestOption(QStringLiteral("narrow-layout-test"), QStringLiteral("Verify a phone-sized window shows one pane at a time with a way back, cuts nothing off, and opens menus on a held touch"));
+    parser.addOption(narrowLayoutTestOption);
     QCommandLineOption archivedListTestOption(QStringLiteral("archived-list-test"), QStringLiteral("Verify the chat list moves a fixed step per wheel notch, and the archive shows only archived chats after it was scrolled"));
     parser.addOption(archivedListTestOption);
     QCommandLineOption videoDownloadTestOption(QStringLiteral("video-download-test"), QStringLiteral("Verify the video viewer's Download button saves the video"));
@@ -714,6 +719,7 @@ int main(int argc, char *argv[])
     const bool chatFilterTest = parser.isSet(chatFilterTestOption);
     const bool chatRowMenuTest = parser.isSet(chatRowMenuTestOption);
     const bool searchResultsTest = parser.isSet(searchResultsTestOption);
+    const bool narrowLayoutTest = parser.isSet(narrowLayoutTestOption);
     const bool archivedListTest = parser.isSet(archivedListTestOption);
     const bool videoDownloadTest = parser.isSet(videoDownloadTestOption);
     const bool bugReportTest = parser.isSet(bugReportTestOption);
@@ -747,7 +753,7 @@ int main(int argc, char *argv[])
         || messageLayoutTest || messageScrollTest || desktopIntegrationTest || contactInfoTest || statusStoriesTest
         || channelPostsTest || voiceSeekTest || stickerAnimationTest
         || presenceDisplayTest || bundledFontTest || fileDropTest || bugReportTest || updateSettingsTest
-        || styleDetectionTest || fileUrlTest || menuPlacementTest || composerDraftTest
+        || styleDetectionTest || fileUrlTest || menuPlacementTest || composerDraftTest || narrowLayoutTest
         || !screenshotPath.isEmpty();
 
     // Automated runs keep the per-account monitors off, because each one opens
@@ -837,7 +843,7 @@ int main(int argc, char *argv[])
     int channelMessageSends = 0;
     int channelTypingReports = 0;
     if (searchResultsTest || composerDraftTest || messageScrollTest || bugReportTest
-            || channelPostsTest || channelRowTest || archivedListTest || videoDownloadTest) {
+            || channelPostsTest || channelRowTest || archivedListTest || videoDownloadTest || narrowLayoutTest) {
         const auto stubPath = RpcClient::socketPathForProfile(initialProfile);
 #ifndef Q_OS_WIN
         QDir().mkpath(QFileInfo(stubPath).absolutePath());
@@ -848,9 +854,9 @@ int main(int argc, char *argv[])
                                         .arg(stubPath, stubDaemon.errorString());
             return WHATSAPPGO_TEST_FAILURE();
         }
-        QObject::connect(&stubDaemon, &QLocalServer::newConnection, &app, [&stubDaemon, composerDraftTest, messageScrollTest, channelPostsTest, channelRowTest, archivedListTest, fixtureChannel, ownedChannel, &channelPostRequests, &rejectedDraftSends, &lastChannelPost, &channelMessageSends, &channelTypingReports] {
+        QObject::connect(&stubDaemon, &QLocalServer::newConnection, &app, [&stubDaemon, composerDraftTest, messageScrollTest, channelPostsTest, channelRowTest, archivedListTest, narrowLayoutTest, fixtureChannel, ownedChannel, &channelPostRequests, &rejectedDraftSends, &lastChannelPost, &channelMessageSends, &channelTypingReports] {
             auto *socket = stubDaemon.nextPendingConnection();
-            QObject::connect(socket, &QLocalSocket::readyRead, socket, [socket, composerDraftTest, messageScrollTest, channelPostsTest, channelRowTest, archivedListTest, fixtureChannel, ownedChannel, &channelPostRequests, &rejectedDraftSends, &lastChannelPost, &channelMessageSends, &channelTypingReports] {
+            QObject::connect(socket, &QLocalSocket::readyRead, socket, [socket, composerDraftTest, messageScrollTest, channelPostsTest, channelRowTest, archivedListTest, narrowLayoutTest, fixtureChannel, ownedChannel, &channelPostRequests, &rejectedDraftSends, &lastChannelPost, &channelMessageSends, &channelTypingReports] {
                 while (socket->canReadLine()) {
                     const auto request = QJsonDocument::fromJson(socket->readLine()).object();
                     const auto method = request.value(QStringLiteral("method")).toString();
@@ -879,6 +885,46 @@ int main(int argc, char *argv[])
                     if (request.value(QStringLiteral("method")).toString() == QStringLiteral("status.get")) {
                         result = QJsonObject{{QStringLiteral("logged_in"), true},
                                              {QStringLiteral("state"), QStringLiteral("connected")}};
+                    }
+                    // Two chats, one named far wider than a phone, and a
+                    // conversation with a message long enough to be cut short
+                    // behind "Read more".
+                    if (narrowLayoutTest && method == QStringLiteral("chats.list")) {
+                        const auto params = request.value(QStringLiteral("params")).toObject();
+                        QJsonArray chats;
+                        if (!params.value(QStringLiteral("archived")).toBool() && params.value(QStringLiteral("offset")).toInt() == 0) {
+                            chats.append(QJsonObject{{QStringLiteral("jid"), QStringLiteral("15550000001@s.whatsapp.net")},
+                                                     {QStringLiteral("title"), QStringLiteral("Alice")},
+                                                     {QStringLiteral("last_message_preview"), QStringLiteral("See you at the station at eight, the one by the river")},
+                                                     {QStringLiteral("last_message_at"), 1790000000000LL},
+                                                     {QStringLiteral("unread_count"), 2}});
+                            chats.append(QJsonObject{{QStringLiteral("jid"), QStringLiteral("120363000000000010@g.us")},
+                                                     {QStringLiteral("title"), QStringLiteral("A group whose name is far wider than any phone screen has room for")},
+                                                     {QStringLiteral("is_group"), true},
+                                                     {QStringLiteral("last_message_preview"), QStringLiteral("Who is bringing the long folding table")},
+                                                     {QStringLiteral("last_message_at"), 1789999990000LL}});
+                        }
+                        result = chats;
+                    }
+                    if (narrowLayoutTest && method == QStringLiteral("messages.list")) {
+                        const auto params = request.value(QStringLiteral("params")).toObject();
+                        QJsonArray messages;
+                        if (params.value(QStringLiteral("chat_jid")).toString() == QStringLiteral("15550000001@s.whatsapp.net")) {
+                            const auto message = [](const QString &id, bool fromMe, const QString &body, qint64 at) {
+                                return QJsonObject{{QStringLiteral("id"), id},
+                                                   {QStringLiteral("chat_jid"), QStringLiteral("15550000001@s.whatsapp.net")},
+                                                   {QStringLiteral("sender_jid"), fromMe ? QString() : QStringLiteral("15550000001@s.whatsapp.net")},
+                                                   {QStringLiteral("from_me"), fromMe},
+                                                   {QStringLiteral("kind"), QStringLiteral("text")},
+                                                   {QStringLiteral("body"), body},
+                                                   {QStringLiteral("timestamp"), at},
+                                                   {QStringLiteral("status"), fromMe ? QStringLiteral("read") : QStringLiteral("received")}};
+                            };
+                            messages.append(message(QStringLiteral("narrow-1"), false, QStringLiteral("Are you coming tonight?"), 1789999900000LL));
+                            messages.append(message(QStringLiteral("narrow-2"), true, QStringLiteral("Yes, see you at the station at eight"), 1789999950000LL));
+                            messages.append(message(QStringLiteral("narrow-long"), false, QStringList(120, QStringLiteral("chorizo")).join(QLatin1Char(' ')), 1790000000000LL));
+                        }
+                        result = QJsonObject{{QStringLiteral("messages"), messages}, {QStringLiteral("has_more"), false}};
                     }
                     // Sixty chats, enough to scroll, and two archived ones.
                     // Each answer moves one more chat from the bottom to the
@@ -1024,6 +1070,14 @@ int main(int argc, char *argv[])
         : qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst());
     if (applicationWindow != nullptr)
         installResizeRepaintGuard(applicationWindow);
+    // The first size is a laptop's; a phone or a small screen gets a window
+    // that fits it. Test runs keep the fixed size their layouts expect, which
+    // the offscreen platform's small screen would otherwise cut down.
+    if (applicationWindow != nullptr && !automatedRun && applicationWindow->screen() != nullptr) {
+        const QSize fitted = applicationWindow->size().boundedTo(applicationWindow->screen()->availableGeometry().size());
+        if (fitted != applicationWindow->size())
+            applicationWindow->resize(fitted);
+    }
 
     // Every way WhatsAppGo brings its window up goes through here and says
     // why, and a window that comes up any other way says that too. "It opens
@@ -6714,6 +6768,252 @@ QtObject {
             require(!download->isEnabled(), QStringLiteral("Download can be pressed again while the video is being saved"));
         }
         QMetaObject::invokeMethod(playback, "stop");
+        return passed ? EXIT_SUCCESS : WHATSAPPGO_TEST_FAILURE();
+    }
+    if (narrowLayoutTest) {
+        auto *mainRoot = engine.rootObjects().isEmpty() ? nullptr : engine.rootObjects().constFirst();
+        auto *mainWindow = qobject_cast<QQuickWindow *>(mainRoot);
+        if (mainWindow == nullptr)
+            return WHATSAPPGO_TEST_FAILURE();
+        // A phone held upright: 360 by 720 is what most of them give a window.
+        mainWindow->resize(360, 720);
+        mainWindow->show();
+        const auto settle = [](int milliseconds) {
+            QElapsedTimer settling;
+            settling.start();
+            while (settling.elapsed() < milliseconds)
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        };
+        QElapsedTimer waiting;
+        waiting.start();
+        while ((!backend.loggedIn() || backend.chats().size() < 2) && waiting.elapsed() < 3000)
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+        if (!backend.loggedIn() || backend.chats().size() < 2)
+            return WHATSAPPGO_TEST_FAILURE();
+        settle(300);
+
+        bool passed = true;
+        const auto require = [&passed](bool condition, const QString &description) {
+            if (!condition) {
+                passed = false;
+                qInfo().noquote() << QStringLiteral("FAIL: ") + description;
+            }
+        };
+        const auto item = [mainRoot](const char *name) {
+            return qobject_cast<QQuickItem *>(mainRoot->findChild<QObject *>(QLatin1String(name)));
+        };
+        auto *rail = item("navigationRail");
+        auto *sidebar = item("chatSidebar");
+        auto *pane = item("conversationPane");
+        auto *back = item("conversationBackButton");
+        auto *chatList = item("chatList");
+        auto *messageList = item("messageList");
+        auto *composer = item("messageComposer");
+        if (!rail || !sidebar || !pane || !back || !chatList || !messageList || !composer)
+            return WHATSAPPGO_TEST_FAILURE();
+        const auto alice = QStringLiteral("15550000001@s.whatsapp.net");
+        const auto selectedJid = [&backend] { return backend.selectedChat().value(QStringLiteral("jid")).toString(); };
+        const auto snap = [mainWindow, &screenshotPath](const QString &state) {
+            if (screenshotPath.isEmpty())
+                return;
+            auto path = screenshotPath;
+            if (path.endsWith(QStringLiteral(".png")))
+                path.chop(4);
+            mainWindow->grabWindow().save(path + QLatin1Char('-') + state + QStringLiteral(".png"));
+        };
+
+        // What a phone cannot show is drawn past the window's edge, or is a
+        // text wider than the box laid out for it. An item that clips cuts its
+        // own children off, so below one the walk measures against it.
+        std::function<void(QQuickItem *, QRectF, QStringList &)> walk;
+        walk = [&walk, mainWindow](QQuickItem *node, QRectF clipRect, QStringList &found) {
+            if (!node->isVisible() || node->opacity() <= 0.0)
+                return;
+            const QRectF bounds = node->mapRectToScene(QRectF(0, 0, node->width(), node->height()));
+            const QRectF shown = bounds.intersected(clipRect);
+            const QString name = node->objectName().isEmpty()
+                ? QString::fromLatin1(node->metaObject()->className()) : node->objectName();
+            if (!shown.isEmpty() && (shown.left() < -1.0 || shown.right() > mainWindow->width() + 1.0))
+                found << QStringLiteral("%1 spans %2 to %3").arg(name).arg(shown.left()).arg(shown.right());
+            if (node->inherits("QQuickText") && !node->clip() && !node->property("text").toString().isEmpty()
+                    && node->property("contentWidth").toReal() > node->width() + 1.0)
+                found << QStringLiteral("%1 \"%2\" needs %3 of its %4")
+                             .arg(name, node->property("text").toString().left(40))
+                             .arg(node->property("contentWidth").toReal()).arg(node->width());
+            const QRectF inner = node->clip() ? clipRect.intersected(bounds) : clipRect;
+            for (auto *child : node->childItems())
+                walk(child, inner, found);
+        };
+        const auto nothingCutOff = [&walk, mainWindow, &require](const QString &where) {
+            QStringList found;
+            walk(mainWindow->contentItem(), QRectF(-1e6, -1e6, 2e6, 2e6), found);
+            for (const auto &line : std::as_const(found))
+                qInfo().noquote() << QStringLiteral("  %1: %2").arg(where, line);
+            require(found.isEmpty(), QStringLiteral("%1: %2 items are cut off %3 pixels wide")
+                                         .arg(where).arg(found.size()).arg(mainWindow->width()));
+        };
+
+        // A finger has no right button and no hover; holding is how a menu
+        // opens. QtGui's touch sequence goes through the platform layer the
+        // way a real screen does, so the points land where they are put.
+        struct Finger : QTest::QTouchEventSequence {
+            Finger(QWindow *window, QPointingDevice *device) : QTest::QTouchEventSequence(window, device, false) {}
+        };
+        QPointingDevice *touchscreen = QTest::createTouchDevice();
+        const auto pressAt = [mainWindow, touchscreen, &settle](QPoint at, int milliseconds) {
+            Finger(mainWindow, touchscreen).press(0, at, mainWindow).commit();
+            settle(milliseconds);
+            Finger(mainWindow, touchscreen).release(0, at, mainWindow).commit();
+            settle(300);
+        };
+        const auto press = [&pressAt](QQuickItem *target, int milliseconds) {
+            pressAt(target->mapToScene(QPointF(target->width() / 2, target->height() / 2)).toPoint(), milliseconds);
+        };
+        const int held = qRound(QGuiApplication::styleHints()->mousePressAndHoldInterval() * 1.5);
+
+        require(mainRoot->property("narrow").toBool(), QStringLiteral("a window 360 pixels wide is not narrow"));
+        require(sidebar->isVisible() && rail->isVisible() && !pane->isVisible(),
+                QStringLiteral("the narrow window does not show the chat list on its own"));
+        require(qAbs(rail->width() + sidebar->width() - mainWindow->width()) <= 1.0,
+                QStringLiteral("the chat list is %1 wide beside a %2 rail in a %3 window")
+                    .arg(sidebar->width()).arg(rail->width()).arg(mainWindow->width()));
+        nothingCutOff(QStringLiteral("chat list"));
+        snap(QStringLiteral("list"));
+
+        // Holding a row opens its menu and leaves the chat closed; a tap opens it.
+        QMetaObject::invokeMethod(chatList, "forceLayout");
+        QQuickItem *row = nullptr;
+        QMetaObject::invokeMethod(chatList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, 0));
+        auto *rowMenu = row ? row->findChild<QObject *>(QStringLiteral("chatContextMenu")) : nullptr;
+        if (row == nullptr || rowMenu == nullptr)
+            return WHATSAPPGO_TEST_FAILURE();
+        press(row, held);
+        require(rowMenu->property("visible").toBool(), QStringLiteral("holding a chat row did not open its menu"));
+        require(selectedJid().isEmpty(), QStringLiteral("holding a chat row opened the chat as well"));
+        snap(QStringLiteral("row-menu"));
+        QMetaObject::invokeMethod(rowMenu, "close");
+        settle(150);
+        press(row, 40);
+        require(!rowMenu->property("visible").toBool(), QStringLiteral("tapping a chat row opened its menu"));
+        require(selectedJid() == alice, QStringLiteral("tapping a chat row did not open it"));
+        settle(400);
+
+        require(pane->isVisible() && !sidebar->isVisible() && !rail->isVisible(),
+                QStringLiteral("an open chat does not have the narrow window to itself"));
+        require(qAbs(pane->width() - mainWindow->width()) <= 1.0,
+                QStringLiteral("the conversation is %1 wide in a %2 window").arg(pane->width()).arg(mainWindow->width()));
+        require(back->isVisible(), QStringLiteral("the narrow conversation has no way back to the list"));
+        nothingCutOff(QStringLiteral("conversation"));
+        snap(QStringLiteral("chat"));
+
+        // Contact information covers the whole window, and Escape closes it
+        // before it leaves the conversation.
+        auto *contactInfo = item("contactInfoDrawer");
+        require(contactInfo && QMetaObject::invokeMethod(mainRoot, "openContactInfo"),
+                QStringLiteral("contact information could not be opened"));
+        settle(300);
+        if (contactInfo) {
+            require(contactInfo->isVisible() && qAbs(contactInfo->width() - mainWindow->width()) <= 1.0,
+                    QStringLiteral("contact information is %1 wide in a %2 window").arg(contactInfo->width()).arg(mainWindow->width()));
+            nothingCutOff(QStringLiteral("contact information"));
+            snap(QStringLiteral("contact-info"));
+            QMetaObject::invokeMethod(mainRoot, "navigateBack");
+            settle(200);
+            require(!contactInfo->isVisible() && selectedJid() == alice,
+                    QStringLiteral("Escape in contact information did not go back to the conversation"));
+        }
+
+        // Holding a message opens its menu, and the "Read more" under the
+        // finger is not followed when it lifts.
+        QMetaObject::invokeMethod(messageList, "forceLayout");
+        QQuickItem *longMessage = nullptr;
+        for (int index = 0; index < messageList->property("count").toInt() && longMessage == nullptr; ++index) {
+            QQuickItem *candidate = nullptr;
+            QMetaObject::invokeMethod(messageList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, candidate), Q_ARG(int, index));
+            if (candidate && candidate->property("modelData").toMap().value(QStringLiteral("id")).toString() == QStringLiteral("narrow-long"))
+                longMessage = candidate;
+        }
+        auto *readMore = longMessage ? qobject_cast<QQuickItem *>(longMessage->findChild<QObject *>(QStringLiteral("readMoreLink"))) : nullptr;
+        require(readMore && readMore->isVisible(), QStringLiteral("the long message has no Read more to hold"));
+        if (readMore && readMore->isVisible()) {
+            // Held by hand rather than through press(), to see the bubble
+            // while the finger is still down.
+            const QPoint onReadMore = readMore->mapToScene(QPointF(readMore->width() / 2, readMore->height() / 2)).toPoint();
+            Finger(mainWindow, touchscreen).press(0, onReadMore, mainWindow).commit();
+            settle(held);
+            snap(QStringLiteral("message-held"));
+            Finger(mainWindow, touchscreen).release(0, onReadMore, mainWindow).commit();
+            settle(300);
+            auto *messageMenu = longMessage->findChild<QObject *>(QStringLiteral("messageContextMenu"));
+            require(messageMenu && messageMenu->property("visible").toBool(),
+                    QStringLiteral("holding a message did not open its menu"));
+            require(!longMessage->property("bodyExpanded").toBool(),
+                    QStringLiteral("holding Read more opened the message in full as well as its menu"));
+            snap(QStringLiteral("message-menu"));
+            if (messageMenu)
+                QMetaObject::invokeMethod(messageMenu, "close");
+            if (auto *reactions = longMessage->findChild<QObject *>(QStringLiteral("quickReactionPopup")))
+                QMetaObject::invokeMethod(reactions, "close");
+            settle(150);
+            press(readMore, 40);
+            require(longMessage->property("bodyExpanded").toBool(), QStringLiteral("tapping Read more did not open the message in full"));
+            // A tap on the bubble's edge, where nothing inside takes it, is
+            // not a right click.
+            if (auto *bubble = qobject_cast<QQuickItem *>(longMessage->findChild<QObject *>(QStringLiteral("messageBubble"))))
+                pressAt(bubble->mapToScene(QPointF(4, bubble->height() / 2)).toPoint(), 40);
+            require(messageMenu && !messageMenu->property("visible").toBool(),
+                    QStringLiteral("tapping a message opened its menu"));
+        }
+
+        // The arrow and Escape both go back to the list, and the half-typed
+        // message is still there when the chat is opened again.
+        composer->setProperty("text", QStringLiteral("half a thought"));
+        QMetaObject::invokeMethod(back, "click");
+        settle(150);
+        require(selectedJid().isEmpty() && sidebar->isVisible() && !pane->isVisible(),
+                QStringLiteral("the back arrow did not return to the chat list"));
+        backend.openChat(alice, QStringLiteral("Alice"));
+        settle(300);
+        require(composer->property("text").toString() == QStringLiteral("half a thought"),
+                QStringLiteral("going back to the list lost the message being typed"));
+        composer->setProperty("text", QString());
+        QMetaObject::invokeMethod(mainRoot, "navigateBack");
+        settle(150);
+        require(selectedJid().isEmpty() && sidebar->isVisible(),
+                QStringLiteral("Escape did not return from the narrow conversation to the list"));
+
+        // Every other section is one pane too, and nothing in it is cut off.
+        for (const auto *section : {"calls", "status", "channels", "communities", "media", "profile"}) {
+            QMetaObject::invokeMethod(mainRoot, "showSection", Q_ARG(QVariant, QString::fromLatin1(section)));
+            settle(250);
+            nothingCutOff(QString::fromLatin1(section));
+            snap(QString::fromLatin1(section));
+        }
+        QMetaObject::invokeMethod(mainRoot, "showSection", Q_ARG(QVariant, QStringLiteral("chats")));
+        settle(150);
+
+        // At 760 the panes sit side by side again, with the least room the
+        // conversation ever gets; one pixel less is a phone again.
+        backend.openChat(alice, QStringLiteral("Alice"));
+        mainWindow->resize(760, 720);
+        settle(300);
+        require(!mainRoot->property("narrow").toBool() && sidebar->isVisible() && pane->isVisible(),
+                QStringLiteral("a window 760 pixels wide does not show the list and the conversation"));
+        nothingCutOff(QStringLiteral("760 wide"));
+        snap(QStringLiteral("760"));
+        mainWindow->resize(759, 720);
+        settle(300);
+        require(mainRoot->property("narrow").toBool() && !sidebar->isVisible() && pane->isVisible(),
+                QStringLiteral("a window 759 pixels wide does not show the open chat on its own"));
+        nothingCutOff(QStringLiteral("759 wide"));
+
+        // A wide window keeps the list beside the conversation.
+        mainWindow->resize(1000, 720);
+        backend.openChat(alice, QStringLiteral("Alice"));
+        settle(300);
+        require(!mainRoot->property("narrow").toBool() && sidebar->isVisible() && pane->isVisible()
+                    && rail->isVisible() && !back->isVisible(),
+                QStringLiteral("a wide window does not show the list and the conversation side by side"));
         return passed ? EXIT_SUCCESS : WHATSAPPGO_TEST_FAILURE();
     }
     if (searchResultsTest) {

@@ -263,8 +263,11 @@ func (a *app) acknowledgeIncoming(message model.Message) tea.Cmd {
 
 // takesReceipts is false for a channel. Nobody is waiting to know that a
 // follower opened a post, and the address is not one a receipt can be sent to.
+// It is false too while a narrow window shows the list instead of the open
+// conversation: what arrives then has not been seen, and stays unread until
+// the conversation is on screen again.
 func (a *app) takesReceipts() bool {
-	return a.open.JID != "" && !strings.HasSuffix(a.open.JID, "@newsletter")
+	return a.open.JID != "" && !strings.HasSuffix(a.open.JID, "@newsletter") && (!a.narrow() || a.chatShown())
 }
 
 func (a *app) indexOf(id string) int {
@@ -362,8 +365,11 @@ const (
 func (a *app) conversationHead(width int) []string {
 	panel := lipgloss.NewStyle().Background(colourPanel)
 	rows := make([]string, squareRows)
+	// A narrow window shows the conversation alone; the arrow is the way back
+	// to the list, and so is a click on the square.
+	lead := pick(a.narrow(), panel.Foreground(colourKey).Render("‹"), " ")
 	if a.open.JID == "" {
-		rows[headNameRow] = " " + panel.Foreground(colourMuted).Render("Nothing open")
+		rows[headNameRow] = lead + panel.Foreground(colourMuted).Render("Nothing open")
 		return paintedRows(rows, width, colourPanel)
 	}
 	name := safeLine(a.open.Title)
@@ -384,7 +390,7 @@ func (a *app) conversationHead(width int) []string {
 	}
 	shown := fitLine(name, room)
 	rows[0] = " " + face[0]
-	rows[1] = " " + face[1] + "  " + panel.Inherit(styleTitle).Render(shown) + spread(panel, room-ansi.StringWidth(shown)+1) + buttons
+	rows[1] = lead + face[1] + "  " + panel.Inherit(styleTitle).Render(shown) + spread(panel, room-ansi.StringWidth(shown)+1) + buttons
 	rows[2] = " " + face[2] + "  " + panel.Foreground(colourMuted).Render(fitLine(sub, room))
 	return paintedRows(rows, width, colourPanel)
 }
