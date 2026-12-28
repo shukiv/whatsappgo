@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Starts the APK on a running emulator or phone and checks that the daemon
 # inside the app came up and the window stayed open. It saves the log and a
-# screenshot in the output directory either way.
+# screenshots in the output directory either way.
 #
 #   smoke.sh WhatsAppGo.apk [output-dir]
 set -euo pipefail
@@ -18,7 +18,7 @@ adb install -r "${apk}"
 # The daemon in the app logs only when asked; its "listening on" line is the check.
 adb shell setprop debug.whatsappgo.logs 1
 adb logcat -c
-adb shell monkey -p "${package}" -c android.intent.category.LAUNCHER 1 >/dev/null
+adb shell am start -W -n "${package}/org.qtproject.qt.android.bindings.QtActivity"
 
 listening=0
 for _ in $(seq 90); do
@@ -29,12 +29,16 @@ for _ in $(seq 90); do
     sleep 1
 done
 # Long enough for the window to dial the daemon and ask for a pairing code.
+# An emulator runs the arm64 app through translation, which is slow, so the
+# screen is kept twice.
 sleep 15
+adb exec-out screencap -p > "${out}/screen-15s.png"
+sleep 45
+adb exec-out screencap -p > "${out}/screen-60s.png"
 alive=0
 adb shell pidof "${package}" >/dev/null && alive=1
 
 adb logcat -d > "${out}/logcat.txt"
-adb exec-out screencap -p > "${out}/screen.png"
 # A native crash or a seccomp kill shows here, not as an exit status.
 grep -E 'Fatal signal|FATAL EXCEPTION|SYS_SECCOMP|Undefined instruction' "${out}/logcat.txt" || true
 
@@ -47,4 +51,4 @@ if [ "${alive}" -ne 1 ]; then
     exit 1
 fi
 grep 'whatsappd' "${out}/logcat.txt" | head -20
-echo "The daemon is listening and the app is still running; the screen is in ${out}/screen.png"
+echo "The daemon is listening and the app is still running; the screens are in ${out}"
