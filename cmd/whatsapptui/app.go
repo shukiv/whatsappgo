@@ -650,9 +650,33 @@ func (a *app) selectedChat() (model.Chat, bool) {
 	return a.chats[a.selected], true
 }
 
+// narrowWidth is the width below which the window shows one pane at a time.
+// A phone's terminal is 40 to 60 columns, too narrow for the list beside a
+// conversation.
+const narrowWidth = 80
+
+func (a *app) narrow() bool { return a.width < narrowWidth }
+
+// chatShown is whether a narrow window shows the conversation pane rather than
+// the list. Questions, menus and the emoji picker are drawn in that pane, so
+// they show it whichever pane has the keys.
+func (a *app) chatShown() bool {
+	return a.focus == paneConversation || a.prompt != nil || a.chooser != nil || a.picker != nil
+}
+
 // layout is how the window is divided: the list, its border, the conversation
 // beside it, and how many rows they have between the title and the key help.
+// A narrow window gives the whole width to the pane it shows. With the list
+// hidden the conversation starts at column 0, so listWidth is -1 and the mouse
+// still finds the pane at listWidth+1.
 func (a *app) layout() (listWidth, paneWidth, paneHeight int) {
+	paneHeight = max(1, a.height-2)
+	if a.narrow() {
+		if a.chatShown() {
+			return -1, a.width, paneHeight
+		}
+		return a.width, 0, paneHeight
+	}
 	listWidth = a.width / 3
 	if listWidth < 24 {
 		listWidth = 24
@@ -661,7 +685,6 @@ func (a *app) layout() (listWidth, paneWidth, paneHeight int) {
 		listWidth = max(12, a.width-20)
 	}
 	paneWidth = max(12, a.width-listWidth-1)
-	paneHeight = max(1, a.height-2)
 	return listWidth, paneWidth, paneHeight
 }
 
@@ -671,6 +694,16 @@ func (a *app) View() string {
 	rows = append(rows, anchored(region(a.header(a.width), a.width, 1, colourHead)[0]))
 	if a.linking() {
 		for _, row := range region(a.linkingLines(a.width, paneHeight), a.width, paneHeight, colourBack) {
+			rows = append(rows, anchored(row))
+		}
+	} else if a.narrow() {
+		var shown []string
+		if a.chatShown() {
+			shown = region(a.conversation(paneWidth, paneHeight), paneWidth, paneHeight, colourBack)
+		} else {
+			shown = region(a.sidebar(listWidth, paneHeight), listWidth, paneHeight, colourList)
+		}
+		for _, row := range shown {
 			rows = append(rows, anchored(row))
 		}
 	} else {
@@ -787,7 +820,7 @@ func (a *app) conversation(width, height int) string {
 	end := min(len(lines), a.top+room)
 	rows := append(head, lines[a.top:end]...)
 	for at := range head {
-		a.hits = append(a.hits, hit{message: -1, item: -1, head: at == headNameRow})
+		a.hits = append(a.hits, hit{message: -1, item: -1, head: at == headNameRow, back: a.narrow()})
 	}
 	for at := a.top; at < end; at++ {
 		shown := nothing
@@ -852,10 +885,11 @@ func (a *app) hints() string {
 		if message, ok := a.selectedMessage(); ok && message.Kind == "audio" {
 			open = pick(a.playing.id == message.ID && a.playing.command != nil, "o stop", "o play")
 		}
+		back := pick(a.narrow(), "esc list · ", "")
 		if a.onlyAdmins {
-			return open + " · x react · ? keys · q quit"
+			return back + open + " · x react · ? keys · q quit"
 		}
-		return "i write · " + open + " · a attach · r reply · x react · ? keys · q quit"
+		return back + "i write · " + open + " · a attach · r reply · x react · ? keys · q quit"
 	}
 	return "enter open · / search · 1-3 tabs · m menu · A archive · ? keys · q quit"
 }

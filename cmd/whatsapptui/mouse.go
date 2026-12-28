@@ -14,6 +14,9 @@ type hit struct {
 	bar bool
 	// The row of the conversation's head with its buttons.
 	head bool
+	// A row of the head in a narrow window, whose square goes back to the
+	// list the way esc does.
+	back bool
 	// The row above the selected bubble that holds its reply tag, and the
 	// message box's reply row, whose × drops the reply.
 	tag, drop bool
@@ -162,6 +165,9 @@ func (a *app) mouse(msg tea.MouseMsg) tea.Cmd {
 	}
 	column := msg.X - listWidth - 1
 	switch shown := a.hits[row]; {
+	case shown.back && column <= squareWidth:
+		a.focus = paneChats
+		return nil
 	case shown.head:
 		switch a.headButton(msg.X-listWidth-1, paneWidth) {
 		case "search":

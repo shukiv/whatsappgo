@@ -383,8 +383,11 @@ func (a *app) conversationHead(width int) []string {
 		sub = a.presenceWords(time.Now())
 	}
 	shown := fitLine(name, room)
+	// A narrow window shows the conversation alone; the arrow is the way back
+	// to the list, and so is a click on the square.
+	lead := pick(a.narrow(), panel.Foreground(colourKey).Render("‹"), " ")
 	rows[0] = " " + face[0]
-	rows[1] = " " + face[1] + "  " + panel.Inherit(styleTitle).Render(shown) + spread(panel, room-ansi.StringWidth(shown)+1) + buttons
+	rows[1] = lead + face[1] + "  " + panel.Inherit(styleTitle).Render(shown) + spread(panel, room-ansi.StringWidth(shown)+1) + buttons
 	rows[2] = " " + face[2] + "  " + panel.Foreground(colourMuted).Render(fitLine(sub, room))
 	return paintedRows(rows, width, colourPanel)
 }
