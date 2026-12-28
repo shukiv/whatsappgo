@@ -10,6 +10,9 @@ use them; a rebuild does not replace an already running process.
 
 ## Changed
 
+- The source builds an Android app (`packaging/android/build.sh`), with the
+  background service running inside it. No release carries it yet; see
+  "Android" in docs/CROSS_PLATFORM.md for what is missing.
 - An AppImage for arm64 Linux, `WhatsAppGo-aarch64.AppImage`, for Linux
   phones and other arm64 machines (GitHub issue #75). It needs glibc 2.38 or
   newer: Debian 13 (Mobian), Ubuntu 24.04, Fedora 39, Arch and Manjaro run it,

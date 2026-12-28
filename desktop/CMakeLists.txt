@@ -366,7 +366,32 @@ set_target_properties(whatsappgo PROPERTIES
     MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
 )
 
-if(APPLE)
+if(ANDROID)
+    # Android runs the daemon inside the app, from a Go shared library that
+    # packaging/android/build.sh builds: an app may not start a program it
+    # wrote, and the system kills the processes an app starts.
+    set(WHATSAPPGO_ANDROID_DAEMON "${CMAKE_CURRENT_SOURCE_DIR}/../bin/android/${ANDROID_ABI}/libwhatsappd.so"
+        CACHE FILEPATH "The daemon built as an Android shared library")
+    if(NOT EXISTS "${WHATSAPPGO_ANDROID_DAEMON}")
+        message(FATAL_ERROR "${WHATSAPPGO_ANDROID_DAEMON} does not exist; build it with packaging/android/build.sh.")
+    endif()
+    add_library(whatsappd SHARED IMPORTED)
+    set_target_properties(whatsappd PROPERTIES IMPORTED_LOCATION "${WHATSAPPGO_ANDROID_DAEMON}")
+    target_link_libraries(whatsappgo PRIVATE whatsappd)
+    # A phone refuses an update whose version code is not higher than the
+    # installed one, so it follows the release number.
+    math(EXPR WHATSAPPGO_VERSION_CODE
+         "${PROJECT_VERSION_MAJOR} * 1000000 + ${PROJECT_VERSION_MINOR} * 1000 + ${PROJECT_VERSION_PATCH}")
+    set_target_properties(whatsappgo PROPERTIES
+        QT_ANDROID_PACKAGE_NAME "org.whatsappgo.app"
+        QT_ANDROID_APP_NAME "WhatsAppGo"
+        QT_ANDROID_MIN_SDK_VERSION 28
+        QT_ANDROID_TARGET_SDK_VERSION 35
+        QT_ANDROID_VERSION_NAME "${PROJECT_VERSION}"
+        QT_ANDROID_VERSION_CODE ${WHATSAPPGO_VERSION_CODE}
+        QT_ANDROID_EXTRA_LIBS "${WHATSAPPGO_ANDROID_DAEMON}"
+    )
+elseif(APPLE)
     # Inside the bundle the daemon sits beside the client in Contents/MacOS,
     # which is the first place daemonExecutable() looks.
     install(TARGETS whatsappgo BUNDLE DESTINATION .)

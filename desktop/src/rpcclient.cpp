@@ -14,6 +14,13 @@
 #include <windows.h>
 #endif
 #include "profilemonitor.h"
+#ifdef Q_OS_ANDROID
+// Exported by the daemon library; see cmd/whatsappd/android.go.
+extern "C" {
+int WhatsAppGoStartDaemon(char *profile, char *dataHome, char *cacheHome, char *runtimeDir);
+int WhatsAppGoStopDaemon(char *profile, int timeoutMillis);
+}
+#endif
 
 #include <QDir>
 #include <QCoreApplication>
@@ -539,6 +546,22 @@ void RpcClient::startBackendForProfile(const QString &profile)
         return;
     }
     m_retiredProfiles.remove(profile);
+
+#ifdef Q_OS_ANDROID
+    // The daemon runs inside this process on Android; see
+    // cmd/whatsappd/android.go. Starting one that runs does nothing, and the
+    // daemon clears a socket a killed app left behind by itself.
+    auto profileName = profile.toUtf8();
+    auto dataHome = qgetenv("XDG_DATA_HOME");
+    auto cacheHome = qgetenv("XDG_CACHE_HOME");
+    auto runtimeDir = qgetenv("XDG_RUNTIME_DIR");
+    if (WhatsAppGoStartDaemon(profileName.data(), dataHome.data(), cacheHome.data(), runtimeDir.data()) != 0) {
+        emit errorOccurred(tr("Could not start the bundled WhatsApp backend for account '%1'.").arg(profile));
+        return;
+    }
+    m_reconnectTimer.start(50);
+    return;
+#endif
 
     auto *running = m_ownedBackends.value(profile, nullptr);
     if (running != nullptr && running->state() != QProcess::NotRunning)
@@ -4010,6 +4033,15 @@ void RpcClient::removeProfile(const QString &profile)
         emit noticeOccurred(tr("Account removed."));
     };
 
+#ifdef Q_OS_ANDROID
+    // The daemon in this process has to close the account's databases before
+    // they go. Stopping it takes a moment; the wait is bounded all the same.
+    auto profileName = profile.toUtf8();
+    if (WhatsAppGoStopDaemon(profileName.data(), 5000) != 0) {
+        emit errorOccurred(tr("The account's background service did not stop, so its files were kept."));
+        return;
+    }
+#endif
     if (process == nullptr || process->state() == QProcess::NotRunning) {
         deleteFiles();
         return;

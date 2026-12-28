@@ -39,7 +39,10 @@ func main() {
 		fmt.Println(version)
 		return
 	}
-	if err := run(*socketOverride, *profile, *desktopNotifications, *exitWithParent); err != nil {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	err := run(ctx, *socketOverride, *profile, *desktopNotifications, *exitWithParent)
+	stop()
+	if err != nil {
 		log.Printf("fatal: %v", err)
 		os.Exit(1)
 	}
@@ -94,7 +97,9 @@ func refuseRetired(paths config.Paths) error {
 	return profile.RetiredError(paths.Profile, retirement)
 }
 
-func run(socketOverride, profile string, desktopNotifications, exitWithParent bool) error {
+// run serves one profile until parent is cancelled or a client asks the daemon
+// to stop. On Android the window starts it in its own process; see android.go.
+func run(parent context.Context, socketOverride, profile string, desktopNotifications, exitWithParent bool) error {
 	paths, err := config.ResolveProfile(profile)
 	if err != nil {
 		return err
@@ -157,7 +162,7 @@ func run(socketOverride, profile string, desktopNotifications, exitWithParent bo
 		notifier = onDemand
 		defer onDemand.Close()
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := context.WithCancel(parent)
 	defer stop()
 	// The desktop client stops the daemons it started, but only if it exits
 	// cleanly. Killed or crashed, it used to leave them running for hours with

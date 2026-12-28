@@ -183,3 +183,40 @@ variable precisely so the tests cannot race it.
 - Notification click-to-open is implemented through the tray icon, which needs
   the client running. There is no equivalent of the Linux path that wakes the
   application from a notification when it is closed.
+
+## Android
+
+The Android app is the same window, built with Qt for Android, and the same
+daemon. It is not in a release yet.
+
+- **The daemon runs inside the app.** An app may not start a program it wrote,
+  and Android kills the processes an app starts. So `cmd/whatsappd` is built
+  as a shared library (`-buildmode=c-shared`), and `cmd/whatsappd/android.go`
+  exports `WhatsAppGoStartDaemon` and `WhatsAppGoStopDaemon`. The window calls
+  them where the desktop starts and stops a process. The daemon still listens
+  on the account's socket, so nothing else in the window changes. Its log goes
+  to logcat under the tag `whatsappd`.
+- **The directories.** Android has no XDG directories. `main.cpp` sets
+  `XDG_DATA_HOME`, `XDG_CONFIG_HOME`, `XDG_CACHE_HOME` and `XDG_RUNTIME_DIR` to
+  the app's own storage. The window then reads them as on Linux, and hands the
+  same ones to the daemon. Go in a library does not see the environment the
+  app sets, which is why they are passed in and not inherited.
+- **Building.** `packaging/android/build.sh` builds the library with the NDK and
+  the app with Qt for Android. It needs `QT_ANDROID` (Qt for Android of one
+  ABI), `QT_HOST` (the desktop Qt of the same version), `ANDROID_SDK_ROOT`
+  and `ANDROID_NDK_ROOT`. `ABI=x86_64` builds for the emulator. Without
+  `QT_ANDROID_KEYSTORE_PATH` and its three companions, the APK is unsigned.
+- **CI.** `.github/workflows/android.yml` builds both ABIs and starts the
+  x86_64 one on an emulator with `packaging/android/smoke.sh`. That checks the
+  daemon inside the app says it is listening and the app stays up. It keeps
+  the log and a screenshot.
+
+Not done yet:
+
+- Notifications, and staying connected in the background (a foreground
+  service).
+- The release signing key. Until it exists, no APK for phones is published.
+- libwebp for Android, so animated stickers show a still frame.
+- A launcher icon.
+- Trimming the permissions Qt Multimedia adds: camera, microphone, Bluetooth
+  and storage.

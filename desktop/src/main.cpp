@@ -288,6 +288,27 @@ int main(int argc, char *argv[])
     QApplication::setOrganizationDomain(QStringLiteral("whatsappgo.org"));
     QApplication::setApplicationName(QStringLiteral("WhatsAppGo"));
     QApplication::setDesktopFileName(QStringLiteral("org.whatsappgo.Desktop"));
+#ifdef Q_OS_ANDROID
+    // Android has no XDG directories, and the window and the daemon find every
+    // account's files through these variables, so they name the app's own
+    // storage. RpcClient hands the same ones to the daemon library.
+    {
+        const QDir files(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation));
+        const std::pair<const char *, QString> directories[] = {
+            {"XDG_DATA_HOME", files.filePath(QStringLiteral("data"))},
+            {"XDG_CONFIG_HOME", files.filePath(QStringLiteral("config"))},
+            {"XDG_RUNTIME_DIR", files.filePath(QStringLiteral("run"))},
+            {"XDG_CACHE_HOME", QStandardPaths::writableLocation(QStandardPaths::CacheLocation)},
+        };
+        for (const auto &[name, path] : directories) {
+            QDir().mkpath(path);
+            qputenv(name, QFile::encodeName(path));
+        }
+        // The socket's access control rests on its directory being private.
+        QFile::setPermissions(files.filePath(QStringLiteral("run")),
+                              QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+    }
+#endif
 #ifndef Q_OS_LINUX
     // On Linux QSettings already writes an INI file under XDG_CONFIG_HOME,
     // beside everything else the application keeps per account. Windows stores
