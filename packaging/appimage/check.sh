@@ -14,7 +14,9 @@
 set -euo pipefail
 
 appimage="$(readlink -f "$1")"
-max_glibc="2.35"
+# The aarch64 image is built on Ubuntu 24.04, because Qt's arm64 binaries
+# need glibc 2.38; appimage.yml raises the limit for it.
+max_glibc="${MAX_GLIBC:-2.35}"
 work="$(mktemp -d)"
 app_pid=""
 cleanup() {
@@ -31,7 +33,7 @@ need="$(find squashfs-root -type f -exec objdump -T {} + 2>/dev/null \
   | grep '\*UND\*' | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sed 's/^GLIBC_//' | sort -uV | tail -n 1 || true)"
 echo "newest glibc the AppImage needs: ${need:-none} (allowed: ${max_glibc})"
 if [[ -n "${need}" && "$(printf '%s\n%s\n' "${need}" "${max_glibc}" | sort -V | tail -n 1)" != "${max_glibc}" ]]; then
-  echo "error: the AppImage needs glibc ${need}, newer than Ubuntu 22.04's ${max_glibc}; build it on ubuntu-22.04" >&2
+  echo "error: the AppImage needs glibc ${need}, newer than the allowed ${max_glibc}; build it on an older Ubuntu" >&2
   exit 1
 fi
 
