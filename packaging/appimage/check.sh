@@ -41,6 +41,9 @@ for dir in config data cache state runtime; do mkdir -p "${work}/${dir}"; done
 chmod 700 "${work}/runtime"
 export XDG_CONFIG_HOME="${work}/config" XDG_DATA_HOME="${work}/data" XDG_CACHE_HOME="${work}/cache" \
        XDG_STATE_HOME="${work}/state" XDG_RUNTIME_DIR="${work}/runtime"
+# install-qt-action points these at the Qt it installed. Left set, the image
+# would load that Qt instead of its own and pass with libraries it lacks.
+unset LD_LIBRARY_PATH QT_PLUGIN_PATH QML2_IMPORT_PATH QML_IMPORT_PATH QT_ROOT_DIR
 firejail --quiet --noprofile --net=none --appimage "${appimage}" >"${work}/app.log" 2>&1 &
 app_pid=$!
 
