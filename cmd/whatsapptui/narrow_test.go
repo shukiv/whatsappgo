@@ -5,16 +5,24 @@ import (
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/shukiv/whatsappgo/internal/model"
+	"github.com/shukiv/whatsappgo/internal/rpc"
 )
 
 // narrowAlice is a 50-column window, as a phone's terminal is, with Alice's
 // conversation in the list and nothing open.
 func narrowAlice(t *testing.T) *app {
 	t.Helper()
+	current, _ := narrowAliceWith(t)
+	return current
+}
+
+func narrowAliceWith(t *testing.T) (*app, *fakeDaemon) {
+	t.Helper()
 	fake := newFakeDaemon().answer("messages.list", aliceMessages())
 	current := driveFake(t, fake, statusMsg(status{LoggedIn: true, State: "connected", UserJID: me}), aliceChat())
 	current.width = 50
-	return current
+	return current, fake
 }
 
 func listShown(current *app) bool { return strings.Contains(current.View(), "Search chats") }
@@ -109,5 +117,63 @@ func TestANarrowWindowStaysInsideItsWidth(t *testing.T) {
 				t.Fatalf("at %d columns the window was drawn %d rows tall, not %d", width, rows, current.height)
 			}
 		}
+	}
+}
+
+// The arrow takes the keys out of the message box. Left in it, they would
+// type into a conversation that is no longer on screen, and enter would send.
+func TestBackFromANarrowConversationLeavesTheMessageBox(t *testing.T) {
+	current, fake := narrowAliceWith(t)
+	current = pump(t, current, press("enter"))
+	if !current.composing {
+		t.Fatal("opening a chat should put the keys in the message box")
+	}
+	_ = current.View()
+	current = pump(t, current, click(0, 1+headNameRow))
+	if current.composing || !listShown(current) {
+		t.Fatalf("the arrow should leave the message box and show the list (composing %v):\n%s", current.composing, current.View())
+	}
+	fake.forget()
+	current = pump(t, current, press("h"), press("i"), press("enter"))
+	if sent := fake.calls("message.send"); len(sent) != 0 {
+		t.Fatalf("keys pressed on the list were sent to the hidden conversation: %v", sent)
+	}
+}
+
+// A message that arrives while a narrow window shows the list has not been
+// seen: no receipt goes out until the conversation is on screen again.
+func TestANarrowListHoldsBackReceipts(t *testing.T) {
+	current, fake := narrowAliceWith(t)
+	current = pump(t, current, press("enter"), press("esc"), press("esc"))
+	if !listShown(current) {
+		t.Fatalf("the list should be shown:\n%s", current.View())
+	}
+	fake.forget()
+	current = pump(t, current, eventMsg(rpc.Event{Event: "message.upsert", Data: model.Message{
+		ID: "m4", ChatJID: alice, SenderJID: alice, SenderName: "Alice Example",
+		Timestamp: noon + 180_000, Kind: "text", Body: "knocking",
+	}}))
+	if sent := fake.calls("chat.read"); len(sent) != 0 {
+		t.Fatalf("a receipt went out for a message behind the list: %v", sent)
+	}
+	current = pump(t, current, press("tab"))
+	if !chatShown(current) {
+		t.Fatalf("tab should show the conversation again:\n%s", current.View())
+	}
+	if sent := fake.calls("chat.read"); len(sent) == 0 {
+		t.Fatal("showing the conversation again sent no receipt for what had arrived")
+	}
+}
+
+// With nothing open, tab still shows the conversation's pane in a narrow
+// window, and its arrow still goes back.
+func TestTheNarrowEmptyPaneHasAWayBack(t *testing.T) {
+	current := pump(t, narrowAlice(t), press("tab"))
+	if !chatShown(current) || !strings.Contains(current.View(), "Nothing open") {
+		t.Fatalf("tab with nothing open should show the empty pane with its arrow:\n%s", current.View())
+	}
+	current = pump(t, current, click(0, 1+headNameRow))
+	if !listShown(current) {
+		t.Fatalf("the arrow on the empty pane should go back to the list:\n%s", current.View())
 	}
 }

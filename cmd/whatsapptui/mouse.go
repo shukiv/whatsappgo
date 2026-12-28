@@ -160,14 +160,24 @@ func (a *app) mouse(msg tea.MouseMsg) tea.Cmd {
 		}
 		return tea.Batch(left, a.openChat(a.chats[at]), a.enterComposer())
 	}
-	if !inPane || row >= len(a.hits) || a.open.JID == "" {
+	if !inPane || row >= len(a.hits) {
 		return nil
 	}
 	column := msg.X - listWidth - 1
-	switch shown := a.hits[row]; {
-	case shown.back && column <= squareWidth:
+	// Back to the list takes the keys out of the message box first, as tab
+	// does: left in it, they would type into a conversation no longer shown.
+	if a.hits[row].back && column <= squareWidth {
+		var left tea.Cmd
+		if a.composing {
+			left = a.leaveComposer()
+		}
 		a.focus = paneChats
+		return left
+	}
+	if a.open.JID == "" {
 		return nil
+	}
+	switch shown := a.hits[row]; {
 	case shown.head:
 		switch a.headButton(msg.X-listWidth-1, paneWidth) {
 		case "search":

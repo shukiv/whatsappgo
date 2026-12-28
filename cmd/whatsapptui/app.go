@@ -544,6 +544,10 @@ func (a *app) key(msg tea.KeyMsg) tea.Cmd {
 	case "tab":
 		if a.focus == paneChats {
 			a.focus = paneConversation
+			// A narrow window held the receipts back while it showed the list.
+			if a.narrow() {
+				return a.acknowledgeOpen()
+			}
 		} else {
 			a.focus = paneChats
 		}
