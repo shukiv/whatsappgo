@@ -1,5 +1,5 @@
 Name:           whatsappgo
-Version:        0.1.29
+Version:        0.1.30
 Release:        1%{?dist}
 Summary:        Low-memory native WhatsApp client for Linux
 License:        GPL-3.0-or-later
@@ -46,6 +46,9 @@ install -Dm644 packaging/metainfo/org.whatsappgo.Desktop.metainfo.xml %{buildroo
 %{_metainfodir}/org.whatsappgo.Desktop.metainfo.xml
 
 %changelog
+* Mon Dec 28 2026 WhatsAppGo Contributors <maintainers@whatsappgo.org> - 0.1.30-1
+- Build the AppImage on Ubuntu 22.04 so it starts there again
+
 * Sun Dec 27 2026 WhatsAppGo Contributors <maintainers@whatsappgo.org> - 0.1.29-1
 - Show who in a group read, received or played a message in Message info
 - Keep the last seen at the top of a conversation up to date
