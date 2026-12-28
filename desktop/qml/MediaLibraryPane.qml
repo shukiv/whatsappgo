@@ -775,11 +775,14 @@ ColumnLayout {
         }
         Label {
             anchors.horizontalCenter: parent.horizontalCenter
+            width: Math.min(implicitWidth, parent.width - 32)
             text: root.searchText.trim() !== "" || root.senderFilter !== "all"
                 ? qsTr("No loaded items match your search and filters.")
                 : qsTr("Photos, documents and links from every chat collect here.")
             color: Theme.textMuted
             font.pixelSize: 13
+            wrapMode: Text.Wrap
+            horizontalAlignment: Text.AlignHCenter
         }
     }
 

@@ -10,8 +10,8 @@ ApplicationWindow {
     id: window
     width: 1280
     height: 800
-    minimumWidth: 760
-    minimumHeight: 540
+    minimumWidth: 360
+    minimumHeight: 480
     visible: true
     title: qsTr("WhatsAppGo")
     color: Theme.surface
@@ -28,6 +28,12 @@ ApplicationWindow {
     palette.link: Theme.primary
 
     property string transientError: ""
+    // A phone or a portrait screen has room for one pane: the chat list, or
+    // the open conversation with a way back to the list. 760 was the
+    // narrowest the two panes were ever laid out for; below it the
+    // conversation is left too little room to type in.
+    readonly property bool narrow: width < 760
+    readonly property bool narrowConversation: narrow && activeSection === "chats" && Boolean(backend.selectedChat.jid)
     Binding {
         target: backend
         property: "conversationActive"
@@ -1158,6 +1164,7 @@ ApplicationWindow {
             objectName: "navigationRail"
             Layout.preferredWidth: 64
             Layout.fillHeight: true
+            visible: !window.narrowConversation
             color: Theme.navigation
 
             ColumnLayout {
@@ -1399,11 +1406,13 @@ ApplicationWindow {
 
         Rectangle {
             id: sidebar
-            Layout.preferredWidth: Math.max(360, Math.min(560, window.width * 0.40))
+            objectName: "chatSidebar"
+            Layout.preferredWidth: window.narrow ? -1 : Math.max(360, Math.min(560, window.width * 0.40))
+            Layout.fillWidth: window.narrow
             Layout.fillHeight: true
             color: Theme.surface
             border.color: Theme.border
-            visible: window.activeSection === "chats"
+            visible: window.activeSection === "chats" && !window.narrowConversation
 
             ColumnLayout {
                 anchors.fill: parent
@@ -1495,6 +1504,9 @@ ApplicationWindow {
 
                         ThemedToolButton {
                             objectName: "appSettingsButton"
+                            // A phone has no room for these two beside the
+                            // title; the main menu carries them there.
+                            visible: !window.narrow
                             Layout.preferredWidth: 40
                             Layout.preferredHeight: 40
                             iconSource: Qt.resolvedUrl("icons/settings.svg")
@@ -1509,6 +1521,7 @@ ApplicationWindow {
                         ThemedToolButton {
                             id: bugReportButton
                             objectName: "bugReportButton"
+                            visible: !window.narrow
                             Layout.preferredWidth: 40
                             Layout.preferredHeight: 40
                             iconSource: Qt.resolvedUrl("icons/bug.svg")
@@ -1565,6 +1578,22 @@ ApplicationWindow {
                                 parent: Overlay.overlay
                                 anchorItem: sidebarMenuButton
 
+                                WhatsAppMenuItem {
+                                    objectName: "appSettingsMenuItem"
+                                    visible: window.narrow
+                                    height: visible ? implicitHeight : 0
+                                    text: qsTr("WhatsAppGo settings")
+                                    iconSource: Qt.resolvedUrl("icons/settings.svg")
+                                    onClicked: { sidebarMenu.close(); appSettings.open() }
+                                }
+                                WhatsAppMenuItem {
+                                    objectName: "bugReportMenuItem"
+                                    visible: window.narrow
+                                    height: visible ? implicitHeight : 0
+                                    text: qsTr("Report a problem")
+                                    iconSource: Qt.resolvedUrl("icons/bug.svg")
+                                    onClicked: { sidebarMenu.close(); window.reportBug() }
+                                }
                                 WhatsAppMenuItem {
                                     objectName: "newGroupMenuItem"
                                     text: qsTr("New group")
@@ -1983,8 +2012,9 @@ ApplicationWindow {
             id: conversationPane
             Layout.fillWidth: true
             Layout.fillHeight: true
+            objectName: "conversationPane"
             color: backend.selectedChat.jid ? Theme.chatBackground : Theme.emptyBackground
-            visible: window.activeSection === "chats"
+            visible: window.activeSection === "chats" && (!window.narrow || Boolean(backend.selectedChat.jid))
 
             Image {
                 objectName: "chatBackgroundPattern"
@@ -2149,9 +2179,23 @@ ApplicationWindow {
 
                     RowLayout {
                         anchors.fill: parent
-                        anchors.leftMargin: 14
-                        anchors.rightMargin: 10
-                        spacing: 10
+                        anchors.leftMargin: window.narrow ? 4 : 14
+                        anchors.rightMargin: window.narrow ? 4 : 10
+                        spacing: window.narrow ? 4 : 10
+
+                        // The list is hidden behind a conversation in a narrow
+                        // window; this is the way back to it.
+                        ThemedToolButton {
+                            objectName: "conversationBackButton"
+                            visible: window.narrow
+                            Layout.preferredWidth: 44
+                            Layout.preferredHeight: 44
+                            iconSource: Qt.resolvedUrl("icons/back.svg")
+                            iconSize: 22
+                            Accessible.name: qsTr("Back to chats")
+                            onClicked: backend.closeChat()
+                            background: Rectangle { radius: 22; color: parent.down ? Theme.pressedRow : parent.hovered ? Theme.hoverRow : "transparent" }
+                        }
 
                         Button {
                             id: contactHeaderButton
@@ -2215,8 +2259,9 @@ ApplicationWindow {
                         }
 
                         ThemedToolButton {
-                            Layout.preferredWidth: 40
-                            Layout.preferredHeight: 40
+                            // A fingertip needs more room than a pointer.
+                            Layout.preferredWidth: window.narrow ? 44 : 40
+                            Layout.preferredHeight: window.narrow ? 44 : 40
                             iconSource: Qt.resolvedUrl("icons/search.svg")
                             iconSize: 20
                             Accessible.name: qsTr("Search message history")
@@ -2229,8 +2274,8 @@ ApplicationWindow {
                         ThemedToolButton {
                             id: conversationMenuButton
                             objectName: "conversationMenuButton"
-                            Layout.preferredWidth: 40
-                            Layout.preferredHeight: 40
+                            Layout.preferredWidth: window.narrow ? 44 : 40
+                            Layout.preferredHeight: window.narrow ? 44 : 40
                             iconSource: Qt.resolvedUrl("icons/menu.svg")
                             iconSize: 20
                             Accessible.name: qsTr("Conversation menu")
@@ -3502,6 +3547,7 @@ ApplicationWindow {
             visible: window.activeSection !== "chats" && window.activeSection !== "status"
                 && window.activeSection !== "media" && window.activeSection !== "profile"
             section: window.activeSection
+            narrow: window.narrow
             onCreateChannelRequested: newChannelDialog.open()
             onFollowChannelRequested: followChannelDialog.open()
             onCreateCommunityRequested: newCommunityDialog.open()
@@ -3519,8 +3565,9 @@ ApplicationWindow {
                 spellingError: composerText.spellError
                 objectName: "settingsPane"
                 Layout.minimumWidth: 0
-                Layout.preferredWidth: Math.min(parent.width, 460)
-                Layout.maximumWidth: Math.min(parent.width, 460)
+                Layout.preferredWidth: window.narrow ? -1 : Math.min(parent.width, 460)
+                Layout.maximumWidth: window.narrow ? Number.POSITIVE_INFINITY : Math.min(parent.width, 460)
+                Layout.fillWidth: window.narrow
                 Layout.fillHeight: true
                 onLogoutRequested: logoutDialog.open()
                 onSaveAccountFileRequested: saveAccountDialog.open()
@@ -3532,6 +3579,7 @@ ApplicationWindow {
             Rectangle {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
+                visible: !window.narrow
                 color: Theme.emptyBackground
                 clip: true
                 Rectangle { width: 1; height: parent.height; color: Theme.border }
@@ -3586,6 +3634,7 @@ ApplicationWindow {
             Layout.fillWidth: true
             Layout.fillHeight: true
             visible: window.activeSection === "status"
+            narrow: window.narrow
             groups: backend.statusUpdates
             ownName: backend.status.user_name || backend.profile
             onGroupRequested: index => {
@@ -3858,6 +3907,7 @@ ApplicationWindow {
             }
             if (window.chatSearchOpen) { window.chatSearchOpen = false; return }
             if (window.messageSelectionActive) { window.endMessageSelection(); return }
+            if (window.narrowConversation) { backend.closeChat(); return }
             if (window.chatSelectionActive) { window.endChatSelection(); return }
             if (window.newChatOpen) { window.newChatOpen = false; return }
             if (window.searching || searchField.text !== "") { window.clearChatSearch(); return }

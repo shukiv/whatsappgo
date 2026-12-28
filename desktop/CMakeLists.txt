@@ -715,6 +715,10 @@ if(BUILD_TESTING)
     add_test(NAME desktop-chat-row-menu COMMAND whatsappgo --chat-row-menu-test)
     add_test(NAME desktop-search-results COMMAND whatsappgo --search-results-test)
     add_test(NAME desktop-archived-list COMMAND whatsappgo --archived-list-test)
+    add_test(NAME desktop-narrow-layout COMMAND whatsappgo --narrow-layout-test)
+    # A stub daemon serves this one too, from a runtime directory of its own.
+    set_tests_properties(desktop-narrow-layout PROPERTIES TIMEOUT 60
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;XDG_RUNTIME_DIR=${WHATSAPPGO_TEST_RUNTIME_BASE}/nl;XDG_DATA_HOME=${CMAKE_CURRENT_BINARY_DIR}/narrow-layout-test/data;XDG_CACHE_HOME=${CMAKE_CURRENT_BINARY_DIR}/narrow-layout-test/cache;XDG_CONFIG_HOME=${CMAKE_CURRENT_BINARY_DIR}/narrow-layout-test/config")
     # Its own runtime directory, so the stub it serves is never a real daemon.
     set_tests_properties(desktop-archived-list PROPERTIES TIMEOUT 30
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;XDG_RUNTIME_DIR=${WHATSAPPGO_TEST_RUNTIME_BASE}/al;XDG_DATA_HOME=${CMAKE_CURRENT_BINARY_DIR}/archived-list-test/data;XDG_CACHE_HOME=${CMAKE_CURRENT_BINARY_DIR}/archived-list-test/cache;XDG_CONFIG_HOME=${CMAKE_CURRENT_BINARY_DIR}/archived-list-test/config")

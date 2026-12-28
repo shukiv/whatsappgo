@@ -181,6 +181,9 @@ ItemDelegate {
         else
             chosen(modelData.jid, displayTitle)
     }
+    // Holding a row opens its menu: a touch screen has no right button and no
+    // hover for the row's menu arrow. A row held this way is not opened.
+    onPressAndHold: root.openChatMenuAt(root, root.pressX, root.pressY)
 
     background: Rectangle {
         objectName: "chatRowBackground"
@@ -483,6 +486,9 @@ ItemDelegate {
     TapHandler {
         enabled: !root.selectionActive
         acceptedButtons: Qt.RightButton
+        // A finger has no buttons, so a touch passes any button filter: left
+        // alone, every tap on a row opened its menu as well as the chat.
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
         onTapped: (eventPoint, button) => root.openChatMenuAt(root, eventPoint.position.x, eventPoint.position.y)
     }
 

@@ -64,11 +64,15 @@ Item {
         width: Math.min(parent.width - 48, 520)
         spacing: 16
         Label {
-            Layout.alignment: Qt.AlignHCenter
+            // Wrapped, so on a phone the title does not widen the page past
+            // the screen.
+            Layout.fillWidth: true
             text: qsTr("Link your WhatsApp account")
             color: Theme.text
             font.pixelSize: 26
             font.weight: Font.DemiBold
+            wrapMode: Text.Wrap
+            horizontalAlignment: Text.AlignHCenter
         }
         Label {
             Layout.fillWidth: true
