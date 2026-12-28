@@ -599,6 +599,7 @@ func (d *Desktop) watchActions() {
 				}
 				d.mu.Unlock()
 				if owned {
+					log.Printf("notification %s: the portal reported action %s; opening its chat", id, signalAction(signal.Body))
 					d.launchChat(chatJID)
 				}
 				continue
@@ -620,10 +621,25 @@ func (d *Desktop) watchActions() {
 			}
 			d.mu.Unlock()
 			if owned && invoked {
+				// The window says why it came up; this says which click it was,
+				// for a desktop that reports one nobody made (GitHub #68).
+				log.Printf("notification %d: the desktop reported action %s; opening its chat", id, signalAction(signal.Body))
 				d.launchChat(chatJID)
 			}
 		}
 	}
+}
+
+// signalAction is the action key of an ActionInvoked signal, quoted, for the
+// log. Both the notification service and the portal send it second.
+func signalAction(body []any) string {
+	if len(body) < 2 {
+		return "(none)"
+	}
+	if action, ok := body[1].(string); ok {
+		return strconv.Quote(action)
+	}
+	return "(not a string)"
 }
 
 // signalIsTrusted reports whether a signal came from the bus name that owns
