@@ -62,9 +62,12 @@ jobs:
       # libwebp decodes animated stickers. Without it every AppImage this
       # workflow published told the reader they were unavailable, and the
       # build said so only in a warning nobody reads. firejail, xvfb, xdotool
-      # and x11-utils are for check.sh.
+      # and x11-utils are for check.sh. Qt Multimedia's GStreamer plugin goes
+      # into the image with the GStreamer libraries it links; the x86_64
+      # runner happens to have them, the arm64 one does not.
       - run: >-
           sudo apt-get update && sudo apt-get install -y ninja-build ${{ matrix.fuse }} libxcb-cursor0 libwebp-dev
+          libgstreamer1.0-0 libgstreamer-plugins-base1.0-0 libgstreamer-plugins-bad1.0-0
           qt6-xdgdesktopportal-platformtheme qt6-gtk-platformtheme firejail xvfb xdotool x11-utils
       - run: packaging/appimage/build.sh
       - name: The AppImage needs no newer glibc than its runner has and starts with no network
