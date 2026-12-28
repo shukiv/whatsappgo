@@ -25,7 +25,29 @@ jobs:
     # that one. v0.1.18, built on ubuntu-latest (26.04, glibc 2.43), would not
     # start on Debian 13; v0.1.29, built on 24.04, failed the catalog on 22.04
     # with "GLIBC_2.38 not found".
-    runs-on: ubuntu-22.04
+    #
+    # The aarch64 image is for Linux phones (GitHub issue #75) and other arm64
+    # machines. Qt's arm64 binaries, 6.8 and 6.9 alike, need glibc 2.38, so it
+    # is built on Ubuntu 24.04 and needs glibc 2.38: Debian 13 (Mobian),
+    # Ubuntu 24.04, Fedora, Arch and Manjaro run it; Debian 12 does not. The
+    # catalog tests only x86_64.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-22.04
+            max-glibc: '2.35'
+            fuse: libfuse2
+            # This runner has the GStreamer libraries already, and its
+            # libunwind blocks the -dev packages that would bring them.
+            gstreamer: ''
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+            max-glibc: '2.39'
+            fuse: libfuse2t64
+            gstreamer: libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libgstreamer-plugins-bad1.0-dev
+    runs-on: ${{ matrix.runner }}
     # The tag is the version the binaries call themselves. Without it they are
     # "dev" builds, which are never behind a release and never offer an update.
     env:
@@ -44,23 +66,30 @@ jobs:
       # libwebp decodes animated stickers. Without it every AppImage this
       # workflow published told the reader they were unavailable, and the
       # build said so only in a warning nobody reads. firejail, xvfb, xdotool
-      # and x11-utils are for check.sh.
+      # and x11-utils are for check.sh. Qt Multimedia's GStreamer plugin goes
+      # into the image with the GStreamer libraries it links, which the arm64
+      # runner lacks; its -dev packages are the simplest way to get them all.
       - run: >-
-          sudo apt-get update && sudo apt-get install -y ninja-build libfuse2 libxcb-cursor0 libwebp-dev
+          sudo apt-get update && sudo apt-get install -y ninja-build ${{ matrix.fuse }} libxcb-cursor0 libwebp-dev
+          ${{ matrix.gstreamer }}
           qt6-xdgdesktopportal-platformtheme qt6-gtk-platformtheme firejail xvfb xdotool x11-utils
       - run: packaging/appimage/build.sh
-      - name: The AppImage runs on Ubuntu 22.04 and starts with no network
-        run: xvfb-run -a -s '-screen 0 800x600x24' packaging/appimage/check.sh build/WhatsAppGo-x86_64.AppImage
+      - name: The AppImage needs no newer glibc than its runner has and starts with no network
+        run: xvfb-run -a -s '-screen 0 800x600x24' packaging/appimage/check.sh "build/WhatsAppGo-${ARCH}.AppImage"
+        env:
+          ARCH: ${{ matrix.arch }}
+          MAX_GLIBC: ${{ matrix.max-glibc }}
       # The .zsync is what AppImage managers such as Gear Lever look for: the
       # update information inside the AppImage names it in the latest release.
       - if: inputs.release != ''
-        run: gh release upload "${TAG}" build/WhatsAppGo-*.AppImage build/WhatsAppGo-*.AppImage.zsync --clobber
+        run: gh release upload "${TAG}" "build/WhatsAppGo-${ARCH}.AppImage" "build/WhatsAppGo-${ARCH}.AppImage.zsync" --clobber
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.release }}
+          ARCH: ${{ matrix.arch }}
       - if: inputs.release == ''
         uses: actions/upload-artifact@v4
         with:
-          name: WhatsAppGo-x86_64.AppImage
-          path: build/WhatsAppGo-x86_64.AppImage
+          name: WhatsAppGo-${{ matrix.arch }}.AppImage
+          path: build/WhatsAppGo-${{ matrix.arch }}.AppImage
           retention-days: 7
