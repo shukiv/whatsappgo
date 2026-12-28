@@ -28,7 +28,7 @@ jobs:
     #
     # The aarch64 image is for Linux phones (GitHub issue #75) and other arm64
     # machines. Qt's arm64 binaries, 6.8 and 6.9 alike, need glibc 2.38, so it
-    # is built on Ubuntu 24.04 and needs glibc 2.39: Debian 13 (Mobian),
+    # is built on Ubuntu 24.04 and needs glibc 2.38: Debian 13 (Mobian),
     # Ubuntu 24.04, Fedora, Arch and Manjaro run it; Debian 12 does not. The
     # catalog tests only x86_64.
     strategy:
