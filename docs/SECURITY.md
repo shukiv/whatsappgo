@@ -81,6 +81,14 @@ messages, or unlink the profile. Do not expose the socket to a network, and do
 not run untrusted programs under the logged-in account. See the
 [command-line and bot API](API.md) for the complete control surface.
 
+An AI assistant reaches the account through `whatsappmcp`. By default it is
+offered reading and messaging only, may use no file, and cannot export, unlink
+or link the account. Each further power is an opt-in flag in the assistant's MCP
+configuration (`--files-dir`, `--allow-changes`, `--allow-account-tools`,
+`--allow-any-path`, `--allow-all`); see
+[choosing what an assistant may do](API.md#choosing-what-an-assistant-may-do).
+Give it a folder of its own with `--files-dir` rather than `--allow-any-path`.
+
 Before reporting a vulnerability, avoid attaching device databases, QR payloads,
 pairing codes, message contents, or logs containing JIDs. Rotate the linked
 device from the official WhatsApp application if credentials may be exposed.
