@@ -39,7 +39,15 @@ adb exec-out screencap -p > "${out}/screen-60s.png"
 # format, a colour space on newer Android, then RGBA pixels.
 adb exec-out screencap > "${out}/screen-60s.raw"
 alive=0
-adb shell pidof "${package}" >/dev/null && alive=1
+# pidof over adb has come back empty twice while the app was on screen and
+# logcat recorded no death, so one miss is not taken as a crash.
+for _ in 1 2 3; do
+    if adb shell pidof "${package}" >/dev/null; then
+        alive=1
+        break
+    fi
+    sleep 2
+done
 
 adb logcat -d > "${out}/logcat.txt"
 # A native crash or a seccomp kill shows here, not as an exit status.
