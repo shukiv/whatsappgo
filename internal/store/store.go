@@ -203,6 +203,13 @@ CREATE TABLE IF NOT EXISTS metadata (
 	}
 	// Existing profiles predate chat filters and link previews. Keep migrations
 	// additive so their message history and device identity remain untouched.
+	// -1 marks a list stored before its kind was kept; see HasUntypedLabels.
+	if err := s.ensureColumn(ctx, "labels", "list_type", "INTEGER NOT NULL DEFAULT -1"); err != nil {
+		return err
+	}
+	if err := s.ensureColumn(ctx, "labels", "inactive", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
 	if err := s.ensureColumn(ctx, "chats", "disappearing_seconds", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
@@ -1452,9 +1459,10 @@ func (s *Store) UpsertLabel(ctx context.Context, label model.Label, deleted bool
 	if strings.TrimSpace(label.ID) == "" {
 		return errors.New("a label needs an id")
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO labels(id,name,color,deleted) VALUES(?,?,?,?)
-	 ON CONFLICT(id) DO UPDATE SET name=excluded.name,color=excluded.color,deleted=excluded.deleted`,
-		label.ID, label.Name, label.Color, deleted)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO labels(id,name,color,deleted,list_type,inactive) VALUES(?,?,?,?,?,?)
+	 ON CONFLICT(id) DO UPDATE SET name=excluded.name,color=excluded.color,deleted=excluded.deleted,
+	 list_type=excluded.list_type,inactive=excluded.inactive`,
+		label.ID, label.Name, label.Color, deleted, label.ListType, label.Inactive)
 	if err != nil || !deleted {
 		return err
 	}
@@ -1463,10 +1471,14 @@ func (s *Store) UpsertLabel(ctx context.Context, label model.Label, deleted bool
 }
 
 // ListLabels returns the live lists, oldest id first so the order is stable
-// between runs.
+// between runs. WhatsApp's built-in lists (Unread, Favorites, Groups,
+// Communities and the like) are left out: the default filters already are
+// those lists, and listing them again showed them twice, named in the phone's
+// language. Kinds 0, 4 and 5 are none, predefined and custom; -1 is unknown.
 func (s *Store) ListLabels(ctx context.Context) ([]model.Label, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id,name,color FROM labels WHERE deleted=0 ORDER BY CAST(id AS INTEGER),id`)
+		`SELECT id,name,color FROM labels WHERE deleted=0 AND inactive=0 AND list_type IN (-1,0,4,5)
+		 ORDER BY CAST(id AS INTEGER),id`)
 	if err != nil {
 		return nil, err
 	}
@@ -1480,6 +1492,14 @@ func (s *Store) ListLabels(ctx context.Context) ([]model.Label, error) {
 		labels = append(labels, l)
 	}
 	return labels, rows.Err()
+}
+
+// HasUntypedLabels reports a live list stored before its kind was kept. Only a
+// fresh copy of the lists from WhatsApp can say whether it is a built-in one.
+func (s *Store) HasUntypedLabels(ctx context.Context) (bool, error) {
+	var found bool
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM labels WHERE deleted=0 AND list_type=-1)`).Scan(&found)
+	return found, err
 }
 
 // SetChatLabeled adds or removes one chat from one list.

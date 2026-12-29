@@ -1725,3 +1725,87 @@ func TestPushNameHistorySyncNamesPlaceholderChats(t *testing.T) {
 		t.Fatalf("no chat.updated event, so the list would not refresh: %v", emitted)
 	}
 }
+
+func TestBuiltInListsAreNotListedNextToTheDefaultFilters(t *testing.T) {
+	st, err := localstore.OpenMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	c := &Client{store: st, subs: make(map[uint64]func(gateway.Event))}
+	edit := func(id, name string, kind waSyncAction.LabelEditAction_ListType, active *bool) {
+		c.handleAppState(&waEvents.AppState{
+			Index: []string{appstate.IndexLabelEdit, id},
+			SyncActionValue: &waSyncAction.SyncActionValue{LabelEditAction: &waSyncAction.LabelEditAction{
+				Name: proto.String(name), Type: kind.Enum(), IsActive: active,
+			}},
+		})
+	}
+	// A phone set to Spanish sends its built-in lists under Spanish names.
+	edit("1", "No leídos", waSyncAction.LabelEditAction_UNREAD, nil)
+	edit("2", "Favoritos", waSyncAction.LabelEditAction_FAVORITES, nil)
+	edit("3", "Grupos", waSyncAction.LabelEditAction_GROUPS, nil)
+	edit("4", "Comunidades", waSyncAction.LabelEditAction_COMMUNITY, nil)
+	edit("5", "Work", waSyncAction.LabelEditAction_CUSTOM, nil)
+	edit("6", "Old list", waSyncAction.LabelEditAction_NONE, nil)
+	edit("7", "Switched off", waSyncAction.LabelEditAction_CUSTOM, proto.Bool(false))
+	labels, err := st.ListLabels(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, label := range labels {
+		names = append(names, label.Name)
+	}
+	if fmt.Sprint(names) != "[Work Old list]" {
+		t.Fatalf("lists = %v, want only the account's own lists", names)
+	}
+	if untyped, err := st.HasUntypedLabels(context.Background()); err != nil || untyped {
+		t.Fatalf("lists that arrived with a kind count as untyped: %v %v", untyped, err)
+	}
+}
+
+func TestListsStoredBeforeTheirKindAreFetchedAgainOnce(t *testing.T) {
+	st, err := localstore.OpenMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	ctx := context.Background()
+	fetches := 0
+	c := &Client{store: st, subs: make(map[uint64]func(gateway.Event))}
+	c.fetchAppState = func(_ context.Context, name appstate.WAPatchName, full, _ bool) error {
+		fetches++
+		if name != appstate.WAPatchRegular || !full {
+			t.Fatalf("fetched %s (full %v), want a full copy of the regular collection", name, full)
+		}
+		// The fresh copy says what the stored list really is.
+		c.handleAppState(&waEvents.AppState{
+			Index: []string{appstate.IndexLabelEdit, "1"},
+			SyncActionValue: &waSyncAction.SyncActionValue{LabelEditAction: &waSyncAction.LabelEditAction{
+				Name: proto.String("No leídos"), Type: waSyncAction.LabelEditAction_UNREAD.Enum(),
+			}},
+		})
+		return nil
+	}
+	c.backfillLabelTypes()
+	if fetches != 0 {
+		t.Fatalf("a profile without stored lists fetched %d times", fetches)
+	}
+	// List 9 is not in the fresh copy, so it stays untyped; that must not
+	// make every connection fetch the collection again.
+	for _, id := range []string{"1", "9"} {
+		if err := st.UpsertLabel(ctx, model.Label{ID: id, Name: "List " + id, ListType: -1}, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c.backfillLabelTypes()
+	c.backfillLabelTypes()
+	if fetches != 1 {
+		t.Fatalf("fetches = %d, want exactly one", fetches)
+	}
+	labels, err := st.ListLabels(ctx)
+	if err != nil || len(labels) != 1 || labels[0].ID != "9" {
+		t.Fatalf("after the fresh copy lists = %v (%v), want the built-in one hidden and list 9 kept", labels, err)
+	}
+}

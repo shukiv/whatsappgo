@@ -300,7 +300,7 @@ func (c *Client) CreateLabel(ctx context.Context, name string, color int) (model
 	if err := c.sendAppStatePatch(ctx, appstate.BuildLabelEdit(id, name, int32(color), false)); err != nil {
 		return model.Label{}, err
 	}
-	label := model.Label{ID: id, Name: name, Color: color}
+	label := model.Label{ID: id, Name: name, Color: color, ListType: int(waSyncAction.LabelEditAction_CUSTOM)}
 	if err := c.store.UpsertLabel(ctx, label, false); err != nil {
 		return model.Label{}, err
 	}

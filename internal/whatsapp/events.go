@@ -74,6 +74,7 @@ func (c *Client) handleEvent(raw any) {
 			}
 			c.backfillCallLogs()
 			c.backfillChatSettings()
+			c.backfillLabelTypes()
 			c.catchUpAppState()
 			go c.backfillReactions()
 			// Older messages and their attachments are collected side by
@@ -244,6 +245,7 @@ const liveMediaTimeout = 5 * time.Minute
 var liveMediaSlots = make(chan struct{}, 4)
 
 const callLogBackfillMetadataKey = "call_logs_app_state_backfill_v1"
+const labelTypesBackfillMetadataKey = "label_types_app_state_backfill_v1"
 const reactionBackfillMetadataKey = "reactions_history_backfill_v1"
 
 // reactionBackfillChats is how many conversations are asked for their recent
@@ -315,6 +317,16 @@ func (c *Client) backfillCallLogs() {
 
 func (c *Client) backfillChatSettings() {
 	c.backfillAppState(appstate.WAPatchRegularLow, chatSettingsBackfillMetadataKey, "sync chat settings", "chat.updated")
+}
+
+// backfillLabelTypes fetches the lists again, once, where some were stored
+// before their kind was kept. Until then WhatsApp's built-in Unread, Favorites
+// and Groups lists showed up a second time next to the default filters.
+func (c *Client) backfillLabelTypes() {
+	if untyped, err := c.store.HasUntypedLabels(context.Background()); err != nil || !untyped {
+		return
+	}
+	c.backfillAppState(appstate.WAPatchRegular, labelTypesBackfillMetadataKey, "sync chat lists", "labels.updated")
 }
 
 func (c *Client) backfillAppState(name appstate.WAPatchName, metadataKey, label, doneEvent string) {
@@ -535,7 +547,10 @@ func (c *Client) handleAppState(evt *waEvents.AppState) {
 		if action == nil || len(evt.Index) < 2 {
 			return
 		}
-		label := model.Label{ID: evt.Index[1], Name: action.GetName(), Color: int(action.GetColor())}
+		label := model.Label{
+			ID: evt.Index[1], Name: action.GetName(), Color: int(action.GetColor()),
+			ListType: int(action.GetType()), Inactive: action.IsActive != nil && !action.GetIsActive(),
+		}
 		if err := c.store.UpsertLabel(context.Background(), label, action.GetDeleted()); err != nil {
 			c.emit(gateway.Event{Name: "daemon.error", Data: map[string]string{"message": "save chat list: " + err.Error()}})
 			return

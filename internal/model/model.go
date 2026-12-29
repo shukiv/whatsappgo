@@ -90,6 +90,12 @@ type Label struct {
 	ID    string `json:"id"`
 	Name  string `json:"name"`
 	Color int    `json:"color"`
+	// ListType is WhatsApp's kind of list (waSyncAction.LabelEditAction_ListType).
+	// Built-in lists such as Unread are already the default filters, so only
+	// plain, predefined and custom lists are listed as lists of their own.
+	ListType int `json:"-"`
+	// Inactive lists are switched off on the phone and hidden there too.
+	Inactive bool `json:"-"`
 }
 
 // MessageRevision is one version a message has had. The first revision a
