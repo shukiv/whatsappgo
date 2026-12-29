@@ -2222,6 +2222,42 @@ ApplicationWindow {
                                         backend.setChatMuted(backend.selectedChat.jid, !muted)
                                     }
                                 }
+                                // WhatsApp Web's order: the chat's own entries,
+                                // then, below a divider, the ones that end or
+                                // empty it. Web does not colour those red.
+                                WhatsAppMenuItem {
+                                    objectName: "conversationDisappearingItem"
+                                    text: qsTr("Disappearing messages")
+                                    iconSource: Qt.resolvedUrl("icons/mute.svg")
+                                    onClicked: { conversationMenu.close(); disappearingDialog.open() }
+                                }
+                                WhatsAppMenuItem {
+                                    objectName: "conversationFavoriteItem"
+                                    readonly property bool favorite: Boolean(backend.selectedChat.favorite)
+                                    text: favorite ? qsTr("Remove from Favorites") : qsTr("Add to Favorites")
+                                    iconSource: Qt.resolvedUrl("icons/heart.svg")
+                                    onClicked: {
+                                        conversationMenu.close()
+                                        backend.setChatFavorite(backend.selectedChat.jid, !favorite)
+                                    }
+                                }
+                                WhatsAppMenuItem {
+                                    objectName: "conversationAddToListItem"
+                                    text: qsTr("Add to list")
+                                    iconSource: Qt.resolvedUrl("icons/sort.svg")
+                                    onClicked: {
+                                        conversationMenu.close()
+                                        shortcutListsMenu.targetJid = String(backend.selectedChat.jid)
+                                        shortcutListsMenu.targetProfile = String(backend.profile)
+                                        shortcutListsMenu.open()
+                                    }
+                                }
+                                WhatsAppMenuItem {
+                                    objectName: "conversationExportItem"
+                                    text: qsTr("Export chat")
+                                    iconSource: Qt.resolvedUrl("icons/document.svg")
+                                    onClicked: { conversationMenu.close(); exportChatDialog.open() }
+                                }
                                 WhatsAppMenuItem {
                                     objectName: "conversationCloseItem"
                                     text: qsTr("Close chat")
@@ -2244,7 +2280,6 @@ ApplicationWindow {
                                     // when pressed.
                                     visible: !backend.selectedChat.is_group
                                     text: blocked ? qsTr("Unblock") : qsTr("Block")
-                                    destructive: !blocked
                                     iconSource: Qt.resolvedUrl("icons/block.svg")
                                     onClicked: {
                                         conversationMenu.close()
@@ -2252,38 +2287,14 @@ ApplicationWindow {
                                     }
                                 }
                                 WhatsAppMenuItem {
-                                    objectName: "conversationFavoriteItem"
-                                    readonly property bool favorite: Boolean(backend.selectedChat.favorite)
-                                    text: favorite ? qsTr("Remove from Favorites") : qsTr("Add to Favorites")
-                                    iconSource: Qt.resolvedUrl("icons/heart.svg")
-                                    onClicked: {
-                                        conversationMenu.close()
-                                        backend.setChatFavorite(backend.selectedChat.jid, !favorite)
-                                    }
-                                }
-                                WhatsAppMenuItem {
-                                    objectName: "conversationExportItem"
-                                    text: qsTr("Export chat")
-                                    iconSource: Qt.resolvedUrl("icons/document.svg")
-                                    onClicked: { conversationMenu.close(); exportChatDialog.open() }
-                                }
-                                WhatsAppMenuItem {
-                                    objectName: "conversationDisappearingItem"
-                                    text: qsTr("Disappearing messages")
-                                    iconSource: Qt.resolvedUrl("icons/mute.svg")
-                                    onClicked: { conversationMenu.close(); disappearingDialog.open() }
-                                }
-                                WhatsAppMenuItem {
                                     objectName: "conversationClearItem"
                                     text: qsTr("Clear chat")
-                                    destructive: true
                                     iconSource: Qt.resolvedUrl("icons/block.svg")
                                     onClicked: { conversationMenu.close(); conversationClearDialog.open() }
                                 }
                                 WhatsAppMenuItem {
                                     objectName: "conversationDeleteItem"
                                     text: qsTr("Delete chat")
-                                    destructive: true
                                     iconSource: Qt.resolvedUrl("icons/delete.svg")
                                     onClicked: { conversationMenu.close(); conversationDeleteDialog.open() }
                                 }

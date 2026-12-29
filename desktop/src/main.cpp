@@ -8064,6 +8064,37 @@ QtObject {
             if (root->findChild<QObject *>(name) == nullptr)
                 return WHATSAPPGO_TEST_FAILURE();
         }
+        // WhatsApp Web's chat menu: the chat's own entries, then below a
+        // divider the ones that end or empty it, none of them red.
+        if (auto *menu = root->findChild<QObject *>(QStringLiteral("conversationMenu"))) {
+            const QStringList webOrder{
+                QStringLiteral("conversationContactInfoItem"), QStringLiteral("conversationSearchItem"),
+                QStringLiteral("conversationSelectItem"), QStringLiteral("conversationMuteItem"),
+                QStringLiteral("conversationDisappearingItem"), QStringLiteral("conversationFavoriteItem"),
+                QStringLiteral("conversationAddToListItem"), QStringLiteral("conversationExportItem"),
+                QStringLiteral("conversationCloseItem"), QStringLiteral("conversationBlockItem"),
+                QStringLiteral("conversationClearItem"), QStringLiteral("conversationDeleteItem"),
+            };
+            QStringList shown;
+            for (auto *item : menu->findChildren<QQuickItem *>()) {
+                const auto name = item->objectName();
+                if (name.startsWith(QStringLiteral("conversation")) && name.endsWith(QStringLiteral("Item")))
+                    shown << name;
+            }
+            if (shown != webOrder) {
+                qInfo().noquote() << QStringLiteral("FAIL: chat menu order %1").arg(shown.join(QLatin1Char(',')));
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+            for (const auto &name : {QStringLiteral("conversationBlockItem"), QStringLiteral("conversationClearItem"),
+                                     QStringLiteral("conversationDeleteItem")}) {
+                if (menu->findChild<QObject *>(name)->property("destructive").toBool()) {
+                    qInfo().noquote() << QStringLiteral("FAIL: %1 is red; Web's is not").arg(name);
+                    return WHATSAPPGO_TEST_FAILURE();
+                }
+            }
+        } else {
+            return WHATSAPPGO_TEST_FAILURE();
+        }
         // The PWA rail runs on a 44 px pitch: a 10 px inset, 40 px actions and
         // 4 px gaps. Pinning the three values keeps the rhythm from drifting
         // back to the 46 px pitch that pushed every action out of alignment.
