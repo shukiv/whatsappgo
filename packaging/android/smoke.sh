@@ -15,10 +15,15 @@ adb wait-for-device
 # An x86_64 emulator runs the arm64 app only if it lists arm64-v8a here.
 echo "Device ABIs: $(adb shell getprop ro.product.cpu.abilist)"
 adb install -r "${apk}"
+# The first launch asks to post notifications, then to keep running while the
+# phone sleeps. Either dialog over the window would fail the check below.
+adb shell pm grant "${package}" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true
+adb shell dumpsys deviceidle whitelist "+${package}" >/dev/null 2>&1 || true
 # The daemon in the app logs only when asked; its "listening on" line is the check.
 adb shell setprop debug.whatsappgo.logs 1
+adb shell setprop debug.whatsappgo.notify_test 0
 adb logcat -c
-adb shell am start -W -n "${package}/org.qtproject.qt.android.bindings.QtActivity"
+adb shell am start -W -n "${package}/org.whatsappgo.app.WhatsAppGoActivity"
 
 listening=0
 for _ in $(seq 90); do
@@ -54,6 +59,39 @@ for _ in 1 2 3; do
     sleep 2
 done
 
+# The foreground service keeps the process, and so the connection that new
+# messages and their notifications come over, alive in the background.
+service=0
+if adb shell dumpsys activity services "${package}" | grep -q 'ConnectionService'; then
+    service=1
+fi
+
+# A notification from the daemon, posted through the app the way a new
+# message's is (cmd/whatsappd/android.go). None is posted while the app is on
+# screen, so it goes to the background first; opening it again clears it.
+test_key="|${package}|1|0@s.whatsapp.net|"
+adb shell input keyevent KEYCODE_HOME
+sleep 3
+adb shell setprop debug.whatsappgo.notify_test 1
+posted=0
+for _ in $(seq 20); do
+    if adb shell dumpsys notification --noredact | grep -qF "${test_key}"; then
+        posted=1
+        break
+    fi
+    sleep 1
+done
+adb shell setprop debug.whatsappgo.notify_test 0
+adb shell am start -W -n "${package}/org.whatsappgo.app.WhatsAppGoActivity" >/dev/null
+sleep 3
+cleared=0
+if ! adb shell dumpsys notification --noredact | grep -qF "${test_key}"; then
+    cleared=1
+fi
+if ! adb shell dumpsys activity services "${package}" | grep -q 'ConnectionService'; then
+    service=0
+fi
+
 adb logcat -d > "${out}/logcat.txt"
 # A native crash or a seccomp kill shows here, not as an exit status.
 grep -E 'Fatal signal|FATAL EXCEPTION|SYS_SECCOMP|Undefined instruction' "${out}/logcat.txt" || true
@@ -64,6 +102,18 @@ if [ "${listening}" -ne 1 ]; then
 fi
 if [ "${alive}" -ne 1 ]; then
     echo "The app is no longer running; see ${out}/logcat.txt" >&2
+    exit 1
+fi
+if [ "${service}" -ne 1 ]; then
+    echo "The connection service is not running, so nothing would notify in the background; see ${out}/logcat.txt" >&2
+    exit 1
+fi
+if [ "${posted}" -ne 1 ]; then
+    echo "The daemon's test notification never showed; see ${out}/logcat.txt" >&2
+    exit 1
+fi
+if [ "${cleared}" -ne 1 ]; then
+    echo "Opening the app did not clear its message notifications; see ${out}/logcat.txt" >&2
     exit 1
 fi
 # A window Qt never draws is one flat colour, and the app is still alive with
@@ -87,4 +137,4 @@ if len(colours) < 8:
     sys.exit("The window is blank: Qt drew nothing in it. See logcat.txt and screen-60s.png.")
 EOF
 grep 'whatsappd' "${out}/logcat.txt" | head -20
-echo "The daemon is listening, the app is still running and its window is drawn; the screens are in ${out}"
+echo "The daemon is listening, the app is still running, its window is drawn and it notifies; the screens are in ${out}"

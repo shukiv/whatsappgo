@@ -270,6 +270,33 @@ void followThemeWithSystemBars(QQuickWindow *window)
     QObject::connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, window, apply);
     apply();
 }
+
+extern "C" void WhatsAppGoSetNotificationHandler(void *handler);
+
+// The daemon's notifications, posted as Android's (Notifications.java). It is
+// called on one of the daemon's threads, mostly while the app is in the
+// background and Qt's event loop is stopped, so it goes straight to Java.
+static void postAndroidNotification(const char *chat, const char *title, const char *body, const char *icon,
+                                    int silent)
+{
+    const QJniObject context = QNativeInterface::QAndroidApplication::context();
+    QJniObject::callStaticMethod<void>(
+        "org/whatsappgo/app/Notifications", "post",
+        "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Z)V",
+        context.object(), QJniObject::fromString(QString::fromUtf8(chat)).object<jstring>(),
+        QJniObject::fromString(QString::fromUtf8(title)).object<jstring>(),
+        QJniObject::fromString(QString::fromUtf8(body)).object<jstring>(),
+        QJniObject::fromString(QString::fromUtf8(icon)).object<jstring>(), jboolean(silent != 0));
+}
+
+// The chat a tapped notification opened the app for, once; otherwise empty.
+static QString takeNotifiedChat()
+{
+    const QJniObject context = QNativeInterface::QAndroidApplication::context();
+    return QJniObject::callStaticObjectMethod("org/whatsappgo/app/Notifications", "takeChat",
+                                              "(Landroid/content/Context;)Ljava/lang/String;", context.object())
+        .toString();
+}
 #endif
 
 
@@ -1274,7 +1301,16 @@ int main(int argc, char *argv[])
         });
     }
 
-    RpcClient backend(initialProfile, parser.value(chatOption));
+#ifdef Q_OS_ANDROID
+    // Registered before any daemon starts, so none of its notifications is
+    // left to a window that cannot show them. A tap on one may be what
+    // started the app.
+    WhatsAppGoSetNotificationHandler(reinterpret_cast<void *>(&postAndroidNotification));
+    const auto startChat = takeNotifiedChat();
+#else
+    const auto startChat = parser.value(chatOption);
+#endif
+    RpcClient backend(initialProfile, startChat);
     // Destroyed immediately after the engine, which is the only moment the rows
     // the chat list leaves behind can be got rid of safely.
     //
@@ -1329,6 +1365,14 @@ int main(int argc, char *argv[])
         applicationWindow->installEventFilter(new AndroidCloseToBackground(applicationWindow));
         followThemeWithSystemBars(applicationWindow);
     }
+    // A tap on a notification while the app ran in the background.
+    QObject::connect(&app, &QGuiApplication::applicationStateChanged, &backend,
+                     [&backend](Qt::ApplicationState state) {
+                         if (state != Qt::ApplicationActive)
+                             return;
+                         if (const auto chat = takeNotifiedChat(); !chat.isEmpty())
+                             backend.openChat(chat, chat);
+                     });
     // Dates as the phone writes them, region preferences included.
     {
         const QJniObject format = QJniObject::callStaticObjectMethod(

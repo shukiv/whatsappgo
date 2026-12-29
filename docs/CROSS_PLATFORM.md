@@ -202,6 +202,19 @@ daemon. It is not in a release yet.
   and a copy restored on another phone is the same device twice, which
   WhatsApp unlinks. `packaging/android/package/AndroidManifest.xml` turns off
   backup and the transfer to a new phone.
+- **Notifications, and the connection in the background.** Go counts Android
+  as Linux, but there is no session bus to post a notification on, and the
+  window cannot post them: Qt stops its event loop while the app is in the
+  background. So `android.go` sets the daemon's notifier to one that calls a
+  function the app registers (`WhatsAppGoSetNotificationHandler`), which
+  posts through `Notifications.java` straight from the daemon's thread. It
+  posts nothing while the app is on screen, keeps one notification per chat,
+  opens the chat when tapped, and clears them all when the app is opened.
+  `ConnectionService.java` is a foreground service that does nothing but keep
+  the process, and the connection in it, from being frozen; it shows a
+  "Connection" notification that its channel can hide. The first launch asks
+  for the notification permission, the next one asks to be let off battery
+  optimisation, which keeps the connection open while the phone sleeps.
 - **No arguments.** Qt turns the `applicationArguments` extra of the intent that
   starts the app into its arguments, and any app can start it with one. So on
   Android `main.cpp` reads none: the desktop's options remove accounts and run
@@ -229,13 +242,18 @@ daemon. It is not in a release yet.
   with a key made for the run, and starts it on an x86_64 emulator, through
   Android's ARM translation, with `packaging/android/smoke.sh`. That checks the
   daemon inside the app says it is listening, the app stays up and something
-  is drawn in the middle of its window. It keeps the log and the
-  screenshots.
+  is drawn in the middle of its window. It then sends the app to the
+  background and has the daemon post a test notification
+  (`debug.whatsappgo.notify_test`), checks that it shows, and that opening the
+  app clears it while the connection service keeps running. It keeps the log
+  and the screenshots.
 
 Not done yet:
 
-- Notifications, and staying connected in the background (a foreground
-  service).
+- Staying connected after the app is swiped away from the recent apps. Qt
+  6.9's activity ends the process when it is destroyed (`System.exit` in
+  `QtActivityBase.onDestroy`), daemon and service with it, so notifications
+  stop until the app is opened again.
 - Release signing in CI. The key exists, but CI signs only with a key made for
   the run, so no APK for phones is published.
 - libwebp for Android, so animated stickers show a still frame.

@@ -131,6 +131,23 @@ service, so a server that is refusing everything may refuse the replacement too.
 Without a tray there is no second chance either, and the message is then only
 visible in the application.
 
+## Android notifications
+
+On Android the daemon's notifications are posted as the phone's own, with the
+same text a desktop one has: the sender's name and, when previews are enabled,
+the message. They use Android's default visibility, so a lock screen set to
+hide sensitive content shows only that a message came. A notification carries
+the chat's address so a tap opens it. The activity it opens is exported, as
+every launcher activity is, so any app can start it with that extra; the app
+takes it only when it is a chat address, and does no more with it than a tap
+on that chat's row would.
+
+The app asks for four permissions for this: to post notifications, to run a
+foreground service and its "special use" type (it keeps the connection open in
+the background and does nothing else), and to ask to be let off battery
+optimisation. Each is asked once; refusing any leaves the app working, with
+fewer or later notifications.
+
 ## Local spelling and photo preparation
 
 Optional composer spell checking sends words only to the installed local
