@@ -114,7 +114,7 @@ Popup {
             clampToParent()
     }
 
-    function focusMenuAction(edge, step) {
+    function focusMenuAction(edge, step, reason) {
         const actions = []
         for (let child of menuColumn.children) {
             if (child instanceof T.AbstractButton && child.visible && child.enabled)
@@ -125,14 +125,17 @@ Popup {
         let index = edge < 0 ? actions.length - 1 : 0
         if (step !== 0) {
             for (let i = 0; i < actions.length; ++i) {
-                if (actions[i].activeFocus) {
+                // Focus taken when the menu opened shows nothing, so the first
+                // arrow press shows the first (or last) item rather than
+                // moving past it.
+                if (actions[i].activeFocus && actions[i].visualFocus) {
                     index = (i + step + actions.length) % actions.length
                     break
                 }
             }
         }
         const action = actions[index]
-        action.forceActiveFocus(Qt.TabFocusReason)
+        action.forceActiveFocus(reason === undefined ? Qt.TabFocusReason : reason)
         if (action.y < menuViewport.contentY)
             menuViewport.contentY = action.y
         else if (action.y + action.height > menuViewport.contentY + menuViewport.height)
@@ -145,9 +148,11 @@ Popup {
         target: root
         function onOpened() {
             menuViewport.contentY = 0
-            // A finger has no use for the keyboard focus ring; arrow keys still find the first item.
+            // The first item takes the focus so arrow keys start there, without
+            // the ring: WhatsApp Web shows none on a menu just opened. A finger
+            // has no use for the focus at all.
             if (Qt.platform.os !== "android" && Qt.platform.os !== "ios")
-                root.focusMenuAction(0, 0)
+                root.focusMenuAction(0, 0, Qt.PopupFocusReason)
         }
     }
     Connections {

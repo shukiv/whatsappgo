@@ -7932,6 +7932,7 @@ QtObject {
             QStringLiteral("newGroupNameField"),
             QStringLiteral("newGroupCreateAction"),
             QStringLiteral("markAllReadMenuItem"),
+            QStringLiteral("newChatPane"),
             QStringLiteral("fileDropArea"),
             QStringLiteral("fileDropOverlay"),
             QStringLiteral("dropSendDialog"),
@@ -7986,6 +7987,7 @@ QtObject {
             QStringLiteral("appSettingsButton"), QStringLiteral("bugReportButton"),
             QStringLiteral("appSettingsMenuItem"), QStringLiteral("bugReportMenuItem"),
             QStringLiteral("saveAccountFileMenuItem"), QStringLiteral("appearanceMenu"),
+            QStringLiteral("joinGroupMenuItem"),
         };
         for (const auto &name : movedToSettings) {
             if (root->findChild<QObject *>(name) != nullptr) {

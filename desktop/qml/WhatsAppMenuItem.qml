@@ -36,10 +36,12 @@ ItemDelegate {
     Accessible.checked: checkable && checked
 
     background: Rectangle {
-        color: root.down ? Theme.pressedRow : root.hovered || root.activeFocus ? Theme.hoverRow : "transparent"
+        // visualFocus, not activeFocus: a menu gives its first item the focus
+        // when it opens, and only arrow keys and Tab should show it.
+        color: root.down ? Theme.pressedRow : root.hovered || root.visualFocus ? Theme.hoverRow : "transparent"
         radius: 5
-        border.color: root.activeFocus ? Theme.primary : "transparent"
-        border.width: root.activeFocus ? 2 : 0
+        border.color: root.visualFocus ? Theme.primary : "transparent"
+        border.width: root.visualFocus ? 2 : 0
     }
 
     contentItem: RowLayout {

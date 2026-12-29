@@ -1541,8 +1541,9 @@ ApplicationWindow {
                                 anchorItem: sidebarMenuButton
 
                                 // WhatsApp Web's order: New group, Starred messages,
-                                // Select chats, then Log out. WhatsAppGo's own
-                                // controls live in Settings > WhatsAppGo.
+                                // Select chats, Mark all as read, then Log out. WhatsAppGo's own
+                                // controls live in Settings > WhatsAppGo, and Join
+                                // group with link is in New chat.
                                 WhatsAppMenuItem {
                                     objectName: "newGroupMenuItem"
                                     text: qsTr("New group")
@@ -1561,20 +1562,14 @@ ApplicationWindow {
                                     iconSource: Qt.resolvedUrl("icons/copy.svg")
                                     onClicked: { sidebarMenu.close(); window.beginChatSelection() }
                                 }
+                                // Web offers it only while something is unread.
                                 WhatsAppMenuItem {
                                     objectName: "markAllReadMenuItem"
+                                    visible: window.totalUnreadCount > 0
+                                    height: visible ? implicitHeight : 0
                                     text: qsTr("Mark all as read")
                                     iconSource: Qt.resolvedUrl("icons/chats.svg")
                                     onClicked: { sidebarMenu.close(); backend.markAllChatsRead() }
-                                }
-                                WhatsAppMenuItem {
-                                    objectName: "joinGroupMenuItem"
-                                    text: qsTr("Join group with link")
-                                    iconSource: Qt.resolvedUrl("icons/link.svg")
-                                    onClicked: {
-                                        sidebarMenu.close()
-                                        joinGroupDialog.open()
-                                    }
                                 }
                                 // The rail has the media library; the bottom tab bar does not.
                                 WhatsAppMenuItem {
@@ -1594,7 +1589,7 @@ ApplicationWindow {
                                     objectName: "logoutMenuItem"
                                     text: qsTr("Log out")
                                     iconSource: Qt.resolvedUrl("icons/logout.svg")
-                                    destructive: true
+                                    // Plain here, as on Web; red on the Settings page.
                                     onClicked: { sidebarMenu.close(); logoutDialog.open() }
                                 }
                             }
@@ -1898,6 +1893,7 @@ ApplicationWindow {
                 chats: backend.chats
                 onCloseRequested: window.newChatOpen = false
                 onGroupRequested: newGroupDialog.open()
+                onJoinRequested: joinGroupDialog.open()
                 onCommunityRequested: newCommunityDialog.open()
                 onChatSelected: (jid, title) => {
                     backend.openChat(jid, title)

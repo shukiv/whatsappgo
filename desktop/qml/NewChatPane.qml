@@ -11,6 +11,7 @@ Rectangle {
     signal chatSelected(string jid, string title)
     signal phoneRequested(string phone)
     signal groupRequested()
+    signal joinRequested()
     signal communityRequested()
     signal unavailableRequested(string feature)
 
@@ -148,7 +149,8 @@ Rectangle {
                     model: [
                         { title: qsTr("New group"), icon: "group-add.svg", action: "group" },
                         { title: qsTr("New contact"), icon: "user-add.svg", action: "contact" },
-                        { title: qsTr("New community"), icon: "communities.svg", action: "community" }
+                        { title: qsTr("New community"), icon: "communities.svg", action: "community" },
+                        { title: qsTr("Join group with link"), icon: "link.svg", action: "join" }
                     ]
 
                     ItemDelegate {
@@ -193,6 +195,8 @@ Rectangle {
                                 phoneField.forceActiveFocus()
                             } else if (modelData.action === "group") {
                                 root.groupRequested()
+                            } else if (modelData.action === "join") {
+                                root.joinRequested()
                             } else if (modelData.action === "community") {
                                 forceActiveFocus(Qt.MouseFocusReason)
                                 root.communityRequested()
