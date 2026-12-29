@@ -1,8 +1,12 @@
 package whatsapp
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"image"
+	"image/png"
+	"os"
 	"testing"
 	"time"
 
@@ -30,8 +34,8 @@ func post(id, text string, at time.Time) *types.NewsletterMessage {
 	}
 }
 
-// A followed channel used to open onto nothing: its posts are never delivered
-// to a linked device, so until they are asked for there is nothing to show.
+// A followed channel used to open onto nothing: only posts made after linking
+// arrive unasked, so the earlier ones have to be asked for.
 func TestAFollowedChannelOpensOntoItsPosts(t *testing.T) {
 	c := newConflictClient(t)
 	jid := channelJID(t)
@@ -299,5 +303,58 @@ func TestPostingRefusesAnythingButAChannel(t *testing.T) {
 	}
 	if _, err := c.PostToChannel(context.Background(), channelJID(t).String(), "  "); err == nil {
 		t.Fatal("posted an empty update")
+	}
+}
+
+// A channel's picture is fetched by the path its listing names, kept, and
+// fetched again only when WhatsApp names a different picture.
+func TestAChannelsPictureIsKeptUntilItChanges(t *testing.T) {
+	c := newConflictClient(t)
+	c.mediaDir = t.TempDir()
+	var picture bytes.Buffer
+	if err := png.Encode(&picture, image.NewRGBA(image.Rect(0, 0, 96, 96))); err != nil {
+		t.Fatal(err)
+	}
+	var asked []string
+	c.downloadPath = func(_ context.Context, path string) ([]byte, error) {
+		asked = append(asked, path)
+		return picture.Bytes(), nil
+	}
+	jid := channelJID(t)
+	first := c.channelPicture(context.Background(), jid, types.ProfilePictureInfo{ID: "1", DirectPath: "/v/one"})
+	if first == "" {
+		t.Fatal("no picture was kept")
+	}
+	if info, err := os.Stat(first); err != nil || info.Size() == 0 {
+		t.Fatalf("the kept picture %q cannot be read: %v", first, err)
+	}
+	if again := c.channelPicture(context.Background(), jid, types.ProfilePictureInfo{ID: "1", DirectPath: "/v/one"}); again != first {
+		t.Fatalf("the same picture came back as %q, not %q", again, first)
+	}
+	if len(asked) != 1 {
+		t.Fatalf("an unchanged picture was fetched %d times", len(asked))
+	}
+	if changed := c.channelPicture(context.Background(), jid, types.ProfilePictureInfo{ID: "2", DirectPath: "/v/two"}); changed == "" || len(asked) != 2 || asked[1] != "/v/two" {
+		t.Fatalf("a new picture was not fetched: %q after %v", changed, asked)
+	}
+	// No path, or one that is not WhatsApp's, is not asked for.
+	for _, path := range []string{"", "https://example.invalid/p.jpg"} {
+		if got := c.channelPicture(context.Background(), jid, types.ProfilePictureInfo{ID: "3", DirectPath: path}); got != "" {
+			t.Fatalf("path %q gave %q", path, got)
+		}
+	}
+	if len(asked) != 2 {
+		t.Fatalf("a bad path was fetched: %v", asked)
+	}
+	// What is not a picture, or is too big to open, is not kept.
+	var huge bytes.Buffer
+	if err := png.Encode(&huge, image.NewGray(image.Rect(0, 0, 2100, 2100))); err != nil {
+		t.Fatal(err)
+	}
+	for _, data := range [][]byte{[]byte("not a picture"), huge.Bytes()} {
+		c.downloadPath = func(context.Context, string) ([]byte, error) { return data, nil }
+		if got := c.channelPicture(context.Background(), jid, types.ProfilePictureInfo{ID: "4", DirectPath: "/v/four"}); got != "" {
+			t.Fatalf("a picture of %d bytes that cannot be shown was kept as %q", len(data), got)
+		}
 	}
 }

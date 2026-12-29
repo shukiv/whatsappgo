@@ -1156,6 +1156,10 @@ int main(int argc, char *argv[])
                             {QStringLiteral("description"), QStringLiteral("\u05D1\u05E8\u05D5\u05DB\u05D9\u05DD \u05D4\u05D1\u05D0\u05D9\u05DD \u05DC\u05E2\u05E8\u05D5\u05E5 \u05D7\u05D5\u05D1\u05D1\u05D9 \u05D4\u05D8\u05DB\u05E0\u05D5\u05DC\u05D5\u05D2\u05D9\u05D4 \u05D4\u05D2\u05D3\u05D5\u05DC \u05D1\u05D9\u05E9\u05E8\u05D0\u05DC \u05E2\u05DD \u05DB\u05DC \u05D4\u05D7\u05D3\u05E9\u05D5\u05EA")},
                             {QStringLiteral("subscriber_count"), 1200},
                             {QStringLiteral("muted"), false},
+                            // Its newest post, as long as the description.
+                            {QStringLiteral("last_message_preview"), QStringLiteral("\u05D4\u05D7\u05D3\u05E9\u05D5\u05EA \u05E9\u05DC \u05D4\u05E9\u05D1\u05D5\u05E2 \u05D1\u05E2\u05D5\u05DC\u05DD \u05D4\u05D8\u05DB\u05E0\u05D5\u05DC\u05D5\u05D2\u05D9\u05D4 \u05D5\u05D4\u05DE\u05D7\u05E9\u05D1\u05D9\u05DD \u05D4\u05E0\u05D9\u05D9\u05D3\u05D9\u05DD")},
+                            {QStringLiteral("last_message_at"), QDateTime::currentMSecsSinceEpoch()},
+                            {QStringLiteral("unread_count"), 3},
                         };
                         const QJsonObject response{{QStringLiteral("version"), 1},
                                                    {QStringLiteral("id"), request.value(QStringLiteral("id"))},
@@ -2346,7 +2350,8 @@ int main(int argc, char *argv[])
             return WHATSAPPGO_TEST_FAILURE();
         if (applicationWindow->property("activeSection").toString() != QStringLiteral("chats"))
             return WHATSAPPGO_TEST_FAILURE();
-        // Posts are never delivered unasked. Opening the channel has to ask.
+        // Posts from before linking never arrive unasked. Opening the channel
+        // has to ask.
         if (channelPostRequests < 1)
             return WHATSAPPGO_TEST_FAILURE();
         auto *messages = applicationWindow->findChild<QObject *>(QStringLiteral("messageList"));
@@ -2656,6 +2661,21 @@ int main(int argc, char *argv[])
                 QStringLiteral("the channel text runs under the row's actions"));
         require(edgeOf(leaveButton) <= panelItem->width(),
                 QStringLiteral("the Leave button leaves the panel"));
+        // As in WhatsApp Web the row shows the newest post, not the
+        // description, with its time and the unread count, at a chat row's
+        // size.
+        auto *rowTime = findVisual(panelItem, QStringLiteral("channelRowTime"));
+        auto *unreadBadge = findVisual(panelItem, QStringLiteral("channelUnreadBadge"));
+        require(subtitle->property("plain").toString().startsWith(QStringLiteral("\u05D4\u05D7\u05D3\u05E9\u05D5\u05EA")),
+                QStringLiteral("the channel row shows ") + subtitle->property("plain").toString() + QStringLiteral(", not its newest post"));
+        require(rowTime && rowTime->isVisible() && rowTime->property("text").toString().contains(QLatin1Char(':')),
+                QStringLiteral("the channel row has no time for its newest post"));
+        require(unreadBadge && unreadBadge->isVisible() && edgeOf(unreadBadge) <= startOf(leaveButton),
+                QStringLiteral("the channel row has no unread badge before its actions"));
+        auto *row = title;
+        while (row && row->parentItem() && !row->inherits("QQuickItemDelegate"))
+            row = row->parentItem();
+        require(row && qFuzzyCompare(row->height(), 72.0), QStringLiteral("the channel row is not a chat row's 72 high"));
         // The fixture has to be too long to fit, or the checks above would pass
         // on text that never needed constraining. implicitWidth is the width
         // the label would take if nothing stopped it.
@@ -5829,6 +5849,22 @@ QtObject {
         auto *composer = qobject_cast<QQuickItem *>(mainRoot->findChild<QObject *>(QStringLiteral("messageComposer")));
         if (!composer || !applicationWindow)
             return WHATSAPPGO_TEST_FAILURE();
+        // The message box is WhatsApp Web's: a 52-high pill, round at 26, with
+        // round 40-pixel buttons and 15-pixel text 6 after the emoji button.
+        auto *pill = qobject_cast<QQuickItem *>(mainRoot->findChild<QObject *>(QStringLiteral("composerPill")));
+        auto *attach = qobject_cast<QQuickItem *>(mainRoot->findChild<QObject *>(QStringLiteral("attachmentButton")));
+        auto *emoji = qobject_cast<QQuickItem *>(mainRoot->findChild<QObject *>(QStringLiteral("emojiButton")));
+        if (!pill || !attach || !emoji)
+            return WHATSAPPGO_TEST_FAILURE();
+        require(qFuzzyCompare(pill->height(), 52.0) && qFuzzyCompare(pill->property("radius").toReal(), 26.0),
+                QStringLiteral("the message box is %1 high, radius %2, not 52 and 26")
+                    .arg(pill->height()).arg(pill->property("radius").toReal()));
+        require(qFuzzyCompare(attach->width(), 40.0) && qFuzzyCompare(emoji->width(), 40.0)
+                    && qFuzzyCompare(emoji->x(), attach->x() + 40.0),
+                QStringLiteral("the attach and emoji buttons are not 40 wide and side by side"));
+        require(qvariant_cast<QFont>(composer->property("font")).pixelSize() == 15
+                    && qFuzzyCompare(composer->property("leftPadding").toReal(), 6.0),
+                QStringLiteral("the message text is not 15 px, 6 after the emoji button"));
         bool enterSent = false;
         const auto sentObservation = QObject::connect(&backend, &RpcClient::textSendFinished, &app,
             [&enterSent](const QString &, const QString &, const QString &, const QString &, bool) { enterSent = true; });

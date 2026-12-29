@@ -33,6 +33,7 @@ import (
 	"go.mau.fi/whatsmeow/types"
 
 	"github.com/shukiv/whatsappgo/internal/gateway"
+	"github.com/shukiv/whatsappgo/internal/imagesafe"
 	"github.com/shukiv/whatsappgo/internal/linkpreview"
 	"github.com/shukiv/whatsappgo/internal/mediastore"
 	"github.com/shukiv/whatsappgo/internal/model"
@@ -110,6 +111,9 @@ type Client struct {
 	sendChannelPost         func(context.Context, types.JID, *waE2E.Message) (whatsmeow.SendResponse, error)
 	joinedGroups            func(context.Context) ([]*types.GroupInfo, error)
 	groupInfo               func(context.Context, types.JID) (*types.GroupInfo, error)
+	// downloadPath fetches a file WhatsApp names by its path alone, such as
+	// a channel's picture.
+	downloadPath func(context.Context, string) ([]byte, error)
 }
 
 func New(ctx context.Context, deviceDB, mediaDir string, st *store.Store, media *mediastore.Store, notifier notify.Notifier) (*Client, error) {
@@ -670,9 +674,66 @@ func (c *Client) ListChannels(ctx context.Context) ([]model.Channel, error) {
 			channel.Muted = item.ViewerMeta.Mute == types.NewsletterMuteOn
 			channel.Role = string(item.ViewerMeta.Role)
 		}
+		picture := item.ThreadMeta.Preview
+		if picture.DirectPath == "" && item.ThreadMeta.Picture != nil {
+			picture = *item.ThreadMeta.Picture
+		}
+		channel.AvatarPath = c.channelPicture(ctx, item.ID, picture)
 		result = append(result, channel)
 	}
 	return result, nil
+}
+
+// channelPicture keeps a channel's picture beside the contacts' and fetches
+// it again only when WhatsApp names a different one. The profile-picture
+// query that serves people has no answer for a channel; its listing carries
+// the picture's path instead. An empty answer leaves the letter avatar.
+func (c *Client) channelPicture(ctx context.Context, jid types.JID, picture types.ProfilePictureInfo) string {
+	if c.mediaDir == "" || !strings.HasPrefix(picture.DirectPath, "/") {
+		return ""
+	}
+	dir := filepath.Join(c.mediaDir, "avatars")
+	path := filepath.Join(dir, safeName(jid.String())+".jpg")
+	idPath := path + ".channel-id"
+	if known, err := os.ReadFile(idPath); err == nil && strings.TrimSpace(string(known)) == picture.ID {
+		if rounded, err := roundedAvatar(path); err == nil {
+			return rounded
+		}
+	}
+	download := c.downloadPath
+	if download == nil {
+		if c.wa == nil {
+			return ""
+		}
+		download = c.wa.DownloadMediaWithOnlyPath
+	}
+	data, err := download(ctx, picture.DirectPath)
+	if err != nil || len(data) == 0 || len(data) > 8*1024*1024 {
+		return ""
+	}
+	if imagesafe.EnsureDecodable(data, imagesafe.MaxThumbnailPixels) != nil {
+		return ""
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return ""
+	}
+	tmp, err := os.CreateTemp(dir, "avatar-*")
+	if err != nil {
+		return ""
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	_, writeErr := tmp.Write(data)
+	closeErr := tmp.Close()
+	if writeErr != nil || closeErr != nil || os.Chmod(tmpName, 0o600) != nil || os.Rename(tmpName, path) != nil {
+		return ""
+	}
+	_ = os.WriteFile(idPath, []byte(picture.ID+"\n"), 0o600)
+	rounded, err := roundedAvatar(path)
+	if err != nil {
+		return ""
+	}
+	return rounded
 }
 
 func (c *Client) ListCommunities(ctx context.Context) ([]model.Community, error) {

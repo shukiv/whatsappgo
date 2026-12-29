@@ -914,7 +914,22 @@ func (s *Service) handle(ctx context.Context, method string, raw json.RawMessage
 	case "calls.list":
 		return s.store.ListCallLogs(ctx, 200)
 	case "channels.list":
-		return s.gateway.ListChannels(ctx)
+		channels, err := s.gateway.ListChannels(ctx)
+		if err != nil {
+			return nil, err
+		}
+		// A followed channel's posts arrive like any message, so the row can
+		// show the newest one, when it came and how many are unread.
+		for i := range channels {
+			chat, err := s.store.GetChat(ctx, channels[i].JID)
+			if err != nil {
+				continue
+			}
+			channels[i].LastMessageAt = chat.LastMessageAt
+			channels[i].LastMessagePreview = chat.LastMessagePreview
+			channels[i].UnreadCount = chat.UnreadCount
+		}
+		return channels, nil
 	case "channel.messages":
 		var p struct {
 			JID   string `json:"jid"`

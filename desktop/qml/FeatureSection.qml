@@ -228,22 +228,25 @@ RowLayout {
                 delegate: ItemDelegate {
                     required property var modelData
                     width: ListView.view.width
-                    height: 84
+                    // A channel's row is a chat row, as in WhatsApp Web.
+                    readonly property bool channelRow: root.section === "channels"
+                    height: channelRow ? 72 : 84
                     leftPadding: 16
                     rightPadding: 16
                     background: Rectangle { color: parent.hovered ? Theme.hoverRow : Theme.surface }
                     contentItem: RowLayout {
                         spacing: 12
                         Avatar {
-                            Layout.preferredWidth: 56
-                            Layout.preferredHeight: 56
-                            diameter: 56
+                            Layout.preferredWidth: diameter
+                            Layout.preferredHeight: diameter
+                            diameter: root.section === "channels" ? 48 : 56
                             title: {
                                 if (root.section === "status") return modelData.sender_name || root.jidLabel(modelData.sender_jid)
 								if (root.section === "calls") return modelData.peer_name || root.jidLabel(modelData.peer_jid)
                                 return modelData.name || "?"
                             }
-						source: root.section === "calls" ? Theme.fileUrl(modelData.peer_avatar_path) : ""
+						source: root.section === "calls" ? Theme.fileUrl(modelData.peer_avatar_path)
+							: root.section === "channels" ? Theme.fileUrl(modelData.avatar_path) : ""
                         }
                         ColumnLayout {
                             Layout.fillWidth: true
@@ -267,7 +270,7 @@ RowLayout {
                                 }
                                 color: Theme.text
                                 font.pixelSize: 16
-                                font.weight: Font.Medium
+                                font.weight: root.section === "channels" ? Font.Normal : Font.Medium
                                 elide: Text.ElideRight
                             }
                             Label {
@@ -280,7 +283,10 @@ RowLayout {
                                         : root.section === "calls"
                                             ? root.callSummary(modelData)
                                             : root.section === "channels"
-                                                ? root.oneLine(modelData.description) || qsTr("%1 followers").arg(modelData.subscriber_count || 0)
+                                                // The newest post, as Web shows it; the description
+                                                // only while no post is kept here.
+                                                ? root.oneLine(modelData.last_message_preview) || root.oneLine(modelData.description)
+                                                    || qsTr("%1 followers").arg(modelData.subscriber_count || 0)
                                                 : root.oneLine(modelData.description) || qsTr("%1 participants").arg(modelData.participant_count || 0)
                                 text: Theme.plainTextEmoji ? plain : Theme.emojiRichText(plain)
                                 color: root.section === "calls" && modelData.incoming && modelData.result === "missed"
@@ -303,6 +309,40 @@ RowLayout {
                                   : RowTime.clock(new Date(modelData.timestamp || 0))
                             color: Theme.textMuted
                             font.pixelSize: 11
+                        }
+                        // When the newest post came and how many are unread,
+                        // drawn as a chat row draws them.
+                        ColumnLayout {
+                            visible: root.section === "channels" && Number(modelData.last_message_at || 0) > 0
+                            Layout.alignment: Qt.AlignTop | Qt.AlignRight
+                            Layout.topMargin: 2
+                            spacing: 6
+                            readonly property int unread: Number(modelData.unread_count || 0)
+                            Label {
+                                objectName: "channelRowTime"
+                                Layout.alignment: Qt.AlignRight
+                                text: RowTime.label(modelData.last_message_at)
+                                color: parent.unread > 0 ? Theme.primary : Theme.textMuted
+                                font.pixelSize: 12
+                                font.weight: parent.unread > 0 ? Font.DemiBold : Font.Normal
+                            }
+                            Rectangle {
+                                objectName: "channelUnreadBadge"
+                                visible: parent.unread > 0
+                                Layout.alignment: Qt.AlignRight
+                                Layout.preferredWidth: parent.unread > 99 ? 26 : 20
+                                Layout.preferredHeight: 20
+                                radius: height / 2
+                                color: Theme.primary
+                                Accessible.name: qsTr("%1 unread posts").arg(parent.unread)
+                                Label {
+                                    anchors.centerIn: parent
+                                    text: parent.parent.unread > 99 ? "99+" : parent.parent.unread
+                                    color: Theme.primaryText
+                                    font.pixelSize: 11
+                                    font.weight: Font.DemiBold
+                                }
+                            }
                         }
                         // A followed channel can be muted or left from its row,
                         // which is what the PWA offers on the channel itself.

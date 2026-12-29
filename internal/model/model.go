@@ -305,6 +305,13 @@ type Channel struct {
 	// Role is this account's part in the channel: owner, admin, subscriber or
 	// guest. Only an owner or an admin can post in it.
 	Role string `json:"role,omitempty"`
+	// AvatarPath is the channel's picture, kept on disk.
+	AvatarPath string `json:"avatar_path,omitempty"`
+	// The newest post kept here, when it came, and how many are unread, so
+	// the channel's row reads as a chat's does.
+	LastMessageAt      int64  `json:"last_message_at,omitempty"`
+	LastMessagePreview string `json:"last_message_preview,omitempty"`
+	UnreadCount        int    `json:"unread_count,omitempty"`
 }
 
 type Community struct {

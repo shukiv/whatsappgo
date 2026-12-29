@@ -2972,6 +2972,7 @@ ApplicationWindow {
                         }
 
                         Rectangle {
+                            objectName: "composerPill"
                             Layout.fillWidth: true
                             // The box grows with the message and then stops and
                             // scrolls. Sizing it to the text's unbounded height
