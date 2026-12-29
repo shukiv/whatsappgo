@@ -1123,7 +1123,8 @@ int main(int argc, char *argv[])
     int channelMessageSends = 0;
     int channelTypingReports = 0;
     if (searchResultsTest || composerDraftTest || messageScrollTest || bugReportTest
-            || channelPostsTest || channelRowTest || archivedListTest || videoDownloadTest || narrowLayoutTest) {
+            || channelPostsTest || channelRowTest || archivedListTest || videoDownloadTest || narrowLayoutTest
+            || menuPlacementTest) {
         const auto stubPath = RpcClient::socketPathForProfile(initialProfile);
 #ifndef Q_OS_WIN
         QDir().mkpath(QFileInfo(stubPath).absolutePath());
@@ -7900,6 +7901,29 @@ QtObject {
             require(menuY >= wantedTop - 1.0 && menuY <= wantedTop + 8.0,
                     QStringLiteral("%1 opens %2 px below its button")
                         .arg(QString::fromLatin1(placement.menu)).arg(menuY - wantedTop));
+            // Opened, the Chats menu shows no focus ring, as on Web; the arrow
+            // keys then show one, starting at the first item.
+            if (qstrcmp(placement.menu, "sidebarMenu") == 0) {
+                auto *window = button->window();
+                const auto ringOn = [menu](const char *name) {
+                    auto *item = menu->findChild<QQuickItem *>(QString::fromLatin1(name));
+                    return item != nullptr && item->property("visualFocus").toBool();
+                };
+                const auto press = [window](Qt::Key key) {
+                    QKeyEvent down(QEvent::KeyPress, key, Qt::NoModifier);
+                    QCoreApplication::sendEvent(window, &down);
+                    QKeyEvent up(QEvent::KeyRelease, key, Qt::NoModifier);
+                    QCoreApplication::sendEvent(window, &up);
+                    QCoreApplication::processEvents();
+                };
+                require(!ringOn("newGroupMenuItem"), QStringLiteral("the Chats menu opens with a focus ring"));
+                press(Qt::Key_Down);
+                require(ringOn("newGroupMenuItem"), QStringLiteral("the first Down does not show New group"));
+                press(Qt::Key_Down);
+                require(ringOn("starredMessagesMenuItem"), QStringLiteral("the second Down does not reach Starred messages"));
+                press(Qt::Key_Up);
+                require(ringOn("newGroupMenuItem"), QStringLiteral("Up does not go back to New group"));
+            }
             QMetaObject::invokeMethod(menu, "close");
             QCoreApplication::processEvents();
         }

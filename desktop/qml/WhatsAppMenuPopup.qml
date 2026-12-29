@@ -135,6 +135,10 @@ Popup {
             }
         }
         const action = actions[index]
+        // Focus an item already has is not taken again, so its reason - and
+        // with it the ring - would stay the one it opened with.
+        if (action.activeFocus && !action.visualFocus)
+            menuViewport.forceActiveFocus(Qt.OtherFocusReason)
         action.forceActiveFocus(reason === undefined ? Qt.TabFocusReason : reason)
         if (action.y < menuViewport.contentY)
             menuViewport.contentY = action.y
