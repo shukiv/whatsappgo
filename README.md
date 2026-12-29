@@ -328,7 +328,7 @@ Three ways in, all to the backend that is already running:
 | --- | --- |
 | `whatsappctl` | A command-line client that prints one JSON value per command |
 | the socket | Newline-delimited JSON on a Unix socket, for programs that cannot start a subprocess |
-| `whatsappmcp` | A Model Context Protocol server that turns every backend method into a tool |
+| `whatsappmcp` | A Model Context Protocol server that offers the backend's methods as tools, reading and messaging by default |
 
 A source build makes the programs in `bin/`:
 
@@ -402,7 +402,7 @@ bin/whatsappmcp --profile default
 
 `whatsappmcp` speaks JSON-RPC on standard input and output, so an assistant
 starts it as a subprocess. It asks the backend which methods it has and offers
-each one as a tool: `message.send` becomes `message_send`, and every tool that
+each one the owner has allowed as a tool: `message.send` becomes `message_send`, and every tool that
 changes the account is marked `[mutating]`. If no backend is listening for the
 profile, it starts one headless and stops it when the assistant closes the
 server.

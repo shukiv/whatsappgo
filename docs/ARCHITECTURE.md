@@ -408,8 +408,8 @@ does not start a daemon. `rpc.discover` provides the installed method and event
 catalogue. See [Command-line and bot API](API.md).
 
 `whatsappmcp` is the same client wearing another protocol: it serves the
-methods `rpc.discover` lists to a Model Context Protocol client, so it holds no
-catalogue of its own. Which of them it offers is the owner's choice, made with
+methods `rpc.discover` lists to a Model Context Protocol client: it takes the
+methods from the daemon, not from a list of its own. Which of them it offers is the owner's choice, made with
 flags in the assistant's configuration: reading and messaging by default, the
 rest opt-in, and files only from one chosen folder (`cmd/whatsappmcp/policy.go`).
 A method the daemon gains later is offered only with `--allow-all` until it is
