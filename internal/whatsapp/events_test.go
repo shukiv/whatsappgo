@@ -1672,3 +1672,56 @@ func (r *recordingNotifier) Notify(_ context.Context, message notify.Message) er
 }
 func (r *recordingNotifier) Presents() bool { return true }
 func (r *recordingNotifier) Close() error   { return nil }
+
+// A newly linked device is sent push names in a history sync of their own,
+// after the connect-time directory sync has already run.
+func TestPushNameHistorySyncNamesPlaceholderChats(t *testing.T) {
+	st, err := localstore.OpenMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	ctx := context.Background()
+	for _, chat := range []model.Chat{
+		{JID: "179452491378772@lid"},
+		{JID: "15551234567@s.whatsapp.net", Title: "15551234567"},
+		{JID: "1234@lid", Title: "Saved name"},
+	} {
+		if err := st.UpsertChat(ctx, chat); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := &Client{store: st, subs: make(map[uint64]func(gateway.Event))}
+	var emitted []string
+	c.Subscribe(func(event gateway.Event) { emitted = append(emitted, event.Name) })
+	c.handleHistorySync(&waEvents.HistorySync{Data: &waHistorySync.HistorySync{
+		SyncType: waHistorySync.HistorySync_PUSH_NAME.Enum(),
+		Pushnames: []*waHistorySync.Pushname{
+			{ID: proto.String("179452491378772@lid"), Pushname: proto.String("Bancolombia")},
+			{ID: proto.String("15551234567@s.whatsapp.net"), Pushname: proto.String(" Alice ")},
+			{ID: proto.String("1234@lid"), Pushname: proto.String("Weaker name")},
+			{ID: proto.String("120363000000000001@g.us"), Pushname: proto.String("Not a person")},
+			{ID: proto.String("not a jid"), Pushname: proto.String("Nobody")},
+		},
+	}})
+	for jid, want := range map[string]string{
+		"179452491378772@lid":        "Bancolombia",
+		"15551234567@s.whatsapp.net": "Alice",
+		"1234@lid":                   "Saved name",
+	} {
+		chat, err := st.GetChat(ctx, jid)
+		if err != nil || chat.Title != want {
+			t.Fatalf("%s: want title %q, got chat=%#v err=%v", jid, want, chat, err)
+		}
+	}
+	if _, err := st.GetChat(ctx, "120363000000000001@g.us"); err == nil {
+		t.Fatal("a push name created a group chat")
+	}
+	updated := false
+	for _, name := range emitted {
+		updated = updated || name == "chat.updated"
+	}
+	if !updated {
+		t.Fatalf("no chat.updated event, so the list would not refresh: %v", emitted)
+	}
+}

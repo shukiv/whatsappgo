@@ -174,6 +174,15 @@ func (c *Client) handleEvent(raw any) {
 		c.handleAppState(evt)
 	case *waEvents.AppStateSyncComplete:
 		c.handleAppStateSyncComplete(evt)
+	case *waEvents.Contact:
+		// A full sync ends in AppStateSyncComplete, which syncs them all.
+		if !evt.FromFullSync && c.wa != nil {
+			ctx := context.Background()
+			if info, err := c.wa.Store.Contacts.GetContact(ctx, evt.JID); err == nil {
+				c.syncContact(ctx, evt.JID.ToNonAD(), info)
+				c.emit(gateway.Event{Name: "chat.updated", Data: map[string]any{"jid": evt.JID.String()}})
+			}
+		}
 	case *waEvents.Pin:
 		if evt.Action != nil {
 			_ = c.store.UpdateChatPinnedAt(context.Background(), evt.JID.String(), evt.Action.GetPinned(), evt.Timestamp.UnixMilli())
@@ -492,6 +501,10 @@ func (c *Client) handleAppStateSyncComplete(evt *waEvents.AppStateSyncComplete) 
 	}
 	ctx := context.Background()
 	switch evt.Name {
+	case appstate.WAPatchCriticalUnblockLow:
+		// The address book. On a new link it arrives after the directory
+		// sync that ran at connect, so that sync named nobody.
+		go c.syncDirectory()
 	case appstate.WAPatchRegular:
 		_ = c.store.SetMetadata(ctx, callLogBackfillMetadataKey, time.Now().UTC().Format(time.RFC3339))
 		c.emit(gateway.Event{Name: "calls.synced"})
@@ -573,13 +586,7 @@ func (c *Client) syncDirectory() {
 				if (pass == 0) != (name != "") {
 					continue
 				}
-				var lid types.JID
-				if jid.Server == types.DefaultUserServer {
-					lid, _ = c.wa.Store.LIDs.GetLIDForPN(ctx, jid)
-				}
-				if err := syncDirectoryContactInfo(ctx, c.store, jid, lid, info); err != nil {
-					c.emit(gateway.Event{Name: "daemon.error", Data: map[string]string{"message": "merge contact history: " + err.Error()}})
-				}
+				c.syncContact(ctx, jid, info)
 			}
 		}
 	}
@@ -595,6 +602,38 @@ func (c *Client) syncDirectory() {
 		}
 	}
 	c.emit(gateway.Event{Name: "directory.synced"})
+}
+
+// syncContact applies one directory entry, under the LID when one is known.
+func (c *Client) syncContact(ctx context.Context, jid types.JID, info types.ContactInfo) {
+	var lid types.JID
+	if jid.Server == types.DefaultUserServer && c.wa != nil {
+		lid, _ = c.wa.Store.LIDs.GetLIDForPN(ctx, jid)
+	}
+	if err := syncDirectoryContactInfo(ctx, c.store, jid, lid, info); err != nil {
+		c.emit(gateway.Event{Name: "daemon.error", Data: map[string]string{"message": "merge contact history: " + err.Error()}})
+	}
+}
+
+// applyHistoryPushNames names placeholder chats from the push names a newly
+// linked device is sent. whatsmeow stores them in the background, so the
+// directory sync that ran when the device connected never saw them, and the
+// chats kept their "Contact · NNNN" names until the next start.
+func (c *Client) applyHistoryPushNames(names []*waHistorySync.Pushname) {
+	ctx := context.Background()
+	named := false
+	for _, entry := range names {
+		jid, err := types.ParseJID(entry.GetID())
+		name := strings.TrimSpace(entry.GetPushname())
+		if err != nil || name == "" || (jid.Server != types.DefaultUserServer && jid.Server != types.HiddenUserServer) {
+			continue
+		}
+		c.syncContact(ctx, jid.ToNonAD(), types.ContactInfo{PushName: name})
+		named = true
+	}
+	if named {
+		c.emit(gateway.Event{Name: "chat.updated"})
+	}
 }
 
 // linkChatIdentity keeps WhatsApp's two addresses for one person on a single
@@ -1042,6 +1081,9 @@ func (c *Client) handleReceipt(evt *waEvents.Receipt) {
 func (c *Client) handleHistorySync(evt *waEvents.HistorySync) {
 	if evt.Data == nil {
 		return
+	}
+	if evt.Data.GetSyncType() == waHistorySync.HistorySync_PUSH_NAME {
+		c.applyHistoryPushNames(evt.Data.GetPushnames())
 	}
 	// Only bootstrap, recent, and full syncs describe conversation settings.
 	// On-demand history pages carry messages without mute, pin, or archive
