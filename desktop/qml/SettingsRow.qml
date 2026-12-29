@@ -67,6 +67,8 @@ ItemDelegate {
         }
         Label {
             visible: root.trailingText !== ""
+            // Ending the row, it sits where a choice row's value does.
+            Layout.rightMargin: root.actionText === "" && !root.showChevron ? 22 : 0
             text: root.trailingText
             color: Theme.textMuted
             font.pixelSize: 14
@@ -96,7 +98,7 @@ ItemDelegate {
             }
         }
         Item {
-            visible: root.actionText === "" && !root.showChevron
+            visible: root.actionText === "" && !root.showChevron && root.trailingText === ""
             Layout.rightMargin: 22
             Layout.preferredWidth: 0
         }

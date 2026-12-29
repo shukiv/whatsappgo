@@ -247,6 +247,20 @@ void followThemeWithSystemBars(QQuickWindow *window)
 #endif
 
 
+// Java's date pattern letters (ICU's) in Qt's. They agree on d, M and quoted
+// text; a lone y is the full year in Java but not a Qt field, and L is a
+// stand-alone month. Anything without a day, month and year is refused.
+QString qtDateFormatFromJava(const QString &pattern)
+{
+    static const QRegularExpression loneYear(QStringLiteral("(?<!y)y(?!y)"));
+    auto format = pattern;
+    format.replace(QLatin1Char('L'), QLatin1Char('M'));
+    format.replace(loneYear, QStringLiteral("yyyy"));
+    if (!format.contains(QLatin1Char('d')) || !format.contains(QLatin1Char('M')) || !format.contains(QLatin1Char('y')))
+        return {};
+    return format;
+}
+
 // A Qt Quick Controls style is a QML module. Naming one that is not installed
 // does not fall back to anything: the style's own imports fail and the
 // application's root component never loads. setFallbackStyle only covers
@@ -1264,6 +1278,19 @@ int main(int argc, char *argv[])
     if (applicationWindow != nullptr) {
         applicationWindow->installEventFilter(new AndroidCloseToBackground(applicationWindow));
         followThemeWithSystemBars(applicationWindow);
+    }
+    // Dates as the phone writes them, region preferences included.
+    {
+        const QJniObject format = QJniObject::callStaticObjectMethod(
+            "java/text/DateFormat", "getDateInstance", "(I)Ljava/text/DateFormat;", jint(3) /* SHORT */);
+        const auto pattern = format.isValid()
+            ? qtDateFormatFromJava(format.callObjectMethod("toPattern", "()Ljava/lang/String;").toString())
+            : QString();
+        if (auto *rowTime = engine.singletonInstance<QObject *>(QStringLiteral("org.whatsappgo"), QStringLiteral("RowTime"));
+            rowTime && !pattern.isEmpty()) {
+            qInfo().noquote() << QStringLiteral("Short dates follow the phone: %1").arg(pattern);
+            rowTime->setProperty("shortDateFormat", pattern);
+        }
     }
     reshowAndroidKeyboard();
 #endif
@@ -3378,6 +3405,13 @@ QtObject {
                 // fixed moment so the answer does not depend on when the
                 // test runs.
                 function waitLabel(sendAt, now) { return RowTime.untilLabel(sendAt, now) }
+                // A day long gone, written with the phone's pattern when there is one.
+                function oldDay(format) {
+                    RowTime.shortDateFormat = format
+                    const shown = RowTime.daySeparator(new Date(2020, 10, 29).getTime())
+                    RowTime.shortDateFormat = ""
+                    return shown
+                }
             }
         )QML", QUrl(QStringLiteral("qrc:/schedule-send-test.qml")));
         std::unique_ptr<QObject> harness(component.create());
@@ -3433,6 +3467,24 @@ QtObject {
                                             .arg(wait.sendAt).arg(got).arg(QString::fromUtf8(wait.expected));
                 return WHATSAPPGO_TEST_FAILURE();
             }
+        }
+
+        // Dates follow the phone's own pattern on Android, where Qt's locale
+        // data has no entry for the phone's language and region.
+        for (const auto &[java, qt] : {std::pair{"d/MM/yy", "d/MM/yy"}, std::pair{"M/d/y", "M/d/yyyy"},
+                                       std::pair{"dd.MM.yyyy", "dd.MM.yyyy"}, std::pair{"d/LL/y", "d/MM/yyyy"},
+                                       std::pair{"HH:mm", ""}}) {
+            if (qtDateFormatFromJava(QString::fromLatin1(java)) != QString::fromLatin1(qt)) {
+                qWarning() << "Java date pattern" << java << "became" << qtDateFormatFromJava(QString::fromLatin1(java));
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+        }
+        QVariant oldDay;
+        if (!QMetaObject::invokeMethod(harness.get(), "oldDay", Q_RETURN_ARG(QVariant, oldDay),
+                                       Q_ARG(QVariant, QStringLiteral("d/MM/yy")))
+            || oldDay.toString() != QStringLiteral("29/11/20")) {
+            qWarning() << "a day separator with the phone's pattern reads" << oldDay;
+            return WHATSAPPGO_TEST_FAILURE();
         }
 
         // The dialog opens on an hour from now, to the minute.
@@ -4070,6 +4122,24 @@ QtObject {
         }));
         if (!accountChip)
             return WHATSAPPGO_TEST_FAILURE();
+        {
+            // An account nobody has named reads as its WhatsApp name, not "default".
+            std::unique_ptr<QObject> unnamed(accountComponent.createWithInitialProperties({
+                {QStringLiteral("profiles"), QStringList{QStringLiteral("default"), QStringLiteral("work")}},
+                {QStringLiteral("currentProfile"), QStringLiteral("default")},
+                {QStringLiteral("currentAccountName"), QStringLiteral("Ana")},
+            }));
+            QVariant current, other;
+            if (!unnamed
+                || !QMetaObject::invokeMethod(unnamed.get(), "displayName", Q_RETURN_ARG(QVariant, current),
+                                              Q_ARG(QVariant, QStringLiteral("default")))
+                || !QMetaObject::invokeMethod(unnamed.get(), "displayName", Q_RETURN_ARG(QVariant, other),
+                                              Q_ARG(QVariant, QStringLiteral("work")))
+                || current.toString() != QStringLiteral("Ana") || other.toString() != QStringLiteral("work")) {
+                qWarning() << "unnamed account shown as" << current << "and" << other;
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+        }
         QQuickWindow accountWindow;
         accountWindow.resize(640, 480);
         if (auto *accountItem = qobject_cast<QQuickItem *>(accountChip.get()))
@@ -6115,7 +6185,20 @@ QtObject {
         bar->setProperty("selectedFilter", QStringLiteral("groups"));
         const bool groupAccepted = accepts({{QStringLiteral("is_group"), true}})
             && !accepts({{QStringLiteral("is_group"), false}});
-        return all->property("text").toString() == QStringLiteral("All")
+        // The chevron's menu holds what the narrow row folded away, not the
+        // Unread and Favorites chips that are still on show.
+        bool menuRepeatsChips = false;
+        auto *filterMenu = bar->findChild<QObject *>(QStringLiteral("filterMenu"));
+        for (auto *object : filterMenu ? filterMenu->findChildren<QObject *>() : QList<QObject *>{}) {
+            const auto text = object->property("text").toString();
+            if (text.startsWith(QStringLiteral("Unread")) || text.startsWith(QStringLiteral("Favorite")))
+                menuRepeatsChips = true;
+        }
+        const bool menuHasGroups = bar->findChild<QObject *>(QStringLiteral("filterMenuGroups")) != nullptr;
+        if (menuRepeatsChips || !menuHasGroups)
+            qWarning("chat filter menu: repeats visible chips=%d, has Groups=%d", menuRepeatsChips, menuHasGroups);
+        return !menuRepeatsChips && menuHasGroups
+            && all->property("text").toString() == QStringLiteral("All")
                 && unread->property("text").toString() == QStringLiteral("Unread")
                 && favorites->property("text").toString() == QStringLiteral("Favorites")
                 && groups->property("text").toString() == QStringLiteral("Groups")

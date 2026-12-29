@@ -22,8 +22,17 @@ ThemedToolButton {
     signal removeRequested(string profile)
     signal renameRequested(string profile)
 
+    // The open account's WhatsApp name or number, for when nobody has named
+    // it here; otherwise the first account reads as "default".
+    property string currentAccountName: ""
+
     function displayName(profile) {
-        return String(displayNames[profile] || profile)
+        const saved = String(displayNames[profile] || "")
+        if (saved)
+            return saved
+        if (profile === currentProfile && currentAccountName)
+            return currentAccountName
+        return String(profile)
     }
 
     readonly property int totalUnread: {

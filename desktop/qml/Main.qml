@@ -1503,8 +1503,9 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             Layout.minimumWidth: 0
                             elide: Text.ElideRight
-                            text: qsTr("WhatsAppGo")
-                            color: Theme.primary
+                            // The archived list replaces the chats, so it is named the way a page is.
+                            text: window.showArchived ? qsTr("Archived") : qsTr("WhatsAppGo")
+                            color: window.showArchived ? Theme.text : Theme.primary
                             font.pixelSize: 18
                             font.weight: Font.Bold
                         }
@@ -1547,6 +1548,8 @@ ApplicationWindow {
                             Layout.preferredHeight: 40
                             profiles: backend.profiles
                             currentProfile: backend.profile
+                            currentAccountName: backend.status.user_name
+                                || (backend.status.user_jid ? "+" + String(backend.status.user_jid).split(/[:@]/)[0] : "")
                             displayNames: backend.profileDisplayNames
                             unreadCounts: backend.profileUnreadCounts
                             onSwitchRequested: profile => window.switchProfile(profile)
