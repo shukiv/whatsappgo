@@ -16,6 +16,11 @@ func method(name, summary string, mutating bool, params map[string]any) MethodDe
 	return MethodDescription{Name: name, Summary: summary, Mutating: mutating, Params: params}
 }
 
+// Methods is every method the daemon serves, as rpc.discover lists them.
+func Methods() []MethodDescription {
+	return append([]MethodDescription(nil), apiMethods...)
+}
+
 var apiMethods = []MethodDescription{
 	method("messages.on_date", "Find the first locally stored message within a calendar day", false, map[string]any{"chat_jid": "123@lid", "start": 1789084800000, "end": 1789171200000}),
 	method("poll.info", "Read locally received poll options and vote totals", false, map[string]any{"chat_jid": "123@g.us", "message_id": "ABC"}),

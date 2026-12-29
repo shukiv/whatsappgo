@@ -1,10 +1,12 @@
 // Command whatsappmcp exposes the daemon's RPC surface to Model Context
 // Protocol clients.
 //
-// It defines no tool list of its own. On the first listing it asks the daemon
-// what it serves through rpc.discover and turns each answer into a tool, so a
-// method added to the daemon is callable here without touching this file, and
-// one removed stops being offered.
+// On the first listing it asks the daemon what it serves through
+// rpc.discover and turns each answer into a tool, so a method removed from
+// the daemon stops being offered. Which of them an assistant is offered is
+// the owner's choice, made with flags when the assistant is configured to
+// start this server: by default reading the account and sending and
+// receiving messages, and nothing else (see policy.go).
 package main
 
 import (
@@ -59,11 +61,15 @@ type tool struct {
 }
 
 type server struct {
-	dial func(context.Context) (caller, error)
+	dial   func(context.Context) (caller, error)
+	policy policy
 
 	mu     sync.Mutex
 	tools  []tool
 	byTool map[string]string
+	// withheld are the tools the policy keeps from the assistant, each with
+	// the flag that would offer it, so a call to one says how to get it.
+	withheld map[string]string
 }
 
 func main() {
@@ -75,6 +81,11 @@ func main() {
 	noStart := flag.Bool("no-start", false, "never start a daemon; fail if none is listening")
 	timeout := flag.Duration("timeout", 30*time.Second, "RPC timeout for a single call")
 	showVersion := flag.Bool("version", false, "print version and exit")
+	allowChanges := flag.Bool("allow-changes", false, "also offer the tools that change the account beyond messaging: chats, groups, channels, contacts, profile, privacy, settings")
+	allowAccount := flag.Bool("allow-account-tools", false, "also offer exporting the account, unlinking it and linking it")
+	filesDir := flag.String("files-dir", "", "the one folder whose files tools may send or write; without it, no tool may use a file")
+	allowAnyPath := flag.Bool("allow-any-path", false, "let tools use any file, not only those in --files-dir")
+	allowAllTools := flag.Bool("allow-all", false, "offer every tool, including ones added to the daemon later, with any file")
 	flag.Parse()
 	if *showVersion {
 		fmt.Println(version)
@@ -101,8 +112,13 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	allowed, err := newPolicy(*allowChanges, *allowAccount, *allowAnyPath, *allowAllTools, *filesDir)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
 	launch := newLauncher(address, *profile, *daemon)
-	s := newServer(func(ctx context.Context) (caller, error) {
+	s := newServer(allowed, func(ctx context.Context) (caller, error) {
 		if *noStart {
 			client, err := dialOnce(ctx, address, *timeout)
 			if err != nil {
@@ -121,8 +137,8 @@ func main() {
 	}
 }
 
-func newServer(dial func(context.Context) (caller, error)) *server {
-	return &server{dial: dial, byTool: map[string]string{}}
+func newServer(allowed policy, dial func(context.Context) (caller, error)) *server {
+	return &server{dial: dial, policy: allowed, byTool: map[string]string{}, withheld: map[string]string{}}
 }
 
 // A message on the wire. A request carries an id and expects an answer; a
@@ -193,11 +209,7 @@ func (s *server) handle(ctx context.Context, line []byte, timeout time.Duration)
 			"protocolVersion": protocolVersion,
 			"capabilities":    map[string]any{"tools": map[string]any{}},
 			"serverInfo":      map[string]any{"name": "whatsappgo", "version": version},
-			"instructions": "Every tool is one WhatsApp RPC method, named with underscores where the " +
-				"method uses dots. Tools marked [mutating] change the account: they send, delete or " +
-				"reconfigure. Ask before calling one. If status_get reports logged_in false, the " +
-				"profile is not linked to an account yet: pair it with pairing_qr (scan the code on " +
-				"the phone) or pairing_phone (type the code on the phone), then pairing_wait.",
+			"instructions":    s.instructions(),
 		}, nil)
 	case "tools/list":
 		tools, err := s.listTools(ctx, timeout)
@@ -247,7 +259,13 @@ func (s *server) listTools(ctx context.Context, timeout time.Duration) ([]tool, 
 	}
 	tools := make([]tool, 0, len(discovery.Methods)+len(builtinTools))
 	byTool := make(map[string]string, len(discovery.Methods)+len(builtinTools))
+	withheld := map[string]string{}
 	for _, builtin := range builtinTools {
+		if offered, flagName := s.policy.offers(builtin.Name, true); !offered {
+			withheld[builtin.Name] = flagName
+			byTool[builtin.Name] = ""
+			continue
+		}
 		tools = append(tools, builtin)
 		byTool[builtin.Name] = ""
 	}
@@ -257,6 +275,10 @@ func (s *server) listTools(ctx context.Context, timeout time.Duration) ([]tool, 
 			continue
 		}
 		byTool[name] = described.Name
+		if offered, flagName := s.policy.offers(described.Name, false); !offered {
+			withheld[name] = flagName
+			continue
+		}
 		tools = append(tools, tool{
 			Name:        name,
 			Description: describe(described),
@@ -266,7 +288,7 @@ func (s *server) listTools(ctx context.Context, timeout time.Duration) ([]tool, 
 	}
 	sort.Slice(tools, func(i, j int) bool { return tools[i].Name < tools[j].Name })
 	s.mu.Lock()
-	s.tools, s.byTool = tools, byTool
+	s.tools, s.byTool, s.withheld = tools, byTool, withheld
 	s.mu.Unlock()
 	return tools, nil
 }
@@ -287,12 +309,23 @@ func (s *server) callTool(ctx context.Context, raw json.RawMessage, timeout time
 	}
 	s.mu.Lock()
 	method, known := s.byTool[params.Name]
+	flagName, withheld := s.withheld[params.Name]
 	s.mu.Unlock()
 	if !known {
 		return nil, fmt.Errorf("unknown tool %q", params.Name)
 	}
+	if withheld {
+		// Said to the assistant, which passes it on: only the owner can
+		// change how this server was started.
+		return textResult(fmt.Sprintf("%s is not enabled for this assistant. The account's owner can "+
+			"enable it by adding %s to the whatsappmcp command in the assistant's MCP configuration.",
+			params.Name, flagName), true), nil
+	}
 	if params.Arguments == nil {
 		params.Arguments = map[string]any{}
+	}
+	if err := s.policy.checkPaths(params.Arguments); err != nil {
+		return textResult(err.Error(), true), nil
 	}
 	// A built-in stands for no single method: it calls several, and waits on
 	// the events between them.
@@ -310,6 +343,22 @@ func (s *server) callTool(ctx context.Context, raw json.RawMessage, timeout time
 		return textResult(err.Error(), true), nil
 	}
 	return textResult(pretty(result), false), nil
+}
+
+// instructions tells the assistant what it has been given, so it does not
+// promise what this server will refuse.
+func (s *server) instructions() string {
+	text := "Every tool is one WhatsApp RPC method, named with underscores where the method uses " +
+		"dots. Tools marked [mutating] change the account: they send, delete or reconfigure. Ask " +
+		"before calling one. "
+	if offered, _ := s.policy.offers("pairing_qr", true); offered {
+		return text + "If status_get reports logged_in false, the profile is not linked to an account " +
+			"yet: pair it with pairing_qr (scan the code on the phone) or pairing_phone (type the code " +
+			"on the phone), then pairing_wait."
+	}
+	return text + "Only the tools the account's owner enabled are listed. If status_get reports " +
+		"logged_in false, the profile is not linked yet; linking needs --allow-account-tools on the " +
+		"whatsappmcp command, which only the owner can add."
 }
 
 func (s *server) call(ctx context.Context, method string, params any, timeout time.Duration) (json.RawMessage, error) {
