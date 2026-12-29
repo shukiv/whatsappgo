@@ -173,6 +173,10 @@ func (c *Client) handleEvent(raw any) {
 		go c.handleHistorySync(evt)
 	case *waEvents.AppState:
 		c.handleAppState(evt)
+	case *waEvents.LabelEdit:
+		c.handleLabelEdit(evt)
+	case *waEvents.LabelAssociationChat:
+		c.handleLabelAssociationChat(evt)
 	case *waEvents.AppStateSyncComplete:
 		c.handleAppStateSyncComplete(evt)
 	case *waEvents.Contact:
@@ -549,32 +553,6 @@ func (c *Client) handleAppState(evt *waEvents.AppState) {
 			return
 		}
 		c.emit(gateway.Event{Name: "call.upsert", Data: call})
-	case appstate.IndexLabelEdit:
-		action := evt.GetLabelEditAction()
-		if action == nil || len(evt.Index) < 2 {
-			return
-		}
-		label := model.Label{
-			ID: evt.Index[1], Name: action.GetName(), Color: int(action.GetColor()),
-			ListType: int(action.GetType()), Inactive: action.IsActive != nil && !action.GetIsActive(),
-		}
-		if err := c.store.UpsertLabel(context.Background(), label, action.GetDeleted()); err != nil {
-			c.emit(gateway.Event{Name: "daemon.error", Data: map[string]string{"message": "save chat list: " + err.Error()}})
-			return
-		}
-		c.emit(gateway.Event{Name: "labels.updated"})
-	case appstate.IndexLabelAssociationChat:
-		action := evt.GetLabelAssociationAction()
-		// The index carries which list and which chat; the action only says
-		// whether the chat is in it.
-		if action == nil || len(evt.Index) < 3 {
-			return
-		}
-		if err := c.store.SetChatLabeled(context.Background(), evt.Index[2], evt.Index[1], action.GetLabeled()); err != nil {
-			c.emit(gateway.Event{Name: "daemon.error", Data: map[string]string{"message": "save chat list membership: " + err.Error()}})
-			return
-		}
-		c.emit(gateway.Event{Name: "labels.updated"})
 	case appstate.IndexFavorites:
 		action := evt.GetFavoritesAction()
 		if action == nil {
@@ -592,6 +570,35 @@ func (c *Client) handleAppState(evt *waEvents.AppState) {
 		}
 		c.emit(gateway.Event{Name: "chat.updated"})
 	}
+}
+
+// handleLabelEdit saves a chat list made, changed or deleted on any device.
+func (c *Client) handleLabelEdit(evt *waEvents.LabelEdit) {
+	action := evt.Action
+	if action == nil || evt.LabelID == "" {
+		return
+	}
+	label := model.Label{
+		ID: evt.LabelID, Name: action.GetName(), Color: int(action.GetColor()),
+		ListType: int(action.GetType()), Inactive: action.IsActive != nil && !action.GetIsActive(),
+	}
+	if err := c.store.UpsertLabel(context.Background(), label, action.GetDeleted()); err != nil {
+		c.emit(gateway.Event{Name: "daemon.error", Data: map[string]string{"message": "save chat list: " + err.Error()}})
+		return
+	}
+	c.emit(gateway.Event{Name: "labels.updated"})
+}
+
+// handleLabelAssociationChat saves a chat put in or taken out of a list.
+func (c *Client) handleLabelAssociationChat(evt *waEvents.LabelAssociationChat) {
+	if evt.Action == nil || evt.JID.IsEmpty() || evt.LabelID == "" {
+		return
+	}
+	if err := c.store.SetChatLabeled(context.Background(), evt.JID.String(), evt.LabelID, evt.Action.GetLabeled()); err != nil {
+		c.emit(gateway.Event{Name: "daemon.error", Data: map[string]string{"message": "save chat list membership: " + err.Error()}})
+		return
+	}
+	c.emit(gateway.Event{Name: "labels.updated"})
 }
 
 func (c *Client) syncDirectory() {

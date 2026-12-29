@@ -1759,6 +1759,27 @@ func TestPushNameHistorySyncNamesPlaceholderChats(t *testing.T) {
 	}
 }
 
+// whatsmeow reports a chat put in or taken out of a list as its own event.
+func TestAChatPutInAListOnThePhoneIsInItHere(t *testing.T) {
+	st, err := localstore.OpenMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	ctx := context.Background()
+	c := &Client{store: st, subs: make(map[uint64]func(gateway.Event))}
+	jid := types.NewJID("123", types.DefaultUserServer)
+	c.handleEvent(&waEvents.LabelEdit{LabelID: "5", Action: &waSyncAction.LabelEditAction{Name: proto.String("Work")}})
+	c.handleEvent(&waEvents.LabelAssociationChat{JID: jid, LabelID: "5", Action: &waSyncAction.LabelAssociationAction{Labeled: proto.Bool(true)}})
+	if ids, err := st.ChatLabelIDs(ctx, jid.String()); err != nil || len(ids) != 1 || ids[0] != "5" {
+		t.Fatalf("after labelling, the chat is in %v (%v), want [5]", ids, err)
+	}
+	c.handleEvent(&waEvents.LabelAssociationChat{JID: jid, LabelID: "5", Action: &waSyncAction.LabelAssociationAction{Labeled: proto.Bool(false)}})
+	if ids, err := st.ChatLabelIDs(ctx, jid.String()); err != nil || len(ids) != 0 {
+		t.Fatalf("after unlabelling, the chat is in %v (%v), want none", ids, err)
+	}
+}
+
 func TestBuiltInListsAreNotListedNextToTheDefaultFilters(t *testing.T) {
 	st, err := localstore.OpenMemory()
 	if err != nil {
@@ -1767,12 +1788,9 @@ func TestBuiltInListsAreNotListedNextToTheDefaultFilters(t *testing.T) {
 	t.Cleanup(func() { _ = st.Close() })
 	c := &Client{store: st, subs: make(map[uint64]func(gateway.Event))}
 	edit := func(id, name string, kind waSyncAction.LabelEditAction_ListType, active *bool) {
-		c.handleAppState(&waEvents.AppState{
-			Index: []string{appstate.IndexLabelEdit, id},
-			SyncActionValue: &waSyncAction.SyncActionValue{LabelEditAction: &waSyncAction.LabelEditAction{
-				Name: proto.String(name), Type: kind.Enum(), IsActive: active,
-			}},
-		})
+		c.handleEvent(&waEvents.LabelEdit{LabelID: id, Action: &waSyncAction.LabelEditAction{
+			Name: proto.String(name), Type: kind.Enum(), IsActive: active,
+		}})
 	}
 	// A phone set to Spanish sends its built-in lists under Spanish names.
 	edit("1", "No leídos", waSyncAction.LabelEditAction_UNREAD, nil)
@@ -1813,12 +1831,9 @@ func TestListsStoredBeforeTheirKindAreFetchedAgainOnce(t *testing.T) {
 			t.Fatalf("fetched %s (full %v), want a full copy of the regular collection", name, full)
 		}
 		// The fresh copy says what the stored list really is.
-		c.handleAppState(&waEvents.AppState{
-			Index: []string{appstate.IndexLabelEdit, "1"},
-			SyncActionValue: &waSyncAction.SyncActionValue{LabelEditAction: &waSyncAction.LabelEditAction{
-				Name: proto.String("No leídos"), Type: waSyncAction.LabelEditAction_UNREAD.Enum(),
-			}},
-		})
+		c.handleEvent(&waEvents.LabelEdit{LabelID: "1", Action: &waSyncAction.LabelEditAction{
+			Name: proto.String("No leídos"), Type: waSyncAction.LabelEditAction_UNREAD.Enum(),
+		}})
 		return nil
 	}
 	c.backfillLabelTypes()
