@@ -72,6 +72,7 @@
 #ifdef Q_OS_ANDROID
 #include <QInputMethod>
 #include <QJniObject>
+#include <sys/system_properties.h>
 #include <QtCore/qcoreapplication_platform.h>
 #endif
 
@@ -144,10 +145,23 @@ void installResizeRepaintGuard(QQuickWindow *window)
 // the last window quits the app, daemon and all. An Android app goes to the
 // background instead and comes back where it was, as Qt does from 6.12. Main.qml
 // handles Back while there is somewhere to go back to inside the app.
+//
+// The keyboard takes the Back press that hides it, so Qt sees only the
+// release, finds it unhandled and closes the window: Back while typing left
+// the app. A close while the keyboard is up, or just after it went down, is
+// that release, and is dropped.
 class AndroidCloseToBackground : public QObject
 {
 public:
-    using QObject::QObject;
+    explicit AndroidCloseToBackground(QObject *parent)
+        : QObject(parent)
+    {
+        sinceKeyboardHidden.start();
+        connect(QGuiApplication::inputMethod(), &QInputMethod::visibleChanged, this, [this] {
+            if (!QGuiApplication::inputMethod()->isVisible())
+                sinceKeyboardHidden.restart();
+        });
+    }
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override
@@ -155,6 +169,8 @@ protected:
         if (event->type() != QEvent::Close)
             return QObject::eventFilter(watched, event);
         event->ignore();
+        if (QGuiApplication::inputMethod()->isVisible() || sinceKeyboardHidden.elapsed() < 600)
+            return true;
         QNativeInterface::QAndroidApplication::runOnAndroidMainThread([] {
             QJniObject activity = QNativeInterface::QAndroidApplication::context();
             activity.callMethod<jboolean>("moveTaskToBack", "(Z)Z", jboolean(true));
@@ -162,6 +178,9 @@ protected:
         });
         return true;
     }
+
+private:
+    QElapsedTimer sinceKeyboardHidden;
 };
 
 // Qt 6.9 shows the keyboard by asking Android for control of the keyboard's
@@ -389,6 +408,34 @@ int main(int argc, char *argv[])
 #ifndef Q_OS_ANDROID
     if (qEnvironmentVariableIsEmpty("QT_QUICK_BACKEND"))
         qputenv("QT_QUICK_BACKEND", QByteArrayLiteral("software"));
+#else
+    // Qt's threaded render loop kept drawing into a surface Android had taken
+    // away when the app went to the background: on a Pixel, about 150 errors
+    // ("A surface is no longer available", "BufferQueue has been abandoned",
+    // "eglSwapBuffers failed: 300d") each time. The basic loop draws on the
+    // main thread, which handles the surface going away before it draws again.
+    if (qEnvironmentVariableIsEmpty("QSG_RENDER_LOOP"))
+        qputenv("QSG_RENDER_LOOP", QByteArrayLiteral("basic"));
+    // Rendering is chased on phones we cannot run here. Only adb can set a
+    // debug. property, so this is for whoever holds the phone:
+    //   adb shell setprop debug.whatsappgo.render vulkan,nodf,threaded,info
+    // vulkan: Qt Quick on Vulkan instead of OpenGL ES; nodf: glyphs drawn as
+    // bitmaps, not distance fields; threaded: Qt's threaded render loop;
+    // info: the scene graph and RHI log to logcat.
+    {
+        char value[PROP_VALUE_MAX] = {};
+        const auto options = QByteArray(value, __system_property_get("debug.whatsappgo.render", value)).split(',');
+        if (options.contains("vulkan"))
+            qputenv("QSG_RHI_BACKEND", QByteArrayLiteral("vulkan"));
+        if (options.contains("nodf"))
+            qputenv("QML_DISABLE_DISTANCE_FIELD", QByteArrayLiteral("1"));
+        if (options.contains("threaded"))
+            qputenv("QSG_RENDER_LOOP", QByteArrayLiteral("threaded"));
+        if (options.contains("info")) {
+            qputenv("QSG_INFO", QByteArrayLiteral("1"));
+            qputenv("QT_LOGGING_RULES", QByteArrayLiteral("qt.scenegraph.*=true;qt.rhi.*=true"));
+        }
+    }
 #endif
 
     QApplication app(argc, argv);

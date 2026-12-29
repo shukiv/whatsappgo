@@ -146,7 +146,9 @@ ItemDelegate {
     padding: 0
     leftPadding: 12
     rightPadding: 12
-    hoverEnabled: true
+    // A touch on Android counts as a hover that never ends: the row kept its
+    // hover colour and its menu chevron after the finger had left.
+    hoverEnabled: Qt.platform.os !== "android" && Qt.platform.os !== "ios"
     clip: true
     Accessible.name: displayTitle
         + (modelData.unread_count > 0 ? qsTr(", %1 unread messages").arg(modelData.unread_count) : "")

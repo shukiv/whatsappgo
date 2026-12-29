@@ -3964,6 +3964,18 @@ ApplicationWindow {
     // Android's Back, which nothing handled, closed the window and with it the
     // app. It goes back inside the app as Escape does; with nowhere left to go
     // it closes the window, which main.cpp turns into going to the background.
+    // A field that kept the focus while the app was in the background did not
+    // bring the keyboard back on the first tap after it returned, and typing
+    // went nowhere. The focus leaves text fields when the app does.
+    Connections {
+        target: Qt.application
+        enabled: window.touchFirst
+        function onStateChanged() {
+            if (Qt.application.state !== Qt.ApplicationActive)
+                window.contentItem.forceActiveFocus()
+        }
+    }
+
     Shortcut {
         objectName: "androidBackShortcut"
         sequences: ["Back"]
