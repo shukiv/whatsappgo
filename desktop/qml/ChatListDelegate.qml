@@ -168,6 +168,43 @@ ItemDelegate {
         }
     }
 
+    // WHATSAPPGO_DEBUG_ROWS (on Android: the "rows" render option) logs how
+    // the row's parts were laid out, to chase rows that draw only in part on
+    // a phone. Lengths and kinds only: no names, numbers or message text.
+    Timer {
+        interval: 3000
+        running: typeof debugRows !== "undefined" && debugRows
+        onTriggered: {
+            const parts = []
+            const walk = (item, depth) => {
+                if (depth > 8 || parts.length > 80)
+                    return
+                const type = String(item).split("(")[0].split("_QML")[0]
+                let line = depth + ":" + type + (item.objectName ? "#" + item.objectName : "")
+                    + (item.visible ? "" : ":hidden") + (item.opacity < 1 ? ":op" + item.opacity.toFixed(2) : "")
+                    + "@" + Math.round(item.x) + "," + Math.round(item.y) + "," + Math.round(item.width) + "x" + Math.round(item.height)
+                if (typeof item.text === "string") {
+                    const text = item.text
+                    line += ":len" + text.length
+                        + (/[\uD800-\uDBFF]/.test(text) ? ":emoji" : "")
+                        + (/[\u0590-\u08FF]/.test(text) ? ":rtl" : "")
+                        + (/[\u200B-\u200F\u202A-\u202E\u2066-\u2069]/.test(text) ? ":bidi" : "")
+                        + (typeof item.implicitWidth === "number" ? ":iw" + Math.round(item.implicitWidth) : "")
+                }
+                if (typeof item.status === "number" && typeof item.source !== "undefined")
+                    line += ":status" + item.status
+                parts.push(line)
+                for (let i = 0; i < item.children.length; ++i)
+                    walk(item.children[i], depth + 1)
+            }
+            walk(root, 0)
+            const jid = String(root.modelData.jid || "")
+            console.warn("rowdump y=" + Math.round(root.y) + " domain=" + jid.split("@")[1]
+                + " status=" + root.statusGroupIndex + " fallback=" + root.fallbackIdentity
+                + " keys=" + Object.keys(root.modelData).length + " | " + parts.join(" "))
+        }
+    }
+
     // An expiry timer avoids frequent polling for every chat. Long/permanent
     // mutes are rechecked daily to stay within the native timer's integer range.
     Timer {

@@ -435,6 +435,10 @@ int main(int argc, char *argv[])
             qputenv("QSG_INFO", QByteArrayLiteral("1"));
             qputenv("QT_LOGGING_RULES", QByteArrayLiteral("qt.scenegraph.*=true;qt.rhi.*=true"));
         }
+        // rows: each chat row logs how its parts were laid out (see
+        // ChatListDelegate.qml); lengths and kinds only, no names or text.
+        if (options.contains("rows"))
+            qputenv("WHATSAPPGO_DEBUG_ROWS", QByteArrayLiteral("1"));
     }
 #endif
 
@@ -1238,6 +1242,7 @@ int main(int argc, char *argv[])
     QQmlApplicationEngine engine;
     engine.addImageProvider(QStringLiteral("lucide"), new LucideProvider);
     engine.rootContext()->setContextProperty(QStringLiteral("backend"), &backend);
+    engine.rootContext()->setContextProperty(QStringLiteral("debugRows"), qEnvironmentVariableIsSet("WHATSAPPGO_DEBUG_ROWS"));
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app,
                      [] { QCoreApplication::exit(EXIT_FAILURE); }, Qt::QueuedConnection);
     engine.loadFromModule(QStringLiteral("org.whatsappgo"), QStringLiteral("Main"));
