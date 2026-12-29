@@ -59,6 +59,8 @@ ColumnLayout {
     signal shortcutsRequested()
     signal appearanceRequested()
     signal bugReportRequested()
+    signal appSettingsRequested()
+    signal addAccountRequested()
     signal backRequested()
 
     function goBack() {
@@ -279,6 +281,7 @@ ColumnLayout {
         case "auto_download": return qsTr("Media auto-download")
         case "blocked": return qsTr("Blocked contacts")
         case "help": return qsTr("Help")
+        case "app": return qsTr("WhatsAppGo")
         default: return qsTr("Settings")
         }
     }
@@ -350,7 +353,9 @@ ColumnLayout {
                         { key: "chats", label: qsTr("Chats"), description: qsTr("Theme, wallpaper and composer preferences"), icon: "chats.svg" },
                         { key: "notifications", label: qsTr("Notifications"), description: qsTr("Messages, groups, previews and sounds"), icon: "bell.svg" },
                         { key: "shortcuts", label: qsTr("Keyboard shortcuts"), description: qsTr("Quick actions"), icon: "edit.svg" },
-                        { key: "help", label: qsTr("Help and feedback"), description: qsTr("Updates and reporting a problem"), icon: "info.svg" }
+                        { key: "help", label: qsTr("Help and feedback"), description: qsTr("Updates and reporting a problem"), icon: "info.svg" },
+                        // What WhatsApp Web has no place for: this app's own settings.
+                        { key: "app", label: qsTr("WhatsAppGo"), description: qsTr("GIF search, more accounts and the connection"), icon: "settings.svg" }
                     ].filter(item => (item.label + " " + item.description).toLowerCase().indexOf(settingsSearch.text.toLowerCase().trim()) >= 0)
                     SettingsRow {
                         required property var modelData
@@ -1125,6 +1130,43 @@ ColumnLayout {
                     text: qsTr("Report a problem")
                     iconSource: Qt.resolvedUrl("icons/bug.svg")
                     onClicked: root.bugReportRequested()
+                }
+            }
+
+            // WhatsAppGo: what is this app's own rather than WhatsApp's. It
+            // used to sit on the main screens, where WhatsApp Web has nothing.
+            ColumnLayout {
+                Layout.fillWidth: true
+                Layout.margins: 22
+                visible: root.openSection === "app"
+                spacing: 0
+
+                SettingsRow {
+                    objectName: "settingsRow_gifSearch"
+                    Layout.fillWidth: true
+                    text: qsTr("GIF search")
+                    description: qsTr("Your GIPHY or KLIPY key for the emoji picker")
+                    showChevron: true
+                    iconSource: Qt.resolvedUrl("icons/settings.svg")
+                    onClicked: root.appSettingsRequested()
+                }
+                // A second account is a desktop flow; the phone app holds one.
+                SettingsRow {
+                    objectName: "settingsRow_addAccount"
+                    visible: Qt.platform.os !== "android" && Qt.platform.os !== "ios"
+                    Layout.fillWidth: true
+                    text: qsTr("Add another account")
+                    description: qsTr("Link a second WhatsApp account and switch between them")
+                    iconSource: Qt.resolvedUrl("icons/new-chat.svg")
+                    onClicked: root.addAccountRequested()
+                }
+                SettingsRow {
+                    objectName: "settingsRow_reconnect"
+                    Layout.fillWidth: true
+                    text: qsTr("Reconnect")
+                    description: qsTr("Connect to WhatsApp again now")
+                    iconSource: Qt.resolvedUrl("icons/reconnect.svg")
+                    onClicked: backend.reconnect()
                 }
             }
         }

@@ -6968,9 +6968,11 @@ QtObject {
         if (engine.rootObjects().isEmpty())
             return WHATSAPPGO_TEST_FAILURE();
         auto *root = engine.rootObjects().constFirst();
-        auto *button = qobject_cast<QQuickItem *>(root->findChild<QObject *>(QStringLiteral("bugReportButton")));
+        // Reporting a problem lives in Settings > Help, as on WhatsApp Web;
+        // the header no longer carries a button for it.
+        auto *button = root->findChild<QObject *>(QStringLiteral("settingsRow_reportProblem"));
         auto *settings = root->findChild<QObject *>(QStringLiteral("settingsPane"));
-        if (!button || !settings || button->width() < 36 || button->height() < 36)
+        if (!button || !settings || root->findChild<QObject *>(QStringLiteral("bugReportButton")))
             return WHATSAPPGO_TEST_FAILURE();
         const auto expectedUrl = QStringLiteral("https://github.com/shukiv/whatsappgo/issues");
         if (root->property("bugReportUrl").toString() != expectedUrl
@@ -7908,7 +7910,13 @@ QtObject {
             QStringLiteral("conversationDeleteDialog"),
             QStringLiteral("pairingAccountSwitcher"),
             QStringLiteral("pairingBackButton"),
-            QStringLiteral("navigationUpdateButton"),
+            QStringLiteral("navigationUpdateDot"),
+            QStringLiteral("navigationProfilePhoto"),
+            QStringLiteral("logoutMenuItem"),
+            QStringLiteral("settingsRow_reportProblem"),
+            QStringLiteral("settingsRow_gifSearch"),
+            QStringLiteral("settingsRow_addAccount"),
+            QStringLiteral("settingsRow_reconnect"),
             QStringLiteral("navigationMediaButton"),
             QStringLiteral("mediaLibraryPane"),
             QStringLiteral("mediaLibraryList"),
@@ -7922,8 +7930,31 @@ QtObject {
         // The row menu's entries live in a delegate, so they only exist once
         // the list has chats; the smoke run has none and cannot assert them.
         for (const auto &name : appMenuItems) {
-            if (root->findChild<QObject *>(name) == nullptr)
+            if (root->findChild<QObject *>(name) == nullptr) {
+                qInfo().noquote() << QStringLiteral("FAIL: no %1").arg(name);
                 return WHATSAPPGO_TEST_FAILURE();
+            }
+        }
+        // WhatsApp Web's rail, header and Chats menu carry none of WhatsAppGo's
+        // own controls; those moved to Settings > WhatsAppGo and Help.
+        const QStringList movedToSettings{
+            QStringLiteral("navigationUpdateButton"), QStringLiteral("navigationThemeButton"),
+            QStringLiteral("appSettingsButton"), QStringLiteral("bugReportButton"),
+            QStringLiteral("appSettingsMenuItem"), QStringLiteral("bugReportMenuItem"),
+            QStringLiteral("saveAccountFileMenuItem"), QStringLiteral("appearanceMenu"),
+        };
+        for (const auto &name : movedToSettings) {
+            if (root->findChild<QObject *>(name) != nullptr) {
+                qInfo().noquote() << QStringLiteral("FAIL: %1 is still on the main screen").arg(name);
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+        }
+        // One account has nothing to switch to, so Web shows no switcher.
+        for (auto *switcher : root->findChildren<QQuickItem *>(QStringLiteral("accountSwitcherButton"))) {
+            if (backend.profiles().size() <= 1 && switcher->isVisible()) {
+                qInfo().noquote() << QStringLiteral("FAIL: the account switcher shows with one account");
+                return WHATSAPPGO_TEST_FAILURE();
+            }
         }
         const QStringList conversationMenuItems{
             QStringLiteral("conversationContactInfoItem"),

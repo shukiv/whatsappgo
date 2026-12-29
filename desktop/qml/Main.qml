@@ -47,6 +47,7 @@ ApplicationWindow {
     }
     property string transientNotice: ""
     readonly property string bugReportUrl: "https://github.com/shukiv/whatsappgo/issues"
+    property bool ownPhotoRequested: false
     property var openBugReportUrl: function(url) { return backend.openExternally(url) }
     function reportBug() {
         if (!openBugReportUrl(bugReportUrl)) {
@@ -1007,7 +1008,17 @@ ApplicationWindow {
         function onStatusPageRequested() {
             window.showSection("status")
         }
+        // The rail's profile button shows the user's photo, which is only
+        // read when Settings opens; ask once the account is connected.
+        function onStatusChanged() {
+            if (backend.status.connected === true && !backend.ownProfile.avatar_path && !backend.ownProfileLoading
+                    && !window.ownPhotoRequested) {
+                window.ownPhotoRequested = true
+                backend.refreshOwnProfile()
+            }
+        }
         function onProfileChanged() {
+            window.ownPhotoRequested = false
             // Cancel both active playback and downloads waiting to start it.
             // The shared player must never carry media into another account.
             Playback.stop()
@@ -1295,64 +1306,6 @@ ApplicationWindow {
                 Item { Layout.fillHeight: true }
 
                 ThemedToolButton {
-                    objectName: "navigationUpdateButton"
-                    Layout.alignment: Qt.AlignHCenter
-                    Layout.preferredWidth: 40
-                    Layout.preferredHeight: 40
-                    iconSource: Qt.resolvedUrl("icons/reconnect.svg")
-                    iconTint: window.updateOffered || window.updateDownloaded ? Theme.brand : Theme.icon
-                    iconSpinning: backend.checkingForUpdates || window.updateDownloading
-                    enabled: !window.updateDownloading && !backend.checkingForUpdates
-                    Accessible.name: window.updateVersionText + ". " + window.updateActionText
-                    onClicked: window.applyUpdateAction()
-                    background: Rectangle {
-                        radius: 12
-                        color: parent.down ? Theme.navigationPressed
-                            : parent.hovered || parent.activeFocus ? Theme.navigationHover : "transparent"
-                    }
-                    // A release waiting to be installed is worth noticing from
-                    // the rail, the way an unread conversation is.
-                    Rectangle {
-                        objectName: "navigationUpdateDot"
-                        visible: window.updateOffered || window.updateDownloaded
-                        anchors.right: parent.right
-                        anchors.top: parent.top
-                        anchors.rightMargin: 4
-                        anchors.topMargin: 4
-                        width: 9
-                        height: 9
-                        radius: 4.5
-                        color: Theme.brand
-                        border.color: Theme.navigation
-                        border.width: 2
-                    }
-                    ToolTip.visible: hovered
-                    // The version this copy is on belongs where somebody looks
-                    // before deciding whether to update it.
-                    ToolTip.text: window.updateVersionText + "\n" + window.updateActionText
-                }
-
-                ThemedToolButton {
-                    objectName: "navigationThemeButton"
-                    Layout.alignment: Qt.AlignHCenter
-                    Layout.preferredWidth: 40
-                    Layout.preferredHeight: 40
-                    focusPolicy: Qt.StrongFocus
-                    iconSource: Qt.resolvedUrl(Theme.dark ? "icons/sun.svg" : "icons/moon.svg")
-                    Accessible.name: Theme.dark ? qsTr("Switch to light mode") : qsTr("Switch to dark mode")
-                    onClicked: Theme.preferredMode = Theme.dark ? "light" : "dark"
-                    background: Rectangle {
-                        radius: 12
-                        color: parent.down ? Theme.navigationPressed
-                            : parent.hovered || parent.activeFocus ? Theme.navigationHover : "transparent"
-                        border.width: parent.visualFocus ? 1 : 0
-                        border.color: Theme.primary
-                    }
-                    ToolTip.visible: hovered
-                    ToolTip.text: Accessible.name
-                }
-
-                ThemedToolButton {
                     objectName: "navigationMediaButton"
                     Layout.alignment: Qt.AlignHCenter
                     Layout.preferredWidth: 40
@@ -1376,7 +1329,9 @@ ApplicationWindow {
                     Layout.preferredWidth: 40
                     Layout.preferredHeight: 40
                     objectName: "navigationProfileButton"
-                    iconSource: "profile.svg"
+                    // WhatsApp Web's profile button is the user's own photo.
+                    readonly property url photo: Theme.fileUrl(backend.ownProfile.avatar_path || "")
+                    iconSource: photo.toString() ? "" : "profile.svg"
                     iconTint: window.activeSection === "profile" ? Theme.text : Theme.icon
                     Accessible.name: qsTr("Profile")
                     onClicked: window.showSection("profile")
@@ -1385,6 +1340,31 @@ ApplicationWindow {
                         color: parent.down ? Theme.navigationPressed
                             : window.activeSection === "profile" ? Theme.navigationSelected
                             : parent.hovered || parent.activeFocus ? Theme.navigationHover : "transparent"
+                    }
+                    Avatar {
+                        objectName: "navigationProfilePhoto"
+                        visible: parent.photo.toString() !== ""
+                        anchors.centerIn: parent
+                        diameter: 28
+                        title: backend.status.user_name || ""
+                        source: parent.photo
+                        fallbackIdentity: true
+                    }
+                    // Updates live in Settings > Help; a release waiting to be
+                    // installed is still worth noticing from the rail.
+                    Rectangle {
+                        objectName: "navigationUpdateDot"
+                        visible: window.updateOffered || window.updateDownloaded
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        anchors.rightMargin: 4
+                        anchors.topMargin: 4
+                        width: 9
+                        height: 9
+                        radius: 4.5
+                        color: Theme.brand
+                        border.color: Theme.navigation
+                        border.width: 2
                     }
                     Rectangle {
                         objectName: "navigationConnectionDot"
@@ -1510,40 +1490,12 @@ ApplicationWindow {
                             font.weight: Font.Bold
                         }
 
-                        ThemedToolButton {
-                            objectName: "appSettingsButton"
-                            // A phone has no room for these two beside the
-                            // title; the main menu carries them there.
-                            visible: !window.narrow
-                            Layout.preferredWidth: 40
-                            Layout.preferredHeight: 40
-                            iconSource: Qt.resolvedUrl("icons/settings.svg")
-                            iconSize: 20
-                            Accessible.name: qsTr("WhatsAppGo settings")
-                            onClicked: appSettings.open()
-                            background: Rectangle { radius: 20; color: parent.hovered ? Theme.hoverRow : "transparent" }
-                            ToolTip.visible: hovered
-                            ToolTip.text: Accessible.name
-                        }
-
-                        ThemedToolButton {
-                            id: bugReportButton
-                            objectName: "bugReportButton"
-                            visible: !window.narrow
-                            Layout.preferredWidth: 40
-                            Layout.preferredHeight: 40
-                            iconSource: Qt.resolvedUrl("icons/bug.svg")
-                            iconSize: 20
-                            Accessible.name: qsTr("Report a problem")
-                            onClicked: window.reportBug()
-                            background: Rectangle { radius: 20; color: parent.hovered ? Theme.hoverRow : "transparent" }
-                            ToolTip.visible: hovered
-                            ToolTip.text: Accessible.name
-                        }
-
                         AccountSwitcherButton {
                             id: accountSwitcherButton
                             objectName: "accountSwitcherButton"
+                            // WhatsApp Web has one account and no switcher. A
+                            // second one is added from Settings > WhatsAppGo.
+                            visible: (backend.profiles || []).length > 1
                             Layout.preferredWidth: 40
                             Layout.preferredHeight: 40
                             profiles: backend.profiles
@@ -1588,22 +1540,9 @@ ApplicationWindow {
                                 parent: Overlay.overlay
                                 anchorItem: sidebarMenuButton
 
-                                WhatsAppMenuItem {
-                                    objectName: "appSettingsMenuItem"
-                                    visible: window.narrow
-                                    height: visible ? implicitHeight : 0
-                                    text: qsTr("WhatsAppGo settings")
-                                    iconSource: Qt.resolvedUrl("icons/settings.svg")
-                                    onClicked: { sidebarMenu.close(); appSettings.open() }
-                                }
-                                WhatsAppMenuItem {
-                                    objectName: "bugReportMenuItem"
-                                    visible: window.narrow
-                                    height: visible ? implicitHeight : 0
-                                    text: qsTr("Report a problem")
-                                    iconSource: Qt.resolvedUrl("icons/bug.svg")
-                                    onClicked: { sidebarMenu.close(); window.reportBug() }
-                                }
+                                // WhatsApp Web's order: New group, Starred messages,
+                                // Select chats, then Log out. WhatsAppGo's own
+                                // controls live in Settings > WhatsAppGo.
                                 WhatsAppMenuItem {
                                     objectName: "newGroupMenuItem"
                                     text: qsTr("New group")
@@ -1611,13 +1550,10 @@ ApplicationWindow {
                                     onClicked: { sidebarMenu.close(); newGroupDialog.open() }
                                 }
                                 WhatsAppMenuItem {
-                                    objectName: "joinGroupMenuItem"
-                                    text: qsTr("Join group with link")
-                                    iconSource: Qt.resolvedUrl("icons/link.svg")
-                                    onClicked: {
-                                        sidebarMenu.close()
-                                        joinGroupDialog.open()
-                                    }
+                                    objectName: "starredMessagesMenuItem"
+                                    text: qsTr("Starred messages")
+                                    iconSource: Qt.resolvedUrl("icons/star.svg")
+                                    onClicked: { sidebarMenu.close(); starredMessagesDialog.openForChat("") }
                                 }
                                 WhatsAppMenuItem {
                                     objectName: "selectChatsMenuItem"
@@ -1632,10 +1568,13 @@ ApplicationWindow {
                                     onClicked: { sidebarMenu.close(); backend.markAllChatsRead() }
                                 }
                                 WhatsAppMenuItem {
-                                    objectName: "starredMessagesMenuItem"
-                                    text: qsTr("Starred messages")
-                                    iconSource: Qt.resolvedUrl("icons/star.svg")
-                                    onClicked: { sidebarMenu.close(); starredMessagesDialog.openForChat("") }
+                                    objectName: "joinGroupMenuItem"
+                                    text: qsTr("Join group with link")
+                                    iconSource: Qt.resolvedUrl("icons/link.svg")
+                                    onClicked: {
+                                        sidebarMenu.close()
+                                        joinGroupDialog.open()
+                                    }
                                 }
                                 // The rail has the media library; the bottom tab bar does not.
                                 WhatsAppMenuItem {
@@ -1646,78 +1585,20 @@ ApplicationWindow {
                                     iconSource: Qt.resolvedUrl("icons/gallery.svg")
                                     onClicked: { sidebarMenu.close(); window.showSection("media") }
                                 }
-                                // A second account and moving one to another machine
-                                // are desktop flows; the phone app holds one account.
-                                WhatsAppMenuItem {
-                                    visible: !window.touchFirst
-                                    height: visible ? implicitHeight : 0
-                                    text: qsTr("Add another account")
-                                    iconSource: Qt.resolvedUrl("icons/new-chat.svg")
-                                    onClicked: { sidebarMenu.close(); addAccountDialog.open() }
-                                }
-                                WhatsAppMenuItem {
-                                    objectName: "saveAccountFileMenuItem"
-                                    visible: !window.touchFirst
-                                    height: visible ? implicitHeight : 0
-                                    text: qsTr("Save account file…")
-                                    iconSource: Qt.resolvedUrl("icons/copy.svg")
-                                    // Only a linked account is worth moving.
-                                    enabled: backend.loggedIn
-                                    onClicked: { sidebarMenu.close(); saveAccountDialog.open() }
-                                }
-                                WhatsAppMenuItem {
-                                    text: qsTr("Reconnect")
-                                    iconSource: Qt.resolvedUrl("icons/reconnect.svg")
-                                    onClicked: { sidebarMenu.close(); backend.reconnect() }
-                                }
-                                WhatsAppMenuItem {
-                                    text: qsTr("Appearance")
-                                    iconSource: Theme.dark ? Qt.resolvedUrl("icons/moon.svg") : Qt.resolvedUrl("icons/sun.svg")
-                                    onClicked: { sidebarMenu.close(); appearanceMenu.open() }
-                                }
                                 Rectangle {
                                     width: parent.width
                                     height: 1
                                     color: Theme.border
                                 }
                                 WhatsAppMenuItem {
-                                    text: qsTr("Unlink this account")
+                                    objectName: "logoutMenuItem"
+                                    text: qsTr("Log out")
                                     iconSource: Qt.resolvedUrl("icons/logout.svg")
                                     destructive: true
                                     onClicked: { sidebarMenu.close(); logoutDialog.open() }
                                 }
                             }
 
-                            WhatsAppMenuPopup {
-                                id: appearanceMenu
-                                objectName: "appearanceMenu"
-                                parent: Overlay.overlay
-                                width: 226
-                                x: Math.max(8, sidebarMenu.x - width - 8)
-                                y: Math.min(window.height - height - 8, sidebarMenu.y + 3 * 36)
-
-                                WhatsAppMenuItem {
-                                    text: qsTr("System default")
-                                    iconSource: Qt.resolvedUrl("icons/sun.svg")
-                                    checkable: true
-                                    checked: Theme.preferredMode === "system"
-                                    onClicked: { Theme.preferredMode = "system"; appearanceMenu.close() }
-                                }
-                                WhatsAppMenuItem {
-                                    text: qsTr("Light")
-                                    iconSource: Qt.resolvedUrl("icons/sun.svg")
-                                    checkable: true
-                                    checked: Theme.preferredMode === "light"
-                                    onClicked: { Theme.preferredMode = "light"; appearanceMenu.close() }
-                                }
-                                WhatsAppMenuItem {
-                                    text: qsTr("Dark")
-                                    iconSource: Qt.resolvedUrl("icons/moon.svg")
-                                    checkable: true
-                                    checked: Theme.preferredMode === "dark"
-                                    onClicked: { Theme.preferredMode = "dark"; appearanceMenu.close() }
-                                }
-                            }
                         }
 
                         ThemedToolButton {
@@ -3602,6 +3483,8 @@ ApplicationWindow {
                 onShortcutsRequested: shortcutsDialog.open()
                 onAppearanceRequested: Theme.preferredMode = Theme.dark ? "light" : "dark"
                 onBugReportRequested: window.reportBug()
+                onAppSettingsRequested: appSettings.open()
+                onAddAccountRequested: addAccountDialog.open()
                 onBackRequested: window.leaveSection()
             }
             Rectangle {
@@ -4862,7 +4745,7 @@ ApplicationWindow {
                 font.pixelSize: 13
                 lineHeight: 1.3
                 color: Theme.textMuted
-                text: qsTr("Link it here as usual, then choose Save account file… from this menu. The file "
+                text: qsTr("Link it here as usual, then choose Save account file in Settings > Account. The file "
                            + "imports on a server or a Raspberry Pi, which serves the account with no desktop. "
                            + "Saving it retires this copy, so the account runs in one place only.")
             }
