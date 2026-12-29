@@ -239,6 +239,5 @@ Not done yet:
 - Release signing in CI. The key exists, but CI signs only with a key made for
   the run, so no APK for phones is published.
 - libwebp for Android, so animated stickers show a still frame.
-- A launcher icon.
 - Trimming the permissions Qt Multimedia adds: camera, microphone, Bluetooth
   and storage.
