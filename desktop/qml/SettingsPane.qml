@@ -36,6 +36,8 @@ ColumnLayout {
     readonly property alias spellLanguage: composerSettings.spellLanguage
     property var spellingDictionaries: []
     property string spellingError: ""
+    // The You tab of the bottom tab bar: its top page is a tab, not a page to go back from.
+    property bool tabRoot: false
 
     Settings {
         id: composerSettings
@@ -238,6 +240,7 @@ ColumnLayout {
             spacing: 12
             ThemedToolButton {
                 objectName: "settingsBackButton"
+                visible: !root.tabRoot || root.openSection !== "" || settingsSearch.text !== ""
                 Layout.preferredWidth: 40
                 Layout.preferredHeight: 40
                 iconSource: Qt.resolvedUrl("icons/back.svg")
@@ -249,7 +252,8 @@ ColumnLayout {
             Label {
                 objectName: "settingsTitle"
                 Layout.fillWidth: true
-                text: root.openSection === "" ? qsTr("Settings") : root.sectionTitle(root.openSection)
+                text: root.openSection !== "" ? root.sectionTitle(root.openSection)
+                    : root.tabRoot ? qsTr("You") : qsTr("Settings")
                 color: Theme.text
                 font.pixelSize: 19
                 font.weight: Font.Medium

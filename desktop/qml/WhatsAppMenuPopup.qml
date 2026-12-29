@@ -145,7 +145,9 @@ Popup {
         target: root
         function onOpened() {
             menuViewport.contentY = 0
-            root.focusMenuAction(0, 0)
+            // A finger has no use for the keyboard focus ring; arrow keys still find the first item.
+            if (Qt.platform.os !== "android" && Qt.platform.os !== "ios")
+                root.focusMenuAction(0, 0)
         }
     }
     Connections {

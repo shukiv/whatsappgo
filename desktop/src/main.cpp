@@ -7205,7 +7205,8 @@ QtObject {
 
         // A tap on a tab goes to its section; Updates holds status and channels.
         for (const auto &[tab, section] : {std::pair{"bottomTab-calls", "calls"}, std::pair{"bottomTab-status", "status"},
-                                           std::pair{"updatesChannelsChip", "channels"}, std::pair{"bottomTab-chats", "chats"}}) {
+                                           std::pair{"updatesChannelsChip", "channels"}, std::pair{"bottomTab-profile", "profile"},
+                                           std::pair{"bottomTab-chats", "chats"}}) {
             // A Repeater's tabs are children of the scene, not of the window
             // object, so the visible one is found by walking the items.
             std::function<QQuickItem *(QQuickItem *)> find = [&find, tab](QQuickItem *at) -> QQuickItem * {
@@ -7223,6 +7224,15 @@ QtObject {
                 press(target, 40);
             require(mainRoot->property("activeSection").toString() == QString::fromLatin1(section),
                     QStringLiteral("tapping %1 did not go to %2").arg(QString::fromLatin1(tab), QString::fromLatin1(section)));
+            if (QLatin1String(section) == QLatin1String("profile")) {
+                // A tab is where Back starts from, not a page to go back from.
+                auto *settingsBack = mainRoot->findChild<QQuickItem *>(QStringLiteral("settingsBackButton"));
+                auto *settingsTitle = mainRoot->findChild<QQuickItem *>(QStringLiteral("settingsTitle"));
+                require(settingsBack && !settingsBack->isVisible(),
+                        QStringLiteral("the You tab shows a back arrow"));
+                require(settingsTitle && settingsTitle->property("text").toString() == QStringLiteral("You"),
+                        QStringLiteral("the You tab is not titled You"));
+            }
         }
 
         // At 760 the panes sit side by side again, with the least room the

@@ -718,7 +718,8 @@ ApplicationWindow {
         const position = Math.max(0, composer.cursorPosition)
         composer.insert(position, emoji)
         composer.cursorPosition = position + emoji.length
-        composer.forceActiveFocus()
+        // On a phone focus would bring the keyboard up over the open picker.
+        if (!window.touchFirst) composer.forceActiveFocus()
     }
 
     function toggleAttachmentMenu() {
@@ -3581,6 +3582,7 @@ ApplicationWindow {
                 spellingDictionaries: composerText.dictionaries
                 spellingError: composerText.spellError
                 objectName: "settingsPane"
+                tabRoot: window.narrow
                 Layout.minimumWidth: 0
                 Layout.preferredWidth: window.narrow ? -1 : Math.min(parent.width, 460)
                 Layout.maximumWidth: window.narrow ? Number.POSITIVE_INFINITY : Math.min(parent.width, 460)
@@ -3934,6 +3936,7 @@ ApplicationWindow {
         allowMedia: true
         client: backend
         replyTo: window.replyTargetId
+        touchFirst: window.touchFirst
         onEmojiChosen: emoji => window.insertComposerEmoji(emoji)
         onSettingsRequested: appSettings.open()
     }

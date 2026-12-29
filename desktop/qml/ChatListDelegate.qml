@@ -415,12 +415,12 @@ ItemDelegate {
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
                     Layout.leftMargin: root.previewKindIcon !== "" ? 2 : 0
-                    text: Theme.emojiRichText(root.previewText)
+                    text: Theme.plainTextEmoji ? root.previewText : Theme.emojiRichText(root.previewText)
                     color: Theme.textMuted
                     font.pixelSize: 14
                     elide: Text.ElideRight
                     maximumLineCount: 1
-                    textFormat: Text.RichText
+                    textFormat: Theme.plainTextEmoji ? Text.PlainText : Text.RichText
                     clip: true
                 }
                 // Search results reach onto the archived shelf, so a row from

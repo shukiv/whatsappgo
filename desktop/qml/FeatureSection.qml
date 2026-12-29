@@ -259,14 +259,14 @@ RowLayout {
                                 Layout.fillWidth: true
                                 Layout.minimumWidth: 0
                                 horizontalAlignment: Text.AlignLeft
-                                text: Theme.emojiRichText(
-                                    root.section === "status"
+                                readonly property string plain: root.section === "status"
                                         ? modelData.body || (modelData.kind === "image" ? qsTr("Photo") : modelData.kind)
                                         : root.section === "calls"
                                             ? (modelData.video ? qsTr("Video") : qsTr("Voice")) + " · " + modelData.result
                                             : root.section === "channels"
                                                 ? root.oneLine(modelData.description) || qsTr("%1 followers").arg(modelData.subscriber_count || 0)
-                                                : root.oneLine(modelData.description) || qsTr("%1 participants").arg(modelData.participant_count || 0))
+                                                : root.oneLine(modelData.description) || qsTr("%1 participants").arg(modelData.participant_count || 0)
+                                text: Theme.plainTextEmoji ? plain : Theme.emojiRichText(plain)
                                 color: Theme.textMuted
                                 font.pixelSize: 14
                                 elide: Text.ElideRight
@@ -275,7 +275,9 @@ RowLayout {
                                 // height and runs under the actions beside it.
                                 maximumLineCount: 1
                                 wrapMode: Text.NoWrap
-                                textFormat: Text.RichText
+                                // Rich text cannot elide, so it is cut at the edge instead.
+                                textFormat: Theme.plainTextEmoji ? Text.PlainText : Text.RichText
+                                clip: true
                             }
                         }
                         Label {
