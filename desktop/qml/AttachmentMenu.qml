@@ -8,7 +8,7 @@ WhatsAppMenuPopup {
     // WhatsApp Web's width, or wider when the platform's font needs it:
     // Android's cut "Photos and videos" short at 154.
     width: Math.max(154, photosVideosAction.implicitWidth + leftPadding + rightPadding)
-    property int actionHeight: 35
+    property int actionHeight: 36
 
     signal documentRequested()
     signal photosVideosRequested()

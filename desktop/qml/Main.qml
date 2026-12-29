@@ -2197,7 +2197,7 @@ ApplicationWindow {
                                 WhatsAppMenuItem {
                                     objectName: "conversationContactInfoItem"
                                     text: backend.selectedChat.is_group ? qsTr("Group info") : qsTr("Contact info")
-                                    iconSource: Qt.resolvedUrl("icons/profile.svg")
+                                    iconSource: Qt.resolvedUrl("icons/info.svg")
                                     onClicked: { conversationMenu.close(); window.openContactInfo() }
                                 }
                                 WhatsAppMenuItem {
@@ -2209,7 +2209,7 @@ ApplicationWindow {
                                 WhatsAppMenuItem {
                                     objectName: "conversationSelectItem"
                                     text: qsTr("Select messages")
-                                    iconSource: Qt.resolvedUrl("icons/copy.svg")
+                                    iconSource: Qt.resolvedUrl("icons/check.svg")
                                     onClicked: { conversationMenu.close(); window.beginMessageSelection() }
                                 }
                                 WhatsAppMenuItem {
@@ -2245,6 +2245,7 @@ ApplicationWindow {
                                     objectName: "conversationAddToListItem"
                                     text: qsTr("Add to list")
                                     iconSource: Qt.resolvedUrl("icons/sort.svg")
+                                    submenu: true
                                     onClicked: {
                                         conversationMenu.close()
                                         shortcutListsMenu.targetJid = String(backend.selectedChat.jid)
@@ -2255,7 +2256,7 @@ ApplicationWindow {
                                 WhatsAppMenuItem {
                                     objectName: "conversationExportItem"
                                     text: qsTr("Export chat")
-                                    iconSource: Qt.resolvedUrl("icons/document.svg")
+                                    iconSource: Qt.resolvedUrl("icons/download.svg")
                                     onClicked: { conversationMenu.close(); exportChatDialog.open() }
                                 }
                                 WhatsAppMenuItem {
@@ -2264,12 +2265,15 @@ ApplicationWindow {
                                     iconSource: Qt.resolvedUrl("icons/close.svg")
                                     onClicked: { conversationMenu.close(); backend.closeChat() }
                                 }
+                                // Web's divider: 1 px, 8 px in from each side.
                                 Rectangle {
                                     Layout.fillWidth: true
                                     Layout.preferredHeight: 1
                                     Layout.topMargin: 4
                                     Layout.bottomMargin: 4
-                                    color: Theme.border
+                                    Layout.leftMargin: 8
+                                    Layout.rightMargin: 8
+                                    color: Theme.dark ? Theme.border : Qt.rgba(0, 0, 0, 0.10)
                                 }
                                 WhatsAppMenuItem {
                                     objectName: "conversationBlockItem"

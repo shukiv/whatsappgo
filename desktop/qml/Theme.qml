@@ -79,15 +79,15 @@ QtObject {
     readonly property color avatarText: dark ? "#DDE5EA" : "#54545A"
     readonly property color danger: dark ? "#F15C6D" : "#EA0038"
     readonly property color dangerText: "#FFFFFF"
-    readonly property color attachmentDocument: dark ? "#A78BFA" : "#7C4DFF"
+    readonly property color attachmentDocument: dark ? "#A78BFA" : "#7F66FF"
     readonly property color documentPdf: "#D9003A"
-    readonly property color attachmentMedia: dark ? "#60A5FA" : "#1677FF"
-    readonly property color attachmentCamera: dark ? "#FB7185" : "#F43F75"
-    readonly property color attachmentAudio: dark ? "#FB923C" : "#F35A2C"
-    readonly property color attachmentContact: dark ? "#38BDF8" : "#0284C7"
-    readonly property color attachmentPoll: dark ? "#FBBF24" : "#D97706"
-    readonly property color attachmentEvent: dark ? "#FB7185" : "#E11D48"
-    readonly property color attachmentSticker: dark ? "#34D399" : "#059669"
+    readonly property color attachmentMedia: dark ? "#60A5FA" : "#007BFC"
+    readonly property color attachmentCamera: dark ? "#FB7185" : "#FF2E74"
+    readonly property color attachmentAudio: dark ? "#FB923C" : "#FA6533"
+    readonly property color attachmentContact: dark ? "#38BDF8" : "#009DE2"
+    readonly property color attachmentPoll: dark ? "#FBBF24" : "#FFB938"
+    readonly property color attachmentEvent: dark ? "#FB7185" : "#FF2E74"
+    readonly property color attachmentSticker: dark ? "#34D399" : "#06CF9C"
     // Each writer's name in a group is in one of these, the same one every
     // time for the same person, so who said what can be followed at a glance.
     // The terminal client has the same list (senderColours) and picks the same

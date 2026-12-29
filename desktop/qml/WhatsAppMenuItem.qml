@@ -7,6 +7,8 @@ ItemDelegate {
     id: root
     property url iconSource
     property bool destructive: false
+    // Opens another menu: WhatsApp Web draws an arrow at the row's end.
+    property bool submenu: false
     property color iconTint: destructive ? Theme.danger : Theme.text
     property string trailingText: ""
     property url actionIconSource
@@ -28,8 +30,9 @@ ItemDelegate {
     width: parent ? parent.width : 256
     implicitHeight: hasRowActions ? 44 : 36
     height: implicitHeight
-    leftPadding: 10
-    rightPadding: 10
+    // WhatsApp Web: the icon 11 px in, the label at 40.
+    leftPadding: 11
+    rightPadding: 11
     hoverEnabled: true
     focusPolicy: Qt.TabFocus
     Accessible.name: text
@@ -39,13 +42,13 @@ ItemDelegate {
         // visualFocus, not activeFocus: a menu gives its first item the focus
         // when it opens, and only arrow keys and Tab should show it.
         color: root.down ? Theme.pressedRow : root.hovered || root.visualFocus ? Theme.hoverRow : "transparent"
-        radius: 5
+        radius: 12
         border.color: root.visualFocus ? Theme.primary : "transparent"
         border.width: root.visualFocus ? 2 : 0
     }
 
     contentItem: RowLayout {
-        spacing: 10
+        spacing: 11
 
         TintedIcon {
             Layout.alignment: Qt.AlignVCenter
@@ -120,6 +123,16 @@ ItemDelegate {
                 border.width: parent.activeFocus ? 2 : 0
             }
             onClicked: root.secondaryActionTriggered()
+        }
+
+        TintedIcon {
+            objectName: root.objectName.length > 0 ? root.objectName + "_submenuArrow" : ""
+            visible: root.submenu
+            Layout.alignment: Qt.AlignVCenter
+            Layout.preferredWidth: 18
+            Layout.preferredHeight: 18
+            source: Qt.resolvedUrl("icons/chevron-right.svg")
+            tint: Theme.text
         }
 
         Label {

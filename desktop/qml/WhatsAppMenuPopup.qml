@@ -178,7 +178,7 @@ Popup {
             anchors.leftMargin: 2
             anchors.topMargin: 4
             color: Theme.dark ? "#52000000" : "#26000000"
-            radius: 9
+            radius: 16
         }
         Rectangle {
             anchors.fill: parent
@@ -187,7 +187,7 @@ Popup {
             color: Theme.surfaceRaised
             border.color: Theme.border
             border.width: 1
-            radius: 9
+            radius: 16
         }
     }
 
