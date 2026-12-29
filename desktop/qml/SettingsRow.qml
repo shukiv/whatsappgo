@@ -33,6 +33,9 @@ ItemDelegate {
     contentItem: RowLayout {
         spacing: 16
         TintedIcon {
+            id: rowIcon
+            // A row without an icon starts where a choice row's text does.
+            visible: root.iconSource.toString() !== ""
             Layout.leftMargin: 22
             Layout.preferredWidth: 20
             Layout.preferredHeight: 20
@@ -42,6 +45,7 @@ ItemDelegate {
         ColumnLayout {
             Layout.fillWidth: true
             Layout.minimumWidth: 0
+            Layout.leftMargin: rowIcon.visible ? 0 : 22
             spacing: 3
             Label {
                 Layout.fillWidth: true

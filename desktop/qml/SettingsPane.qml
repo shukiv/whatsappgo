@@ -651,7 +651,6 @@ ColumnLayout {
                     text: qsTr("Blocked contacts")
                     trailingText: backend.blockedContacts.length > 0
                         ? String(backend.blockedContacts.length) : ""
-                    iconSource: Qt.resolvedUrl("icons/block.svg")
                     onClicked: root.openSection = "blocked"
                 }
                 SettingsToggleRow {

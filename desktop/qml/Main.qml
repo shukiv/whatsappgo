@@ -3992,8 +3992,10 @@ ApplicationWindow {
     }
     function leaveSection() {
         const history = sectionHistory.slice()
-        const previous = history.length ? history.pop() : "chats"
-        sectionHistory = history
+        // A narrow window's sections are tabs of the bottom bar, and as on a
+        // phone Back from any of them goes to Chats, not to the tab before.
+        const previous = window.narrow ? "chats" : history.length ? history.pop() : "chats"
+        sectionHistory = window.narrow ? [] : history
         // Going back must not push the page being left onto the stack again.
         activeSection = previous
         if (previous === "chats") window.focusComposer()
@@ -4033,7 +4035,7 @@ ApplicationWindow {
             if (window.searching || searchField.text !== "") { window.clearChatSearch(); return true }
             if (window.showArchived) { window.showArchived = false; return true }
         }
-        if (window.activeSection !== "chats" || sectionHistory.length) {
+        if (window.activeSection !== "chats" || (sectionHistory.length && !window.narrow)) {
             window.leaveSection()
             return true
         }

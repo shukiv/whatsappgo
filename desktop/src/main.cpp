@@ -7234,6 +7234,19 @@ QtObject {
                         QStringLiteral("the You tab is not titled You"));
             }
         }
+        // The tabs are roots, as on a phone: Back from any of them goes to
+        // Chats, not to the tab before, and Back at Chats then leaves the app.
+        for (const auto *section : {"status", "channels", "profile"})
+            QMetaObject::invokeMethod(mainRoot, "showSection", Q_ARG(QVariant, QString::fromLatin1(section)));
+        settle(150);
+        QVariant tabBack;
+        require(QMetaObject::invokeMethod(mainRoot, "navigateBack", Q_RETURN_ARG(QVariant, tabBack))
+                    && tabBack.toBool() && mainRoot->property("activeSection").toString() == QStringLiteral("chats"),
+                QStringLiteral("Back from the You tab went to %1, not to Chats")
+                    .arg(mainRoot->property("activeSection").toString()));
+        require(QMetaObject::invokeMethod(mainRoot, "navigateBack", Q_RETURN_ARG(QVariant, tabBack))
+                    && !tabBack.toBool(),
+                QStringLiteral("Back at Chats after visiting tabs did not leave the app"));
 
         // At 760 the panes sit side by side again, with the least room the
         // conversation ever gets; one pixel less is a phone again.
