@@ -7411,6 +7411,37 @@ QtObject {
             require(dialog && !dialog->property("visible").toBool(), QStringLiteral("Back left the unlink dialog open"));
             require(!closeTopModalPopup(mainWindow), QStringLiteral("Back closed a dialog when none was open"));
         }
+        // A held row's menu stays above the tab bar: with no room below the
+        // row it opens upward. A short window leaves no room.
+        {
+            const auto fullSize = mainWindow->size();
+            mainWindow->resize(fullSize.width(), 560);
+            settle(300);
+            QQuickItem *rowBackground = nullptr;
+            std::function<void(QQuickItem *)> findRow = [&](QQuickItem *at) {
+                if (rowBackground == nullptr && at->isVisible() && at->objectName() == QLatin1String("chatRowBackground"))
+                    rowBackground = at;
+                for (auto *child : at->childItems())
+                    findRow(child);
+            };
+            findRow(mainWindow->contentItem());
+            auto *heldRow = rowBackground ? rowBackground->parentItem() : nullptr;
+            QObject *rowMenuPopup = heldRow ? heldRow->findChild<QObject *>(QStringLiteral("chatContextMenu")) : nullptr;
+            require(heldRow && rowMenuPopup, QStringLiteral("no chat row to hold"));
+            if (heldRow && rowMenuPopup) {
+                QMetaObject::invokeMethod(heldRow, "openChatMenuAt", Q_ARG(QVariant, QVariant::fromValue<QObject *>(heldRow)),
+                                          Q_ARG(QVariant, 20.0), Q_ARG(QVariant, heldRow->height() - 10.0));
+                settle(300);
+                const qreal menuBottom = rowMenuPopup->property("y").toReal() + rowMenuPopup->property("height").toReal();
+                const qreal tabTop = tabs ? tabs->mapToScene(QPointF(0, 0)).y() : 560;
+                require(rowMenuPopup->property("opened").toBool() && menuBottom <= tabTop + 0.5,
+                        QStringLiteral("a held row's menu reaches %1 over the tab bar at %2").arg(menuBottom).arg(tabTop));
+                QMetaObject::invokeMethod(rowMenuPopup, "close");
+                settle(200);
+            }
+            mainWindow->resize(fullSize);
+            settle(300);
+        }
 
         // At 760 the panes sit side by side again, with the least room the
         // conversation ever gets; one pixel less is a phone again.

@@ -36,7 +36,13 @@ ItemDelegate {
         root.muteClock = Date.now()
         const mapped = item.mapToItem(chatMenu.parent, x, y)
         chatMenu.x = Math.max(8, Math.min(chatMenu.parent.width - chatMenu.width - 8, mapped.x))
-        chatMenu.y = Math.max(8, Math.min(chatMenu.parent.height - chatMenu.implicitHeight - 8, mapped.y))
+        // The list's own bottom, not the window's: on a phone the tab bar sits
+        // below it. A menu with no room below the row opens above it instead.
+        const view = root.ListView.view
+        const bottom = view ? view.mapToItem(chatMenu.parent, 0, view.height).y : chatMenu.parent.height
+        const height = chatMenu.implicitHeight
+        chatMenu.y = mapped.y + height <= bottom - 8 ? mapped.y
+            : Math.max(8, Math.min(bottom - height - 8, mapped.y - (item === root ? 0 : item.height) - height))
         chatMenu.open()
     }
 
