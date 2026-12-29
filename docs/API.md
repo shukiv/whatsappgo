@@ -85,9 +85,11 @@ flag, so a program started with it cannot turn it off with `--read-only=false`.
 
 The list of safe methods comes from the running daemon: `rpc.discover` marks
 each method `mutating` or not, and a method it does not mark, or does not list,
-is refused. A refusal is an error with code `read_only`. `send` is refused
-before it does anything, because it would otherwise fetch link previews first.
-`events` and `doctor` work as usual.
+is refused. A refusal is an error with code `read_only`. Reads that only refresh
+WhatsAppGo's own caches, such as loading a channel's recent posts, still work.
+Anything that sends data to another machine is refused too: `send` before it
+does anything, `link.preview` (it fetches the URL it is given) and
+`events --webhook`. Plain `events` and `doctor` work as usual.
 
 This is a guard in `whatsappctl`, not a sandbox. Any program running as your
 user can open the socket without it; see [security and privacy](SECURITY.md).

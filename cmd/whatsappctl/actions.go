@@ -59,6 +59,9 @@ func newReadOnlyCaller(ctx context.Context, next caller) (readOnlyCaller, error)
 			safe[method.Name] = true
 		}
 	}
+	// link.preview changes nothing but fetches whatever URL it is given, which
+	// would let a read-only caller send data out.
+	delete(safe, "link.preview")
 	return readOnlyCaller{next: next, safe: safe}, nil
 }
 

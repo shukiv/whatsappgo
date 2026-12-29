@@ -395,6 +395,10 @@ func runEvents(ctx context.Context, opts options, args []string, stdout, stderr 
 	}
 	var hook *webhook
 	if *webhookURL != "" {
+		if opts.readOnly {
+			// A webhook sends message text to another machine.
+			return readOnlyRefusal("events --webhook")
+		}
 		var err error
 		if hook, err = newWebhook(*webhookURL, *secretFile, os.Getenv(webhookSecretEnv), stderr); err != nil {
 			return err

@@ -23,6 +23,7 @@ import (
 const discovery = `{"methods":[
 	{"name":"chats.list","mutating":false},
 	{"name":"message.get","mutating":false},
+	{"name":"link.preview","mutating":false},
 	{"name":"message.send","mutating":true},
 	{"name":"chat.clear"}
 ]}`
@@ -37,7 +38,7 @@ func TestReadOnlyPassesOnlyMethodsTheDaemonCallsSafe(t *testing.T) {
 		t.Fatalf("chats.list refused: %v", err)
 	}
 	// Mutating, unmarked and unknown methods must all stay out.
-	for _, method := range []string{"message.send", "chat.clear", "chat.unheard_of"} {
+	for _, method := range []string{"message.send", "chat.clear", "chat.unheard_of", "link.preview"} {
 		_, err := guard.Call(context.Background(), method, map[string]any{})
 		var remote *rpc.RemoteError
 		if !errors.As(err, &remote) || remote.Code != "read_only" {
@@ -63,6 +64,10 @@ func TestReadOnlyEnvironmentRefusesSendBeforeConnecting(t *testing.T) {
 	var remote *rpc.RemoteError
 	if !errors.As(err, &remote) || remote.Code != "read_only" {
 		t.Fatalf("err = %v, want a read_only refusal even with --read-only=false", err)
+	}
+	err = run(context.Background(), []string{"--socket", socket, "events", "--webhook", "https://example.com/hook"}, strings.NewReader(""), io.Discard, io.Discard)
+	if !errors.As(err, &remote) || remote.Code != "read_only" {
+		t.Fatalf("events --webhook: err = %v, want a read_only refusal", err)
 	}
 }
 
@@ -160,7 +165,7 @@ func TestDoctorChecksLinkAndConnection(t *testing.T) {
 	}}
 	report := doctorReport{Problems: []string{}}
 	doctorChecks(context.Background(), fake, &report)
-	if len(report.Problems) != 1 || !strings.Contains(report.Problems[0], "not connected") || report.Methods != 4 {
+	if len(report.Problems) != 1 || !strings.Contains(report.Problems[0], "not connected") || report.Methods != 5 {
 		t.Fatalf("report = %+v", report)
 	}
 }
