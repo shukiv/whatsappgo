@@ -6,7 +6,9 @@ use them; a rebuild does not replace an already running process.
 
 ## Fixed
 
-- Nothing yet.
+- Reading a chat on the phone no longer marks messages that arrived after it as
+  read here: the chat stays unread from the first message the phone had not
+  seen.
 
 ## Changed
 

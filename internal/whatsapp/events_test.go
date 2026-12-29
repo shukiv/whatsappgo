@@ -306,6 +306,39 @@ func TestMarkChatAsReadAppStateEventUpdatesUnreadCount(t *testing.T) {
 	}
 }
 
+// The phone says how far it read. A message that arrived after that point
+// is still unread here, as it is on the phone.
+func TestReadOnThePhoneLeavesLaterMessagesUnread(t *testing.T) {
+	st, err := localstore.OpenMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	ctx := context.Background()
+	jid := types.NewJID("123", types.DefaultUserServer)
+	for _, msg := range []model.Message{
+		{ID: "first", ChatJID: jid.String(), Timestamp: 10_000, Kind: "text", Body: "one", Status: "received"},
+		{ID: "seen", ChatJID: jid.String(), Timestamp: 20_000, Kind: "text", Body: "two", Status: "received"},
+		{ID: "later", ChatJID: jid.String(), Timestamp: 30_000, Kind: "text", Body: "three", Status: "received"},
+	} {
+		if err := st.UpsertMessage(ctx, msg, "Alice", true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := &Client{store: st}
+	c.handleEvent(&waEvents.MarkChatAsRead{JID: jid, Timestamp: time.Unix(40, 0), Action: &waSyncAction.MarkChatAsReadAction{
+		Read:         proto.Bool(true),
+		MessageRange: &waSyncAction.SyncActionMessageRange{LastMessageTimestamp: proto.Int64(20)},
+	}})
+	chat, err := st.GetChat(ctx, jid.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if chat.UnreadCount != 1 {
+		t.Fatalf("after the phone read through the second message, %d are unread, want 1", chat.UnreadCount)
+	}
+}
+
 func TestFullAppStateReplayDoesNotReplaceCurrentUnreadState(t *testing.T) {
 	st, err := localstore.OpenMemory()
 	if err != nil {

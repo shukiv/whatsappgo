@@ -210,7 +210,14 @@ func (c *Client) handleEvent(raw any) {
 				return
 			}
 			if evt.Action.GetRead() {
-				_ = c.store.MarkChatRead(context.Background(), evt.JID.String())
+				// Read through the last message the other device had, not up
+				// to now: what arrived since is still unread. The range is in
+				// seconds; 0 (no range) means now.
+				through := evt.Action.GetMessageRange().GetLastMessageTimestamp()
+				if through > 0 {
+					through = (through+1)*1000 - 1
+				}
+				_ = c.store.MarkChatReadThrough(context.Background(), evt.JID.String(), through)
 			} else {
 				_ = c.store.MarkChatUnread(context.Background(), evt.JID.String())
 			}
