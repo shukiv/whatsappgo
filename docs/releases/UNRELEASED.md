@@ -6,12 +6,22 @@ use them; a rebuild does not replace an already running process.
 
 ## Fixed
 
+- Contacts' status updates are received. WhatsApp sends most of them in a form
+  the older whatsmeow acknowledged and then discarded, so only a few of the
+  statuses WhatsApp Web shows ever appeared here. The updated whatsmeow
+  decrypts them like any other message.
 - Reading a chat on the phone no longer marks messages that arrived after it as
   read here: the chat stays unread from the first message the phone had not
   seen.
 
 ## Changed
 
+- whatsmeow, the library that speaks WhatsApp's protocol, is updated from its
+  2026-08-28 commit to its 2026-12-22 one, with the libraries it needs. The
+  first start migrates the session database by one step, which adds a column
+  the older version ignores, so an older build still opens it. Blocked
+  contacts are now listed by both their LID and their phone number, so Block
+  and Unblock show correctly in either kind of chat.
 - An AI assistant using `whatsappmcp` is offered reading and messaging by
   default. The other tools are opt-in options in the assistant's MCP
   configuration: `--files-dir FOLDER` for sending files from one folder,
