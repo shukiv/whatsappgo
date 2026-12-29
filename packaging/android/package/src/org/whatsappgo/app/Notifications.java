@@ -16,7 +16,11 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.PowerManager;
 import android.provider.Settings;
+import android.util.Base64;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.util.Arrays;
 
 // Android notifications for the daemon running inside this app. The daemon
@@ -27,6 +31,7 @@ import java.util.Arrays;
 public final class Notifications
 {
     static final String EXTRA_CHAT = "org.whatsappgo.chat_jid";
+    private static final String EXTRA_TOKEN = "org.whatsappgo.notification_token";
     static final String CHANNEL_CONNECTION = "connection";
     private static final String CHANNEL_MESSAGES = "messages";
     private static final String CHANNEL_QUIET = "messages_quiet";
@@ -84,6 +89,7 @@ public final class Notifications
         createChannels(app);
         Intent open = new Intent(app, WhatsAppGoActivity.class)
             .putExtra(EXTRA_CHAT, chatJid)
+            .putExtra(EXTRA_TOKEN, token(app))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent pending = PendingIntent.getActivity(app, chatJid.hashCode(), open,
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
@@ -105,6 +111,22 @@ public final class Notifications
         manager(app).notify(chatJid, 1, builder.build());
     }
 
+    // A secret of this install's, which only this app's notifications carry.
+    // The activity is exported, as a launcher's must be, so any app can start
+    // it with a chat extra; one without the secret is ignored.
+    private static synchronized String token(Context context)
+    {
+        SharedPreferences preferences = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE);
+        String token = preferences.getString("intent_token", null);
+        if (token == null) {
+            byte[] random = new byte[32];
+            new SecureRandom().nextBytes(random);
+            token = Base64.encodeToString(random, Base64.NO_WRAP | Base64.URL_SAFE);
+            preferences.edit().putString("intent_token", token).commit();
+        }
+        return token;
+    }
+
     // The chat a tapped notification opened the app for, handed out once.
     public static String takeChat(Context context)
     {
@@ -114,9 +136,12 @@ public final class Notifications
         String chat = intent == null ? null : intent.getStringExtra(EXTRA_CHAT);
         if (chat == null)
             return "";
+        String given = intent.getStringExtra(EXTRA_TOKEN);
         intent.removeExtra(EXTRA_CHAT);
-        // The activity is exported, so any app can start it with this extra.
-        // Only a chat address is taken.
+        intent.removeExtra(EXTRA_TOKEN);
+        if (given == null || !MessageDigest.isEqual(given.getBytes(StandardCharsets.UTF_8),
+                                                     token(context).getBytes(StandardCharsets.UTF_8)))
+            return "";
         if (chat.length() > 128 || !chat.matches("[0-9A-Za-z._:-]+@[0-9A-Za-z.]+"))
             return "";
         return chat;
