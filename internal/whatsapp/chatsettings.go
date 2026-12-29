@@ -339,7 +339,7 @@ func (c *Client) SetContactBlocked(ctx context.Context, chatJID string, blocked 
 	if blocked {
 		action = waEvents.BlocklistChangeActionBlock
 	}
-	if _, err := c.wa.UpdateBlocklist(ctx, target.ToNonAD(), action); err != nil {
+	if _, err := c.wa.UpdateBlocklist(ctx, target.ToNonAD(), action, ""); err != nil {
 		return err
 	}
 	c.emit(gateway.Event{Name: "contact.blocked", Data: map[string]any{"jid": chatJID, "blocked": blocked}})
@@ -349,13 +349,19 @@ func (c *Client) SetContactBlocked(ctx context.Context, chatJID string, blocked 
 // BlockedContacts reports who is currently blocked, so the menus can offer
 // "Block" or "Unblock" rather than guessing.
 func (c *Client) BlockedContacts(ctx context.Context) ([]string, error) {
-	list, err := c.wa.GetBlocklist(ctx)
+	list, err := c.wa.GetBlocklist(ctx, "")
 	if err != nil {
 		return nil, err
 	}
-	blocked := make([]string, 0, len(list.JIDs))
-	for _, jid := range list.JIDs {
-		blocked = append(blocked, jid.String())
+	// Each entry names the contact by LID and, when WhatsApp sends it, by phone
+	// number. A chat is keyed by either, so both are listed.
+	blocked := make([]string, 0, 2*len(list.Items))
+	for _, item := range list.Items {
+		for _, jid := range []types.JID{item.LID, item.PN} {
+			if !jid.IsEmpty() {
+				blocked = append(blocked, jid.String())
+			}
+		}
 	}
 	return blocked, nil
 }
