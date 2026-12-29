@@ -11,11 +11,15 @@ type fakeCaller struct {
 	methods []string
 	params  []any
 	results map[string]json.RawMessage
+	errs    map[string]error
 }
 
 func (f *fakeCaller) Call(_ context.Context, method string, params any) (json.RawMessage, error) {
 	f.methods = append(f.methods, method)
 	f.params = append(f.params, params)
+	if err := f.errs[method]; err != nil {
+		return nil, err
+	}
 	if result := f.results[method]; result != nil {
 		return result, nil
 	}

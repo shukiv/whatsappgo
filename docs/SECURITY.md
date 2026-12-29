@@ -80,6 +80,8 @@ process running as the same Unix user can use that socket to read history, send
 messages, or unlink the profile. Do not expose the socket to a network, and do
 not run untrusted programs under the logged-in account. See the
 [command-line and bot API](API.md) for the complete control surface.
+`whatsappctl --read-only` only stops `whatsappctl` itself from changing
+anything; it does not protect the socket from other programs.
 
 Before reporting a vulnerability, avoid attaching device databases, QR payloads,
 pairing codes, message contents, or logs containing JIDs. Rotate the linked
