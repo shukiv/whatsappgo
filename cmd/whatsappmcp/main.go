@@ -327,6 +327,9 @@ func (s *server) callTool(ctx context.Context, raw json.RawMessage, timeout time
 	if err := s.policy.checkPaths(params.Arguments); err != nil {
 		return textResult(err.Error(), true), nil
 	}
+	if err := s.policy.checkTargets(method, params.Arguments); err != nil {
+		return textResult(err.Error(), true), nil
+	}
 	// A built-in stands for no single method: it calls several, and waits on
 	// the events between them.
 	switch params.Name {

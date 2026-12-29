@@ -40,7 +40,7 @@ var methodKinds = map[string]kind{
 	"chats.list": kindRead, "chats.unread_count": kindRead, "communities.list": kindRead,
 	"community.info": kindRead, "contacts.blocked": kindRead, "contacts.shareable": kindRead,
 	"event.info": kindRead, "group.info": kindRead, "group.invite_preview": kindRead,
-	"group.invite_qr": kindRead, "group.requests.list": kindRead, "labels.list": kindRead,
+	"group.requests.list": kindRead, "labels.list": kindRead,
 	"media.shared": kindRead, "message.get": kindRead, "message.receipts": kindRead,
 	"message.revisions": kindRead, "messages.list": kindRead, "messages.on_date": kindRead,
 	"messages.scheduled": kindRead, "messages.search": kindRead, "messages.starred": kindRead,
@@ -54,8 +54,8 @@ var methodKinds = map[string]kind{
 	"chat.typing": kindMessaging, "chats.mark_all_read": kindMessaging,
 	"contact.presence.subscribe": kindMessaging, "contact.resolve": kindMessaging,
 	"history.refresh": kindMessaging, "history.request": kindMessaging,
-	"link.preview.refresh": kindMessaging, "message.answer_prompt": kindMessaging,
-	"message.delete": kindMessaging, "message.download": kindMessaging, "message.edit": kindMessaging,
+	"message.answer_prompt": kindMessaging, "message.delete": kindMessaging,
+	"message.download": kindMessaging, "message.edit": kindMessaging,
 	"message.forward": kindMessaging, "message.pin": kindMessaging, "message.played": kindMessaging,
 	"message.react": kindMessaging, "message.schedule": kindMessaging, "message.send": kindMessaging,
 	"message.send_buttons": kindMessaging, "message.send_contact": kindMessaging,
@@ -63,9 +63,11 @@ var methodKinds = map[string]kind{
 	"message.unpin": kindMessaging, "message.unschedule": kindMessaging, "poll.create": kindMessaging,
 	"poll.vote": kindMessaging, "sticker.send": kindMessaging,
 
-	// Changing the account. link.preview is here because it fetches any
-	// address it is given, from this computer.
-	"bugreport.submit": kindChange, "channel.create": kindChange, "channel.follow": kindChange,
+	// Changing the account. The link previews are here because they fetch an
+	// address from this computer, and group.invite_qr because it hands out
+	// the group's invite link.
+	"bugreport.submit": kindChange, "group.invite_qr": kindChange, "link.preview.refresh": kindChange,
+	"channel.create": kindChange, "channel.follow": kindChange,
 	"channel.follow_link": kindChange, "channel.mute": kindChange, "channel.post": kindChange,
 	"chat.archive": kindChange, "chat.clear": kindChange, "chat.delete": kindChange,
 	"chat.disappearing": kindChange, "chat.favorite": kindChange, "chat.label": kindChange,
@@ -134,9 +136,11 @@ func (p policy) offers(name string, builtin bool) (bool, string) {
 	}
 }
 
-// checkPaths refuses a file argument outside the folder the owner chose.
-// Every method names its file "path"; Go reads JSON field names without
-// regard to case, so "Path" is the same argument and is checked too.
+// checkPaths refuses a file argument outside the folder the owner chose, and
+// replaces one inside it with the file it resolved to, so the daemon opens
+// the file that was checked. Every method names its file "path"; Go reads
+// JSON field names without regard to case, so "Path" is the same argument
+// and is checked too.
 func (p policy) checkPaths(arguments map[string]any) error {
 	if p.anyPath || p.all {
 		return nil
@@ -156,38 +160,80 @@ func (p policy) checkPaths(arguments map[string]any) error {
 			return errors.New("this assistant may not use files: start whatsappmcp with --files-dir FOLDER " +
 				"to allow the files in one folder, or --allow-any-path to allow any file")
 		}
-		if err := insideFolder(p.filesDir, name); err != nil {
+		resolved, err := insideFolder(p.filesDir, name)
+		if err != nil {
 			return err
+		}
+		arguments[key] = resolved
+	}
+	return nil
+}
+
+// checkTargets refuses, unless changes are allowed, a messaging call that
+// would edit, delete or pin a post in a channel or a status: those reach
+// every follower or contact, as channel.post and status.post do, and both of
+// those are changes. Every "@" part after the first is looked at, because
+// whatsmeow reads the server from the second of them.
+func (p policy) checkTargets(method string, arguments map[string]any) error {
+	if p.changes || p.all {
+		return nil
+	}
+	switch method {
+	case "message.edit", "message.delete", "message.pin", "message.unpin":
+	default:
+		return nil
+	}
+	for key, value := range arguments {
+		jid, isString := value.(string)
+		if !isString || !strings.EqualFold(key, "chat_jid") {
+			continue
+		}
+		for _, server := range strings.Split(jid, "@")[1:] {
+			if server = strings.ToLower(strings.TrimSpace(server)); server == "newsletter" || server == "broadcast" {
+				return fmt.Errorf("changing a channel post or a status is not enabled for this assistant. The "+
+					"account's owner can enable it by adding --allow-changes to the whatsappmcp command "+
+					"in the assistant's MCP configuration (%s)", method)
+			}
 		}
 	}
 	return nil
 }
 
-// insideFolder reports whether name, once its links are followed, is in
-// folder. A file that does not exist yet - an export to write - is judged by
-// the folder it would be written to.
+// insideFolder returns the file name stands for once its links are followed,
+// if that is in folder. A file that does not exist yet - an export to write -
+// is judged by the folder it would be written to. A name must be absolute and
+// clean: Dir and Join read ".." without following links, where the system
+// follows them.
 //
 // shortcut: the file is checked here and opened by the daemon a moment later,
 // so a local program that swaps it for a link in between gets past this. The
 // owner's own account can do that much anyway; the check is against what an
 // assistant can be talked into, which cannot.
-func insideFolder(folder, name string) error {
+func insideFolder(folder, name string) (string, error) {
 	if !filepath.IsAbs(name) {
-		return fmt.Errorf("%q is not an absolute path", name)
+		return "", fmt.Errorf("%q is not an absolute path", name)
+	}
+	if name != filepath.Clean(name) {
+		return "", fmt.Errorf("%q is not a plain path: name the file without \"..\", \".\" or doubled separators", name)
 	}
 	resolved, err := filepath.EvalSymlinks(name)
 	if errors.Is(err, os.ErrNotExist) {
+		// Missing, or a link to something missing: writing through such a
+		// link would create its target, wherever that is.
+		if _, lstatErr := os.Lstat(name); lstatErr == nil {
+			return "", fmt.Errorf("%q is a link to a file that does not exist", name)
+		}
 		var dir string
 		dir, err = filepath.EvalSymlinks(filepath.Dir(name))
 		resolved = filepath.Join(dir, filepath.Base(name))
 	}
 	if err != nil {
-		return fmt.Errorf("%q cannot be used: %v", name, err)
+		return "", fmt.Errorf("%q cannot be used: %v", name, err)
 	}
 	if rel, err := filepath.Rel(folder, resolved); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
-		return fmt.Errorf("%q is outside %s, the one folder this assistant may use files from", name, folder)
+		return "", fmt.Errorf("%q is outside %s, the one folder this assistant may use files from", name, folder)
 	}
-	return nil
+	return resolved, nil
 }
 
 // newPolicy builds the policy from the flags, with the folder resolved once

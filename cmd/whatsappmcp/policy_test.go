@@ -41,6 +41,7 @@ func TestByDefaultAnAssistantReadsAndSendsMessages(t *testing.T) {
 		"pairing.start": "--allow-account-tools", "pairing.phone": "--allow-account-tools",
 		"chat.delete": "--allow-changes", "group.leave": "--allow-changes", "contact.block": "--allow-changes",
 		"profile.set_photo": "--allow-changes", "link.preview": "--allow-changes",
+		"link.preview.refresh": "--allow-changes", "group.invite_qr": "--allow-changes",
 		"a.method.added.later": "--allow-all",
 	} {
 		offered, flagName := (policy{}).offers(name, false)
@@ -148,6 +149,23 @@ func TestFilesAreOnlyTakenFromTheChosenFolder(t *testing.T) {
 	if err := os.Symlink(secret, link); err != nil {
 		t.Fatal(err)
 	}
+	// A link to nothing yet: an export written through it would land outside.
+	dangling := filepath.Join(folder, "export.txt")
+	if err := os.Symlink(filepath.Join(outside, "written.txt"), dangling); err != nil {
+		t.Fatal(err)
+	}
+	// A link to a folder outside, climbed back out of with "..": read as
+	// text it stays in the folder, read by the system it does not.
+	if err := os.Symlink(filepath.Join(outside, "sub"), filepath.Join(folder, "away")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(outside, "sub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(folder, "alias.jpg")
+	if err := os.Symlink(inside, alias); err != nil {
+		t.Fatal(err)
+	}
 	allowed, err := newPolicy(false, false, false, false, folder)
 	if err != nil {
 		t.Fatal(err)
@@ -161,7 +179,11 @@ func TestFilesAreOnlyTakenFromTheChosenFolder(t *testing.T) {
 	for _, arguments := range []map[string]any{
 		{"path": secret},
 		{"path": link},
-		{"path": filepath.Join(folder, "..", "private", "keys.txt")},
+		{"path": folder + "/../private/keys.txt"},
+		{"path": dangling},
+		{"path": folder + "/away/../written.txt"},
+		{"path": folder + "//photo.jpg"},
+		{"path": folder + "/./photo.jpg"},
 		{"Path": secret},
 		{"path": "outbox/photo.jpg"},
 		{"path": 42},
@@ -169,6 +191,10 @@ func TestFilesAreOnlyTakenFromTheChosenFolder(t *testing.T) {
 		if err := allowed.checkPaths(arguments); err == nil {
 			t.Errorf("%v was let through", arguments)
 		}
+	}
+	forwarded := map[string]any{"path": alias}
+	if err := allowed.checkPaths(forwarded); err != nil || forwarded["path"] != inside {
+		t.Errorf("a link inside the folder was forwarded as %v (%v), not as the file it names", forwarded["path"], err)
 	}
 	if err := (policy{}).checkPaths(map[string]any{"path": inside}); err == nil || !strings.Contains(err.Error(), "--files-dir") {
 		t.Errorf("with no folder chosen a file was not refused with the flag to name: %v", err)
@@ -195,6 +221,10 @@ func TestFilesAreOnlyTakenFromTheChosenFolder(t *testing.T) {
 	if !slices.Contains(daemon.called(), "message.send_media") {
 		t.Fatal("a file inside the folder did not reach the daemon")
 	}
+	request(t, s, `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"message_send_media","arguments":{"chat_jid":"1@s.whatsapp.net","path":"`+alias+`"}}}`)
+	if got := daemon.params["path"]; got != inside {
+		t.Fatalf("the daemon was given %v, not the file that was checked", got)
+	}
 }
 
 func TestTheChosenFolderMustExist(t *testing.T) {
@@ -207,5 +237,41 @@ func TestTheChosenFolderMustExist(t *testing.T) {
 	}
 	if _, err := newPolicy(false, false, false, false, file); err == nil {
 		t.Fatal("a file was accepted as the folder")
+	}
+}
+
+func TestChannelPostsAndStatusesNeedChanges(t *testing.T) {
+	for _, jid := range []string{"120363000000000000@newsletter", "status@broadcast", "1@NewsLetter", "1@newsletter@s.whatsapp.net"} {
+		for _, method := range []string{"message.edit", "message.delete", "message.pin", "message.unpin"} {
+			arguments := map[string]any{"chat_jid": jid, "message_id": "ABC"}
+			if err := (policy{}).checkTargets(method, arguments); err == nil || !strings.Contains(err.Error(), "--allow-changes") {
+				t.Errorf("%s on %s was let through by default: %v", method, jid, err)
+			}
+			if err := (policy{changes: true}).checkTargets(method, arguments); err != nil {
+				t.Errorf("%s on %s was refused with --allow-changes: %v", method, jid, err)
+			}
+		}
+	}
+	for _, arguments := range []map[string]any{
+		{"chat_jid": "15550000001@s.whatsapp.net"}, {"chat_jid": "1@g.us"}, {"chat_jid": "1@lid"},
+	} {
+		if err := (policy{}).checkTargets("message.delete", arguments); err != nil {
+			t.Errorf("deleting in a chat %v was refused: %v", arguments, err)
+		}
+	}
+	if err := (policy{}).checkTargets("message.react", map[string]any{"chat_jid": "1@newsletter"}); err != nil {
+		t.Errorf("reacting to a channel post was refused: %v", err)
+	}
+
+	daemon := &fakeDaemon{discovery: json.RawMessage(`{"methods":[
+		{"name":"message.delete","summary":"Delete a message","mutating":true,"params_example":{"chat_jid":"1@s.whatsapp.net","message_id":"ABC"}}
+	]}`)}
+	s := policyServer(policy{}, daemon)
+	reply := request(t, s, `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"message_delete","arguments":{"Chat_JID":"1@newsletter","message_id":"ABC"}}}`)
+	if result := reply["result"].(map[string]any); result["isError"] != true {
+		t.Fatalf("a channel post was deleted by default: %#v", result)
+	}
+	if slices.Contains(daemon.called(), "message.delete") {
+		t.Fatal("deleting a channel post reached the daemon")
 	}
 }

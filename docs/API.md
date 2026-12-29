@@ -562,10 +562,10 @@ whatsappctl send --to alice@lid --text "Great photo" \
 ## Model Context Protocol
 
 `whatsappmcp` serves the same methods to an AI assistant over the Model Context
-Protocol. It holds no list of its own: on the first listing it asks the daemon
-through `rpc.discover` and turns each method into a tool, so a method added to
-the daemon is callable without changing the server, and one removed stops being
-offered. A tool is the method name with underscores where the method uses dots
+Protocol. On the first listing it asks the daemon through `rpc.discover` and
+turns each method the owner has allowed into a tool (see
+[choosing what an assistant may do](#choosing-what-an-assistant-may-do)), so a
+method removed from the daemon stops being offered. A tool is the method name with underscores where the method uses dots
 (`message.send` becomes `message_send`), and a tool that changes the account is
 described as `[mutating]`.
 
@@ -613,10 +613,13 @@ A tool that is not switched on is not listed to the assistant. If it is called
 anyway, the answer names the flag that would allow it, so the assistant can tell
 you what to change. A method added to the daemon in a later version is offered
 only with `--allow-all` until it has been sorted into one of these groups.
+Editing, deleting or pinning a post in a channel or a status reaches every
+follower or contact, so it counts as a change and needs `--allow-changes`.
 
-A file is judged after its links are followed, so a link inside the folder to a
-file outside it is refused, as is a name that climbs out of it with `..`. The
-folder must exist when the server starts.
+A file is named by its full path, without `..` or `.` in it, and is judged
+after its links are followed: a link inside the folder to a file outside it is
+refused, and so is a link to a file that does not exist. The folder must exist
+when the server starts.
 
 Most assistants keep the command and its arguments in a JSON configuration
 file. An entry that adds a folder for files looks like this:
