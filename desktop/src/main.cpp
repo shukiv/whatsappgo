@@ -3553,6 +3553,15 @@ QtObject {
                 }
                 function currentDay() { return RowTime.daySeparator(new Date(2020, 10, 29).getTime()) }
                 function clockAt(hour, minute) { return RowTime.clock(new Date(2020, 10, 29, hour, minute)) }
+                // WhatsApp Web's default avatars: the last digit of the address
+                // picks the colour; a broadcast list stays grey.
+                Avatar { id: lidAvatar; jid: "123456789012347@lid"; title: "Maily" }
+                Avatar { id: listAvatar; jid: "123456789@broadcast"; title: "List" }
+                Avatar { id: bareAvatar; title: "" }
+                function avatarColours() {
+                    return [Theme.dark, String(lidAvatar.background), String(lidAvatar.foreground), lidAvatar.personIcon,
+                            String(listAvatar.background) === String(Theme.avatar), bareAvatar.personIcon]
+                }
             }
         )QML", QUrl(QStringLiteral("qrc:/schedule-send-test.qml")));
         std::unique_ptr<QObject> harness(component.create());
@@ -3627,6 +3636,20 @@ QtObject {
                                        Q_ARG(QVariant, 7), Q_ARG(QVariant, 4))
             || morning.toString().startsWith(QLatin1Char('0')) || !morning.toString().contains(QStringLiteral("7:04"))) {
             qWarning() << "seven past four in the morning reads" << morning;
+            return WHATSAPPGO_TEST_FAILURE();
+        }
+        QVariant avatars;
+        if (!QMetaObject::invokeMethod(harness.get(), "avatarColours", Q_RETURN_ARG(QVariant, avatars))) {
+            qWarning() << "no avatarColours";
+            return WHATSAPPGO_TEST_FAILURE();
+        }
+        const auto colours = avatars.toList();
+        if (colours.size() != 6 || (!colours.at(0).toBool()
+                && (colours.at(1).toString() != QStringLiteral("#f4ded1") || colours.at(2).toString() != QStringLiteral("#855538")
+                    || colours.at(3).toBool() || !colours.at(4).toBool()))
+            || !colours.at(5).toBool()) {
+            qWarning() << "default avatars are" << colours << "; want brown for a LID ending in 7, grey for a list,"
+                       << "and the person icon with no name";
             return WHATSAPPGO_TEST_FAILURE();
         }
         QVariant oldDay;

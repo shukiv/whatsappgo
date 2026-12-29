@@ -77,6 +77,13 @@ QtObject {
     readonly property color icon: dark ? "#AEBAC1" : "#54545A"
     readonly property color avatar: dark ? "#374248" : "#E7E5E2"
     readonly property color avatarText: dark ? "#DDE5EA" : "#54545A"
+    // WhatsApp Web's default-avatar colours (light theme), picked by the last
+    // digit of a contact's address; see Avatar.qml and
+    // docs/WHATSAPP_WEB_MEASUREMENTS.md. The dark set is not measured yet.
+    readonly property var avatarPalette: ["#FFDAE7", "#CAECFA", "#FFF0D4", "#E8E0FF", "#CBF2EE",
+                                          "#FEE2D8", "#D2E8FE", "#F4DED1", "#FBD8DC", "#D9FDD3"]
+    readonly property var avatarPaletteText: ["#D42A66", "#027EB5", "#9D6C2C", "#5E47DE", "#028377",
+                                              "#C4532D", "#0063CB", "#855538", "#B80531", "#1B8755"]
     readonly property color danger: dark ? "#F15C6D" : "#EA0038"
     readonly property color dangerText: "#FFFFFF"
     readonly property color attachmentDocument: dark ? "#A78BFA" : "#7F66FF"

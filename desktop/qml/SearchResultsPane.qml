@@ -142,6 +142,7 @@ Item {
                     Layout.preferredHeight: 49
                     diameter: 49
                     title: contactRow.contactName
+                    jid: String(item.jid || "")
                     source: Theme.fileUrl(item.avatar_path)
                 }
                 Label {

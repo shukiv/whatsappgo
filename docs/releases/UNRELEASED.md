@@ -24,6 +24,9 @@ use them; a rebuild does not replace an already running process.
   WhatsApp writes it ("+57 310 8863302"), with the name they gave themselves
   shown as "~name" in contact info. Saved contacts and businesses keep their
   names. Searching finds such a chat by either. As in WhatsApp Web.
+- A contact or group with no photo gets WhatsApp Web's colours: one of ten
+  pastel backgrounds with a matching letter, picked from the address as Web
+  picks it, and the person icon when there is no name.
 - Times are written as the system's locale writes them, without a leading zero
   on the hour ("7:04", or "7:04 PM"), in the chat list, bubbles and last seen,
   as in WhatsApp Web.

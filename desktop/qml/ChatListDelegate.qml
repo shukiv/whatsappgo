@@ -287,6 +287,7 @@ ItemDelegate {
                     visible: root.statusGroupIndex < 0
                     diameter: 49
                     title: root.displayTitle
+                    jid: String(root.modelData.jid || "")
                     fallbackIdentity: root.fallbackIdentity
                     source: Theme.fileUrl(root.modelData.avatar_path)
                 }

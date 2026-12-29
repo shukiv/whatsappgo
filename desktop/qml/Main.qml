@@ -2121,6 +2121,7 @@ ApplicationWindow {
                                     Layout.preferredHeight: 48
                                     diameter: 48
                                     title: window.friendlyTitle(backend.selectedChat.title, backend.selectedChat.jid)
+                                    jid: String(backend.selectedChat.jid || "")
                                     fallbackIdentity: title.startsWith("+") || title.startsWith(qsTr("Contact ·"))
                                     source: Theme.fileUrl(backend.selectedChat.avatar_path)
                                     Accessible.ignored: true

@@ -292,6 +292,7 @@ Rectangle {
                         Layout.preferredHeight: 52
                         diameter: 52
                         title: root.displayTitle(modelData)
+                        jid: String(modelData.jid || "")
                         source: Theme.fileUrl(modelData.avatar_path)
                     }
                     ColumnLayout {
