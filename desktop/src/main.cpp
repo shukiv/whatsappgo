@@ -3578,9 +3578,15 @@ QtObject {
                 Avatar { id: lidAvatar; jid: "123456789012347@lid"; title: "Maily" }
                 Avatar { id: listAvatar; jid: "123456789@broadcast"; title: "List" }
                 Avatar { id: bareAvatar; title: "" }
+                // Web's letter: a chat titled by its number takes the name the
+                // person gave themselves, and a username skips its "@".
+                Avatar { id: numberAvatar; title: "+57 324 2966276"; fallbackIdentity: true; letterName: "maily" }
+                Avatar { id: usernameAvatar; title: "@juan_mp29" }
+                Avatar { id: anonymousAvatar; title: "+57 324 2966276"; fallbackIdentity: true }
                 function avatarColours() {
                     return [Theme.dark, String(lidAvatar.background), String(lidAvatar.foreground), lidAvatar.personIcon,
-                            String(listAvatar.background) === String(Theme.avatar), bareAvatar.personIcon]
+                            String(listAvatar.background) === String(Theme.avatar), bareAvatar.personIcon,
+                            numberAvatar.letter + usernameAvatar.letter + lidAvatar.letter, anonymousAvatar.personIcon]
                 }
             }
         )QML", QUrl(QStringLiteral("qrc:/schedule-send-test.qml")));
@@ -3664,12 +3670,12 @@ QtObject {
             return WHATSAPPGO_TEST_FAILURE();
         }
         const auto colours = avatars.toList();
-        if (colours.size() != 6 || (!colours.at(0).toBool()
+        if (colours.size() != 8 || (!colours.at(0).toBool()
                 && (colours.at(1).toString() != QStringLiteral("#f4ded1") || colours.at(2).toString() != QStringLiteral("#855538")
                     || colours.at(3).toBool() || !colours.at(4).toBool()))
-            || !colours.at(5).toBool()) {
+            || !colours.at(5).toBool() || colours.at(6).toString() != QStringLiteral("MJM") || !colours.at(7).toBool()) {
             qWarning() << "default avatars are" << colours << "; want brown for a LID ending in 7, grey for a list,"
-                       << "and the person icon with no name";
+                       << "the letters M, J and M, and the person icon with no name";
             return WHATSAPPGO_TEST_FAILURE();
         }
         QVariant oldDay;
@@ -8152,6 +8158,16 @@ QtObject {
             }
             if (shown != webOrder) {
                 qInfo().noquote() << QStringLiteral("FAIL: chat menu order %1").arg(shown.join(QLatin1Char(',')));
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+            // The divider is a line across the menu, not a zero-sized item:
+            // the menu's Column ignores Layout sizes.
+            auto *divider = menu->findChild<QQuickItem *>(QStringLiteral("conversationMenuDivider"));
+            if (!divider || divider->height() != 9 || divider->childItems().isEmpty()
+                || divider->childItems().constFirst()->height() != 1
+                || divider->childItems().constFirst()->width() != divider->width() - 16
+                || divider->width() < 100) {
+                qInfo().noquote() << QStringLiteral("FAIL: the chat menu's divider is not a 1 px line across it");
                 return WHATSAPPGO_TEST_FAILURE();
             }
             for (const auto &name : {QStringLiteral("conversationBlockItem"), QStringLiteral("conversationClearItem"),

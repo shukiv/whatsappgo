@@ -7,6 +7,9 @@ Item {
     property string title: ""
     property url source
     property bool fallbackIdentity: false
+    // The name the letter comes from when the title is not a name (a phone
+    // number): what the person called themselves.
+    property string letterName: ""
     property int diameter: 49
     // The address picks the colour, as WhatsApp Web does: the last digit of
     // its user part (0 when that is not a digit). Web takes the LID, which is
@@ -25,8 +28,14 @@ Item {
     readonly property bool paletted: paletteIndex >= 0 && !Theme.dark
     readonly property color background: paletted ? Theme.avatarPalette[paletteIndex] : Theme.avatar
     readonly property color foreground: paletted ? Theme.avatarPaletteText[paletteIndex] : Theme.avatarText
-    // With no name to take a letter from, Web draws the person icon.
-    readonly property bool personIcon: fallbackIdentity || !title
+    // Web's letter: the first of the name, past a leading "@" or "~"; for a
+    // chat titled by its number, the first of the name the person gave
+    // themselves. With no name at all, the person icon.
+    readonly property string letter: {
+        const name = String((root.fallbackIdentity ? root.letterName : root.title) || "").replace(/^[\s@~]+/, "")
+        return name.length > 0 ? Array.from(name)[0].toUpperCase() : ""
+    }
+    readonly property bool personIcon: letter === ""
 
     implicitWidth: diameter
     implicitHeight: diameter
@@ -40,7 +49,7 @@ Item {
     Label {
         anchors.centerIn: parent
         visible: !root.personIcon && avatarSource.status !== Image.Ready
-        text: root.title.charAt(0).toUpperCase()
+        text: root.letter
         color: root.foreground
         // Web: 20 px at weight 545 on a 48 px avatar.
         font.pixelSize: Math.round(root.diameter * 20 / 48)

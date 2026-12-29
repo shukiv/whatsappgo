@@ -34,6 +34,7 @@ Use the supplied light/dark artwork without recoloring it.
 | channels | radio |
 | chats | message-circle-more |
 | check | check |
+| clear-chat | circle-minus |
 | check-check | check-check |
 | chevron-down | chevron-down |
 | chevron-right | chevron-right |
@@ -42,6 +43,7 @@ Use the supplied light/dark artwork without recoloring it.
 | contact | contact-round |
 | copy | copy |
 | delete | trash |
+| disappearing | timer |
 | document | file-text |
 | download | download |
 | edit | pencil |
@@ -71,6 +73,7 @@ Use the supplied light/dark artwork without recoloring it.
 | rotate-left | rotate-ccw |
 | rotate-right | rotate-cw |
 | search | search |
+| select | square-check |
 | send | send |
 | settings | settings |
 | bell | bell |

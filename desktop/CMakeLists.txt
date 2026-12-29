@@ -236,6 +236,7 @@ qt_add_qml_module(whatsappgo
         qml/BugReportDialog.qml
         qml/WhatsAppMenuPopup.qml
         qml/WhatsAppMenuItem.qml
+        qml/WhatsAppMenuDivider.qml
         qml/VoiceRecorder.qml
         qml/MediaPreview.qml
         qml/ScheduleSendDialog.qml
@@ -273,6 +274,9 @@ qt_add_qml_module(whatsappgo
         qml/icons/calls.svg
         qml/icons/channels.svg
         qml/icons/check.svg
+        qml/icons/clear-chat.svg
+        qml/icons/disappearing.svg
+        qml/icons/select.svg
         qml/icons/check-check.svg
         qml/icons/chevron-down.svg
         qml/icons/communities.svg

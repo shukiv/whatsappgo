@@ -289,6 +289,7 @@ ItemDelegate {
                     title: root.displayTitle
                     jid: String(root.modelData.jid || "")
                     fallbackIdentity: root.fallbackIdentity
+                    letterName: String(root.modelData.push_name || "")
                     source: Theme.fileUrl(root.modelData.avatar_path)
                 }
             }
@@ -608,13 +609,7 @@ ItemDelegate {
             onClicked: chatListsMenu.opened ? chatListsMenu.close() : chatListsMenu.open()
         }
 
-        Rectangle {
-            Layout.fillWidth: true
-            Layout.preferredHeight: 1
-            Layout.topMargin: 4
-            Layout.bottomMargin: 4
-            color: Theme.border
-        }
+        WhatsAppMenuDivider {}
 
         WhatsAppMenuItem {
             objectName: "chatBlockItem"
@@ -636,7 +631,7 @@ ItemDelegate {
         WhatsAppMenuItem {
             objectName: "chatClearItem"
             text: qsTr("Clear chat")
-            iconSource: Qt.resolvedUrl("icons/block.svg")
+            iconSource: Qt.resolvedUrl("icons/clear-chat.svg")
             onClicked: {
                 chatMenu.close()
                 clearChatDialog.open()

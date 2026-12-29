@@ -2123,6 +2123,7 @@ ApplicationWindow {
                                     title: window.friendlyTitle(backend.selectedChat.title, backend.selectedChat.jid)
                                     jid: String(backend.selectedChat.jid || "")
                                     fallbackIdentity: title.startsWith("+") || title.startsWith(qsTr("Contact ·"))
+                                    letterName: String(backend.selectedChat.push_name || "")
                                     source: Theme.fileUrl(backend.selectedChat.avatar_path)
                                     Accessible.ignored: true
                                 }
@@ -2210,7 +2211,7 @@ ApplicationWindow {
                                 WhatsAppMenuItem {
                                     objectName: "conversationSelectItem"
                                     text: qsTr("Select messages")
-                                    iconSource: Qt.resolvedUrl("icons/check.svg")
+                                    iconSource: Qt.resolvedUrl("icons/select.svg")
                                     onClicked: { conversationMenu.close(); window.beginMessageSelection() }
                                 }
                                 WhatsAppMenuItem {
@@ -2229,7 +2230,7 @@ ApplicationWindow {
                                 WhatsAppMenuItem {
                                     objectName: "conversationDisappearingItem"
                                     text: qsTr("Disappearing messages")
-                                    iconSource: Qt.resolvedUrl("icons/mute.svg")
+                                    iconSource: Qt.resolvedUrl("icons/disappearing.svg")
                                     onClicked: { conversationMenu.close(); disappearingDialog.open() }
                                 }
                                 WhatsAppMenuItem {
@@ -2266,16 +2267,7 @@ ApplicationWindow {
                                     iconSource: Qt.resolvedUrl("icons/close.svg")
                                     onClicked: { conversationMenu.close(); backend.closeChat() }
                                 }
-                                // Web's divider: 1 px, 8 px in from each side.
-                                Rectangle {
-                                    Layout.fillWidth: true
-                                    Layout.preferredHeight: 1
-                                    Layout.topMargin: 4
-                                    Layout.bottomMargin: 4
-                                    Layout.leftMargin: 8
-                                    Layout.rightMargin: 8
-                                    color: Theme.dark ? Theme.border : Qt.rgba(0, 0, 0, 0.10)
-                                }
+                                WhatsAppMenuDivider { objectName: "conversationMenuDivider" }
                                 WhatsAppMenuItem {
                                     objectName: "conversationBlockItem"
                                     readonly property bool blocked:
@@ -2294,7 +2286,7 @@ ApplicationWindow {
                                 WhatsAppMenuItem {
                                     objectName: "conversationClearItem"
                                     text: qsTr("Clear chat")
-                                    iconSource: Qt.resolvedUrl("icons/block.svg")
+                                    iconSource: Qt.resolvedUrl("icons/clear-chat.svg")
                                     onClicked: { conversationMenu.close(); conversationClearDialog.open() }
                                 }
                                 WhatsAppMenuItem {
@@ -2983,19 +2975,23 @@ ApplicationWindow {
                             color: Theme.composer
 
                             // Web draws a soft shadow (0 1px 6px, 12% black)
-                            // rather than a border. Two faint layers below
-                            // the pill come close without an effects module.
+                            // rather than a border. Faint layers, each a pixel
+                            // wider, add up to its falloff without an effects
+                            // module: about 7 px below, 4 above, 7% at the edge.
                             Repeater {
-                                model: Theme.dark ? 0 : 2
+                                model: Theme.dark ? [] : [0.020, 0.012, 0.013, 0.008, 0.008, 0.004, 0.004]
                                 Rectangle {
                                     required property int index
+                                    required property real modelData
+                                    readonly property int reach: index + 1
                                     z: -1
                                     anchors.fill: parent
-                                    anchors.margins: -1 - index
-                                    anchors.topMargin: -index
-                                    anchors.bottomMargin: -2 - index
-                                    radius: parent.radius + 1 + index
-                                    color: Qt.rgba(0, 0, 0, index === 0 ? 0.07 : 0.03)
+                                    anchors.leftMargin: -(reach - 1)
+                                    anchors.rightMargin: -(reach - 1)
+                                    anchors.topMargin: -Math.max(0, reach - 2)
+                                    anchors.bottomMargin: -reach
+                                    radius: parent.radius + reach - 1
+                                    color: Qt.rgba(0, 0, 0, modelData)
                                 }
                             }
 
