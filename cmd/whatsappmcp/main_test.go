@@ -85,7 +85,7 @@ func (f *fakeDaemon) connections() (int, int) {
 
 func testServer(t *testing.T, daemon *fakeDaemon) *server {
 	t.Helper()
-	return newServer(func(context.Context) (caller, error) {
+	return newServer(allowAll, func(context.Context) (caller, error) {
 		daemon.mu.Lock()
 		daemon.dials++
 		// A connection is recorded beside the calls: the daemon subscribes one

@@ -586,6 +586,54 @@ error.
 | `--daemon` | Path to `whatsappd`. By default the copy beside this binary, else whatever is on `PATH`. |
 | `--no-start` | Never start a daemon; fail if none is listening. |
 | `--timeout` | How long one call may take. Default 30s. |
+| `--allow-changes` | Opt-in. Also offer the tools that change the account beyond messaging. |
+| `--allow-account-tools` | Opt-in. Also offer exporting the account, unlinking it, and linking it. |
+| `--files-dir` | Opt-in. The one folder whose files tools may send, and where they may write. |
+| `--allow-any-path` | Opt-in. Let tools use any file, not only those in `--files-dir`. |
+| `--allow-all` | Opt-in. Offer every tool, including ones the daemon gains later, with any file. |
+
+### Choosing what an assistant may do
+
+Out of the box an assistant may **read the account and send and receive
+messages**, and nothing more. Everything else is still there: each further group
+of tools is an **opt-in option in the assistant's MCP configuration**, switched
+on by adding a flag to the `whatsappmcp` command. Nothing is turned on by the
+assistant itself.
+
+| Tools | Offered |
+| --- | --- |
+| Reading: chats, messages, search, contacts, groups, channels, calls, settings | Always |
+| Messaging: send, reply, react, edit, delete, forward, star, pin, polls, read receipts, typing | Always |
+| Files, for any tool that takes one: sending media, exporting a chat, a new photo | Only from the folder given with `--files-dir`, or any file with `--allow-any-path` |
+| Changes: archive, mute, pin, clear or delete chats; create, join, leave or manage groups, communities and channels; block or save contacts; profile, privacy, settings and status; link previews, updates and bug reports | With `--allow-changes` |
+| The linked device: `profile_export`, `account_logout`, `pairing_qr`, `pairing_phone`, `pairing_wait` | With `--allow-account-tools` |
+| Every tool, and any file | With `--allow-all` |
+
+A tool that is not switched on is not listed to the assistant. If it is called
+anyway, the answer names the flag that would allow it, so the assistant can tell
+you what to change. A method added to the daemon in a later version is offered
+only with `--allow-all` until it has been sorted into one of these groups.
+
+A file is judged after its links are followed, so a link inside the folder to a
+file outside it is refused, as is a name that climbs out of it with `..`. The
+folder must exist when the server starts.
+
+Most assistants keep the command and its arguments in a JSON configuration
+file. An entry that adds a folder for files looks like this:
+
+```json
+{
+  "mcpServers": {
+    "whatsapp": {
+      "command": "/opt/whatsappgo/bin/whatsappmcp",
+      "args": ["--profile", "default", "--files-dir", "/home/me/WhatsApp files"]
+    }
+  }
+}
+```
+
+Add `"--allow-changes"` or `"--allow-account-tools"` to `args` to switch those
+groups on, and restart the assistant so it starts the server again.
 
 **It starts a daemon when it needs one.** Every call dials the profile's socket
 first, so an account the desktop application is already running is reached
@@ -597,7 +645,9 @@ server. That makes the whole account usable with no desktop at all.
 ### Linking an account
 
 A profile with no account linked to it answers `status_get` with
-`logged_in: false`, and every other method fails. Two tools beyond the daemon's
+`logged_in: false`, and every other method fails. Linking is an opt-in option:
+start `whatsappmcp` with `--allow-account-tools` for these tools to be offered,
+and remove it again once the account is linked. Two tools beyond the daemon's
 methods exist for this, because linking is the one exchange whose answer does
 not arrive as a reply to a call:
 
@@ -666,7 +716,7 @@ duplicate one safely. WhatsApp permits **four linked devices**, so the
 supported way to have a second machine is to link it as its own device:
 
 ```bash
-whatsappmcp --profile israeli-pi     # then call the pairing_qr tool and scan it
+whatsappmcp --profile israeli-pi --allow-account-tools   # then call pairing_qr and scan it
 ```
 
 The cost is history: WhatsApp sends a newly linked device only a recent window,

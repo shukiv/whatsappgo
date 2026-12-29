@@ -301,7 +301,8 @@ to keep it. Emoji show as squares there whatever the font.
   media sending, contact resolution, and a discoverable local API for bots
 - `whatsappmcp` serves the same local API over the Model Context Protocol, so
   an assistant can read and act on the account through the tools the daemon
-  already publishes
+  already publishes; reading and messaging are on by default, and the rest are
+  opt-in flags in the assistant's configuration
 
 **Packaging**
 
@@ -405,6 +406,14 @@ each one as a tool: `message.send` becomes `message_send`, and every tool that
 changes the account is marked `[mutating]`. If no backend is listening for the
 profile, it starts one headless and stops it when the assistant closes the
 server.
+
+By default an assistant may read the account and send and receive messages.
+The rest are opt-in options in the assistant's MCP configuration, each a flag
+on the `whatsappmcp` command: `--files-dir FOLDER` lets tools send files from
+one folder, `--allow-changes` adds the tools that change chats, groups, contacts
+and settings, and `--allow-account-tools` adds exporting, unlinking and linking
+the account. See
+[choosing what an assistant may do](docs/API.md#choosing-what-an-assistant-may-do).
 
 The [API guide](docs/API.md) has every method, the event names, linking a
 headless profile, moving an account to another machine, and more examples.

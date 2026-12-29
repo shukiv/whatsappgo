@@ -407,9 +407,13 @@ on the network. `whatsappctl` is a thin same-user client for this protocol; it
 does not start a daemon. `rpc.discover` provides the installed method and event
 catalogue. See [Command-line and bot API](API.md).
 
-`whatsappmcp` is the same client wearing another protocol: it serves every
-method `rpc.discover` lists to a Model Context Protocol client, so it holds no
-catalogue of its own and gains a method when the daemon does. It differs from
+`whatsappmcp` is the same client wearing another protocol: it serves the
+methods `rpc.discover` lists to a Model Context Protocol client, so it holds no
+catalogue of its own. Which of them it offers is the owner's choice, made with
+flags in the assistant's configuration: reading and messaging by default, the
+rest opt-in, and files only from one chosen folder (`cmd/whatsappmcp/policy.go`).
+A method the daemon gains later is offered only with `--allow-all` until it is
+sorted into a group. It differs from
 `whatsappctl` in one way that matters to this diagram - it *will* start a
 daemon. Finding nothing listening for its profile, it starts one headless with
 `--exit-with-parent`, which makes an account usable with no desktop client at
