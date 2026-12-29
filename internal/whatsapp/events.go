@@ -1128,7 +1128,14 @@ func (c *Client) handleHistorySync(evt *waEvents.HistorySync) {
 		if err != nil {
 			continue
 		}
-		c.linkChatIdentity(context.Background(), chatJID, types.JID{})
+		// The conversation says its other address itself; the device's own
+		// mapping, which whatsmeow stores in the background, may not have it yet.
+		other := conversation.GetLidJID()
+		if chatJID.Server == types.HiddenUserServer {
+			other = conversation.GetPnJID()
+		}
+		alt, _ := types.ParseJID(other)
+		c.linkChatIdentity(context.Background(), chatJID, alt)
 		chatJIDs = append(chatJIDs, chatJID.String())
 		title := conversation.GetName()
 		if title == "" {

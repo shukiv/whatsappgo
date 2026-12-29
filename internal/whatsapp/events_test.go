@@ -1643,6 +1643,35 @@ func TestHistorySyncPutsBothAddressesOfOnePersonInOneConversation(t *testing.T) 
 	}
 }
 
+// A history conversation carries its other address, and that is enough to pair
+// the two even before the device's own mapping has it.
+func TestHistorySyncPairsTheAddressesAConversationCarries(t *testing.T) {
+	st, err := localstore.OpenMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	ctx := context.Background()
+	phone := types.NewJID("972502215544", types.DefaultUserServer)
+	hidden := types.NewJID("123456789012345", types.HiddenUserServer)
+	if err := st.UpsertMessage(ctx, model.Message{ID: "earlier", ChatJID: phone.String(), Timestamp: 100, Kind: "text", Body: "before", Status: "received"}, "Max Komp", false); err != nil {
+		t.Fatal(err)
+	}
+	c := &Client{store: st, lookupIdentity: func(context.Context, types.JID) types.JID { return types.JID{} }}
+	c.handleHistorySync(&waEvents.HistorySync{Data: &waHistorySync.HistorySync{
+		SyncType: waHistorySync.HistorySync_INITIAL_BOOTSTRAP.Enum(),
+		Conversations: []*waHistorySync.Conversation{{
+			ID:               proto.String(hidden.String()),
+			PnJID:            proto.String(phone.String()),
+			Name:             proto.String("Max Komp"),
+			LastMsgTimestamp: proto.Uint64(1),
+		}},
+	}})
+	if got := st.CanonicalChatJID(ctx, phone.String()); got != hidden.String() {
+		t.Fatalf("the phone address still opens its own conversation: %q", got)
+	}
+}
+
 func TestAMessageUnderTheOtherAddressArrivesUnderTheStoredConversation(t *testing.T) {
 	st, err := localstore.OpenMemory()
 	if err != nil {
