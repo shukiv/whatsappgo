@@ -32,7 +32,9 @@ func ValidateSendTarget(chatJID string) error {
 	if target == "" {
 		return errors.New("chat_jid is required")
 	}
-	at := strings.LastIndex(target, "@")
+	// The server is what follows the first "@", as whatsmeow reads it, so a
+	// second "@" stays part of it and fails the check below.
+	at := strings.Index(target, "@")
 	if at <= 0 || at == len(target)-1 {
 		return errors.New("chat_jid must be a chat address such as 15551234567@s.whatsapp.net")
 	}
