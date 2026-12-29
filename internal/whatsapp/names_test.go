@@ -1,0 +1,134 @@
+package whatsapp
+
+import (
+	"context"
+	"testing"
+
+	"go.mau.fi/whatsmeow/types"
+
+	"github.com/shukiv/whatsappgo/internal/gateway"
+	"github.com/shukiv/whatsappgo/internal/model"
+	localstore "github.com/shukiv/whatsappgo/internal/store"
+)
+
+// The strings are WhatsApp Web's own, read off its chat list and contact info.
+func TestPhoneNumbersAreWrittenAsWhatsAppWritesThem(t *testing.T) {
+	for digits, want := range map[string]string{
+		"573108863302": "+57 310 8863302",
+		"573242966276": "+57 324 2966276",
+		"573112000000": "+57 311 2000000",
+		// Not a phone number's digits: a LID's are too long, a masked
+		// number has characters in it.
+		"201850896818405123": "",
+		"57310∙∙∙∙302":       "",
+		"123":                "",
+	} {
+		if got := displayPhone(digits); got != want {
+			t.Errorf("displayPhone(%q) = %q, want %q", digits, got, want)
+		}
+	}
+}
+
+func TestOnlyPeopleThePhoneHasNotSavedAreTitledByNumber(t *testing.T) {
+	const phone = "573108863302"
+	pushOnly := types.ContactInfo{Found: true, PushName: "MADASEAL"}
+	for _, test := range []struct {
+		name     string
+		title    string
+		phone    string
+		contacts []types.ContactInfo
+		number   string
+		push     string
+	}{
+		{"a push name only", "MADASEAL", phone, []types.ContactInfo{pushOnly}, "+57 310 8863302", "MADASEAL"},
+		{"no name at all", phone, phone, []types.ContactInfo{{}}, "+57 310 8863302", ""},
+		// The LID entry has only the push name; the phone entry has the name
+		// the phone saved, which wins.
+		{"saved under the other address", "MADASEAL", phone,
+			[]types.ContactInfo{pushOnly, {Found: true, FullName: "Fruver Madaseal"}}, "", ""},
+		{"a first name", "MADASEAL", phone, []types.ContactInfo{{FirstName: "Ana", PushName: "MADASEAL"}}, "", ""},
+		{"a business", "Claro Colombia", "573112000000",
+			[]types.ContactInfo{{BusinessName: "Claro Colombia", PushName: "Claro"}}, "", ""},
+		{"a title from somewhere else", "Fruver", phone, []types.ContactInfo{pushOnly}, "", ""},
+		{"no number known", "MADASEAL", "", []types.ContactInfo{pushOnly}, "", ""},
+	} {
+		number, push, ok := unsavedName(test.title, "201850896818405", test.phone, test.contacts)
+		if number != test.number || push != test.push || ok != (test.number != "") {
+			t.Errorf("%s: got (%q, %q, %v), want (%q, %q)", test.name, number, push, ok, test.number, test.push)
+		}
+	}
+}
+
+// A chat kept under its LID takes the number from the phone-number address
+// linked to it, and the client offers the naming to the service.
+func TestAChatUnderItsLIDIsTitledByTheLinkedNumber(t *testing.T) {
+	st, err := localstore.OpenMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	ctx := context.Background()
+	pn := types.NewJID("573108863302", types.DefaultUserServer)
+	lid := types.NewJID("201850896818405", types.HiddenUserServer)
+	saved := types.NewJID("573001112233", types.DefaultUserServer)
+	// Saved by the phone under its number, known here by its LID.
+	savedLID := types.NewJID("201850896818406", types.HiddenUserServer)
+	savedPN := types.NewJID("573004445566", types.DefaultUserServer)
+	if err := st.UpsertMessage(ctx, model.Message{ID: "m1", ChatJID: lid.String(), Timestamp: 1, Kind: "text", Body: "hola", Status: "received"}, "MADASEAL", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.LinkChatAliases(ctx, lid.String(), pn.String()); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertMessage(ctx, model.Message{ID: "m2", ChatJID: saved.String(), Timestamp: 2, Kind: "text", Body: "hi", Status: "received"}, "Ana", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertMessage(ctx, model.Message{ID: "m3", ChatJID: savedLID.String(), Timestamp: 3, Kind: "text", Body: "hey", Status: "received"}, "Bob", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.LinkChatAliases(ctx, savedLID.String(), savedPN.String()); err != nil {
+		t.Fatal(err)
+	}
+	c := &Client{store: st, subs: make(map[uint64]func(gateway.Event))}
+	c.lookupContact = func(_ context.Context, jid types.JID) types.ContactInfo {
+		switch jid {
+		case lid:
+			return types.ContactInfo{Found: true, PushName: "MADASEAL"}
+		case saved:
+			return types.ContactInfo{Found: true, FullName: "Ana Gómez", PushName: "Ana"}
+		case savedLID:
+			return types.ContactInfo{Found: true, PushName: "Bob"}
+		case savedPN:
+			return types.ContactInfo{Found: true, FullName: "Roberto Díaz"}
+		}
+		return types.ContactInfo{}
+	}
+	var _ gateway.ChatNamer = c
+
+	chats, err := st.ListChats(ctx, 10, 0, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.NameUnsavedChats(ctx, chats)
+	byJID := map[string]model.Chat{}
+	for _, chat := range chats {
+		byJID[chat.JID] = chat
+	}
+	if got := byJID[lid.String()]; got.UnsavedNumber != "+57 310 8863302" || got.PushName != "MADASEAL" || got.Title != "MADASEAL" {
+		t.Fatalf("the unsaved chat: %+v", got)
+	}
+	for _, jid := range []types.JID{saved, savedLID} {
+		if got := byJID[jid.String()]; got.UnsavedNumber != "" || got.PushName != "" {
+			t.Fatalf("a saved contact was titled by number: %+v", got)
+		}
+	}
+
+	// Its number finds it, as on Web, though the chat is kept under its LID.
+	found, err := st.SearchChats(ctx, "8863302", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(found) != 1 || found[0].JID != lid.String() {
+		t.Fatalf("searching the number found %+v", found)
+	}
+}

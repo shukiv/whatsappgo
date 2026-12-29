@@ -100,6 +100,9 @@ type Client struct {
 	// lookupIdentity answers with a user's other address. It stands in for
 	// whatsmeow's mapping table, which a test has no way to populate.
 	lookupIdentity func(context.Context, types.JID) types.JID
+	// lookupContact answers with the address book's entry for a user, in
+	// place of whatsmeow's contact store, which a test cannot fill.
+	lookupContact func(context.Context, types.JID) types.ContactInfo
 	// The groups and channels this account belongs to, as WhatsApp reports
 	// them. A test has no server to ask.
 	fetchNewsletterMessages func(context.Context, types.JID, *whatsmeow.GetNewsletterMessagesParams) ([]*types.NewsletterMessage, error)

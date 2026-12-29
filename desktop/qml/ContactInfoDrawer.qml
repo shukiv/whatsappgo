@@ -344,8 +344,12 @@ Rectangle {
                         width: parent.width - 48
                         anchors.horizontalCenter: parent.horizontalCenter
                         centered: true
-                        text: root.info && root.info.phone ? "+" + root.info.phone : (root.isGroup ? (root.groupInfo.jid ? qsTr("Group · %1 members").arg(root.groupInfo.participant_count) : qsTr("Group conversation")) : qsTr("WhatsApp contact"))
-                        copyEnabled: Boolean(root.info && root.info.phone)
+                        // Someone the phone has not saved is titled by number
+                        // above; their own name goes here, as "~name" on Web.
+                        readonly property string pushName: root.chat && root.chat.unsaved_number && root.chat.push_name ? root.chat.push_name : ""
+                        text: pushName ? "~" + pushName
+                            : root.info && root.info.phone ? "+" + root.info.phone : (root.isGroup ? (root.groupInfo.jid ? qsTr("Group · %1 members").arg(root.groupInfo.participant_count) : qsTr("Group conversation")) : qsTr("WhatsApp contact"))
+                        copyEnabled: !pushName && Boolean(root.info && root.info.phone)
                         copyLabel: qsTr("Copy phone number")
                         onCopyRequested: value => root.copyRequested(value)
                         color: Theme.textMuted

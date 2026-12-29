@@ -797,9 +797,12 @@ func (s *Store) listChats(ctx context.Context, limit, offset int, query string, 
 		args = append(args, *archived)
 	}
 	if strings.TrimSpace(query) != "" {
-		where += " AND (c.local_title LIKE ? ESCAPE '\\' OR c.title LIKE ? ESCAPE '\\' OR c.jid LIKE ? ESCAPE '\\')"
+		// The phone number matches too, as on Web, which for a chat kept
+		// under its LID is the linked phone-number address.
+		where += ` AND (c.local_title LIKE ? ESCAPE '\' OR c.title LIKE ? ESCAPE '\' OR c.jid LIKE ? ESCAPE '\'
+		 OR EXISTS (SELECT 1 FROM chat_aliases a WHERE a.canonical_jid=c.jid AND a.alias_jid LIKE ? ESCAPE '\'))`
 		q := "%" + escapeLike(strings.TrimSpace(query)) + "%"
-		args = append(args, q, q, q)
+		args = append(args, q, q, q, q)
 	}
 	args = append(args, limit, offset)
 	// A conversation that was only ever synced from history often has no name:
@@ -908,6 +911,22 @@ func (s *Store) UpdateChatLastSeen(ctx context.Context, jid string, lastSeen int
 // ChatInfo returns contact metadata and exact shared-content counts from the
 // local database. The phone alias is available for ordinary contacts even
 // when WhatsApp uses a privacy-preserving LID as the canonical chat address.
+// ChatPhone is the phone number of the person a direct chat is with, as
+// digits: the chat's own address when it is a phone number's, otherwise the
+// phone-number address linked to its LID. It is "" when none is known.
+func (s *Store) ChatPhone(ctx context.Context, jid string) string {
+	jid = s.canonicalChatJID(ctx, jid)
+	if strings.HasSuffix(jid, "@s.whatsapp.net") {
+		return strings.TrimSuffix(jid, "@s.whatsapp.net")
+	}
+	var alias string
+	if err := s.db.QueryRowContext(ctx, `SELECT alias_jid FROM chat_aliases
+	 WHERE canonical_jid=? AND alias_jid LIKE '%@s.whatsapp.net' LIMIT 1`, jid).Scan(&alias); err != nil {
+		return ""
+	}
+	return strings.TrimSuffix(alias, "@s.whatsapp.net")
+}
+
 func (s *Store) ChatInfo(ctx context.Context, jid string) (model.ChatInfo, error) {
 	jid = s.canonicalChatJID(ctx, jid)
 	chat, err := s.GetChat(ctx, jid)
@@ -924,14 +943,8 @@ func (s *Store) ChatInfo(ctx context.Context, jid string) (model.ChatInfo, error
 		info.PinnedMessage = &pinned
 		info.PinnedUntil = expiresAt
 	}
-	if strings.HasSuffix(jid, "@s.whatsapp.net") {
-		info.Phone = strings.TrimSuffix(jid, "@s.whatsapp.net")
-	} else if !chat.IsGroup {
-		var alias string
-		if err := s.db.QueryRowContext(ctx, `SELECT alias_jid FROM chat_aliases
-		 WHERE canonical_jid=? AND alias_jid LIKE '%@s.whatsapp.net' LIMIT 1`, jid).Scan(&alias); err == nil {
-			info.Phone = strings.TrimSuffix(alias, "@s.whatsapp.net")
-		}
+	if !chat.IsGroup {
+		info.Phone = s.ChatPhone(ctx, jid)
 	}
 	err = s.db.QueryRowContext(ctx, `SELECT
 	 COALESCE(SUM(CASE WHEN revoked=0 AND (kind IN ('image','video','sticker','document') OR link_url<>'' OR body LIKE '%http://%' OR body LIKE '%https://%') THEN 1 ELSE 0 END),0),

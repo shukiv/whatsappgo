@@ -452,13 +452,19 @@ func (s *Service) handle(ctx context.Context, method string, raw json.RawMessage
 				Kind: chats[i].LastMessageKind, Body: chats[i].LastMessagePreview})
 			chats[i].LastMessagePreview = model.MentionDisplayText(m.Body, m.Mentions)
 		}
+		s.nameUnsavedChats(ctx, chats)
 		return chats, nil
 	case "chats.search":
 		var p searchParams
 		if err := decode(raw, &p); err != nil {
 			return nil, err
 		}
-		return s.store.SearchChats(ctx, p.Query, p.Limit)
+		chats, err := s.store.SearchChats(ctx, p.Query, p.Limit)
+		if err != nil {
+			return nil, err
+		}
+		s.nameUnsavedChats(ctx, chats)
+		return chats, nil
 	case "chats.archived_count":
 		count, err := s.store.ArchivedChatCount(ctx)
 		if err != nil {
@@ -484,6 +490,9 @@ func (s *Service) handle(ctx context.Context, method string, raw json.RawMessage
 			return nil, err
 		}
 		s.normalizeStickerMessages(ctx, info.Preview)
+		named := []model.Chat{info.Chat}
+		s.nameUnsavedChats(ctx, named)
+		info.Chat = named[0]
 		return info, nil
 	case "media.shared":
 		var p sharedListParams
@@ -1581,3 +1590,11 @@ func decode(raw json.RawMessage, dst any) error {
 func okResult() map[string]bool { return map[string]bool{"ok": true} }
 
 var _ = model.Message{}
+
+// nameUnsavedChats asks the gateway which direct chats WhatsApp titles by
+// number; see model.Chat.UnsavedNumber.
+func (s *Service) nameUnsavedChats(ctx context.Context, chats []model.Chat) {
+	if namer, ok := s.gateway.(gateway.ChatNamer); ok {
+		namer.NameUnsavedChats(ctx, chats)
+	}
+}

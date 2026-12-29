@@ -1184,6 +1184,14 @@ int main(int argc, char *argv[])
                                                      {QStringLiteral("is_group"), true},
                                                      {QStringLiteral("last_message_preview"), QStringLiteral("Who is bringing the long folding table")},
                                                      {QStringLiteral("last_message_at"), 1789999990000LL}});
+                            // Someone the phone has not saved, as the daemon
+                            // describes them.
+                            chats.append(QJsonObject{{QStringLiteral("jid"), QStringLiteral("201850896818405@lid")},
+                                                     {QStringLiteral("title"), QStringLiteral("MADASEAL")},
+                                                     {QStringLiteral("unsaved_number"), QStringLiteral("+57 310 8863302")},
+                                                     {QStringLiteral("push_name"), QStringLiteral("MADASEAL")},
+                                                     {QStringLiteral("last_message_preview"), QStringLiteral("Buenos días")},
+                                                     {QStringLiteral("last_message_at"), 1789999980000LL}});
                         }
                         result = chats;
                     }
@@ -7230,6 +7238,26 @@ QtObject {
                 qInfo().noquote() << QStringLiteral("FAIL: ") + description;
             }
         };
+        // Someone the phone has not saved is titled by the number, as on Web,
+        // and the chat is still found by their own name and by its digits.
+        {
+            QString unsavedTitle;
+            for (const auto &entry : backend.chats()) {
+                const auto chat = entry.toMap();
+                if (chat.value(QStringLiteral("jid")).toString() == QStringLiteral("201850896818405@lid"))
+                    unsavedTitle = chat.value(QStringLiteral("title")).toString();
+            }
+            require(unsavedTitle == QStringLiteral("+57 310 8863302"),
+                    QStringLiteral("an unsaved contact's chat is titled \"%1\"").arg(unsavedTitle));
+            for (const auto &query : {QStringLiteral("madaseal"), QStringLiteral("3108863302")}) {
+                backend.searchChats(query);
+                bool found = false;
+                for (const auto &entry : backend.chatSearchHits())
+                    found = found || entry.toMap().value(QStringLiteral("jid")).toString() == QStringLiteral("201850896818405@lid");
+                require(found, QStringLiteral("searching \"%1\" does not find the unsaved contact").arg(query));
+            }
+            backend.searchChats(QString());
+        }
         const auto item = [mainRoot](const char *name) {
             return qobject_cast<QQuickItem *>(mainRoot->findChild<QObject *>(QLatin1String(name)));
         };

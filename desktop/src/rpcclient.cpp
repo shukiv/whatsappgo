@@ -235,6 +235,25 @@ QString retiredMarkerPath(const QString &profile)
 
 namespace {
 
+// WhatsApp titles a chat with someone the phone has not saved by the number.
+// The daemon names those chats (unsaved_number) and keeps the person's own
+// name apart (push_name, shown as "~name"); its title stays what the chat
+// is matched by.
+QVariantMap titledLikeWhatsApp(QVariantMap chat)
+{
+    const auto number = chat.value(QStringLiteral("unsaved_number")).toString();
+    if (!number.isEmpty())
+        chat.insert(QStringLiteral("title"), number);
+    return chat;
+}
+
+QVariantList titledLikeWhatsApp(QVariantList chats)
+{
+    for (auto &entry : chats)
+        entry = titledLikeWhatsApp(entry.toMap());
+    return chats;
+}
+
 QString profileCacheDir(const QString &profile)
 {
     return QDir(cacheBaseDir()).filePath(QStringLiteral("whatsappgo/profiles/%1").arg(profile));
@@ -1192,7 +1211,7 @@ void RpcClient::fetchChatSnapshot(QVariantList snapshot, int wanted)
                 {{QStringLiteral("limit"), limit}, {QStringLiteral("offset"), offset}, {QStringLiteral("query"), QString()}},
                 [this, snapshot, wanted, limit](const QJsonValue &result, const QJsonObject &error) mutable {
                     if (error.isEmpty()) {
-                        const auto page = result.toArray().toVariantList();
+                        const auto page = titledLikeWhatsApp(result.toArray().toVariantList());
                         snapshot.append(page);
                         if (page.size() >= limit && snapshot.size() < wanted) {
                             fetchChatSnapshot(std::move(snapshot), wanted);
@@ -1267,7 +1286,13 @@ void RpcClient::searchChats(const QString &query)
     QVariantList local;
     for (const auto &entry : std::as_const(m_chats)) {
         const auto chat = entry.toMap();
+        // A chat titled by number is found by the person's own name too, and
+        // by its digits however they are grouped, as on Web.
+        const auto digits = QString(chat.value(QStringLiteral("unsaved_number")).toString())
+                                .remove(QRegularExpression(QStringLiteral("[^0-9]")));
         if (chat.value(QStringLiteral("title")).toString().toCaseFolded().contains(needle)
+            || chat.value(QStringLiteral("push_name")).toString().toCaseFolded().contains(needle)
+            || (!digits.isEmpty() && digits.contains(needle))
             || chat.value(QStringLiteral("jid")).toString().toCaseFolded().contains(needle))
             local.append(chat);
     }
@@ -1294,7 +1319,7 @@ void RpcClient::runSidebarSearch(const QString &query)
                 [this, query](const QJsonValue &result, const QJsonObject &error) {
                     if (!error.isEmpty() || query != m_chatQuery)
                         return;
-                    m_chatSearchHits = result.toArray().toVariantList();
+                    m_chatSearchHits = titledLikeWhatsApp(result.toArray().toVariantList());
                     emit chatSearchHitsChanged();
                 });
     sendRequest(QStringLiteral("contacts.list"),
@@ -1362,7 +1387,7 @@ void RpcClient::refreshArchived()
                 [this](const QJsonValue &result, const QJsonObject &error) {
                     if (!error.isEmpty())
                         return;
-                    m_archivedChats = result.toArray().toVariantList();
+                    m_archivedChats = titledLikeWhatsApp(result.toArray().toVariantList());
                     m_archivedChatList.sync(m_archivedChats);
                     m_archivedCount = static_cast<int>(m_archivedChats.size());
                     emit archivedChatsChanged();
@@ -1858,7 +1883,7 @@ void RpcClient::loadMoreChats()
                     // was on its way; appending it then would duplicate rows.
                     if (static_cast<int>(m_chats.size()) != offset)
                         return;
-                    const auto page = result.toArray().toVariantList();
+                    const auto page = titledLikeWhatsApp(result.toArray().toVariantList());
                     m_moreChats = page.size() >= chatPageSize;
                     if (page.isEmpty())
                         return;
@@ -1878,6 +1903,9 @@ void RpcClient::refreshChatInfo()
                     if (!error.isEmpty() || m_selectedChat.value(QStringLiteral("jid")).toString() != chatJid)
                         return;
                     m_chatInfo = result.toObject().toVariantMap();
+                    if (m_chatInfo.contains(QStringLiteral("chat")))
+                        m_chatInfo.insert(QStringLiteral("chat"),
+                                          titledLikeWhatsApp(m_chatInfo.value(QStringLiteral("chat")).toMap()));
                     emit chatInfoChanged();
                 });
 }
