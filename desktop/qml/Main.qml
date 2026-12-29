@@ -34,6 +34,10 @@ ApplicationWindow {
     // conversation is left too little room to type in.
     readonly property bool narrow: width < 760
     readonly property bool narrowConversation: narrow && activeSection === "chats" && Boolean(backend.selectedChat.jid)
+    // A phone, where the keyboard is on the screen. Focus there raises it, so
+    // the message box takes the focus only when it is tapped, not whenever a
+    // chat opens or a dialog closes.
+    readonly property bool touchFirst: Qt.platform.os === "android" || Qt.platform.os === "ios"
     Binding {
         target: backend
         property: "conversationActive"
@@ -284,7 +288,7 @@ ApplicationWindow {
     // written. Returns whether the box took it, so a caller - or a test - can
     // tell this ran from a call that quietly did nothing.
     function focusComposer() {
-        if (window.activeSection !== "chats")
+        if (window.activeSection !== "chats" || window.touchFirst)
             return false
         composer.forceActiveFocus()
         return composer.activeFocus
@@ -540,7 +544,7 @@ ApplicationWindow {
             if (returnItem && returnItem.visible && returnItem.enabled)
                 returnItem.forceActiveFocus()
             else if (window.activeSection === "chats" && backend.selectedChat.jid)
-                composer.forceActiveFocus()
+                window.focusComposer()
         })
     }
 
@@ -3271,6 +3275,7 @@ ApplicationWindow {
                                 ToolButton {
                                     id: sendKeySwitch
                                     objectName: "composerSendKeySwitch"
+                                    visible: !window.touchFirst
                                     Layout.preferredHeight: 32
                                     focusPolicy: Qt.NoFocus
                                     leftPadding: 6
@@ -3674,7 +3679,7 @@ ApplicationWindow {
         }
         onSessionEnded: {
             if (forwardDialog.photoViewerSource) forwardDialog.close()
-            if (window.activeSection === "chats") composer.forceActiveFocus()
+            if (window.activeSection === "chats") window.focusComposer()
         }
     }
 
@@ -3878,45 +3883,49 @@ ApplicationWindow {
         sectionHistory = history
         // Going back must not push the page being left onto the stack again.
         activeSection = previous
-        if (previous === "chats") composer.forceActiveFocus()
+        if (previous === "chats") window.focusComposer()
     }
 
+    // Returns whether it went somewhere: Android's Back leaves the app when
+    // there is nowhere left to go.
     function navigateBack() {
-        if (mentionPicker.visible) { mentionPicker.dismiss(); return }
+        if (mentionPicker.visible) { mentionPicker.dismiss(); return true }
         if (Playback.videoActive) {
             if (videoOverlay.item) videoOverlay.item.goBack()
             else Playback.stop()
-            return
+            return true
         }
-        if (window.activeSection === "profile") { settingsPane.goBack(); return }
+        if (window.activeSection === "profile") { settingsPane.goBack(); return true }
         if (window.activeSection === "media") {
-            if (mediaLibraryPane.selectionActive) { mediaLibraryPane.endSelection(); return }
+            if (mediaLibraryPane.selectionActive) { mediaLibraryPane.endSelection(); return true }
             if (mediaLibraryPane.searchActive) {
                 mediaLibraryPane.searchText = ""
                 mediaLibraryPane.searchActive = false
-                return
+                return true
             }
         }
         if (window.activeSection === "chats") {
-            if (window.messageInfoOpen) { window.messageInfoOpen = false; return }
+            if (window.messageInfoOpen) { window.messageInfoOpen = false; return true }
             if (window.infoDrawerOpen) {
                 if (contactInfoDrawer.selectionActive) contactInfoDrawer.endSharedSelection()
                 else if (contactInfoDrawer.sharedView) contactInfoDrawer.sharedView = false
                 else window.infoDrawerOpen = false
-                return
+                return true
             }
-            if (window.chatSearchOpen) { window.chatSearchOpen = false; return }
-            if (window.messageSelectionActive) { window.endMessageSelection(); return }
-            if (window.narrowConversation) { backend.closeChat(); return }
-            if (window.chatSelectionActive) { window.endChatSelection(); return }
-            if (window.newChatOpen) { window.newChatOpen = false; return }
-            if (window.searching || searchField.text !== "") { window.clearChatSearch(); return }
-            if (window.showArchived) { window.showArchived = false; return }
+            if (window.chatSearchOpen) { window.chatSearchOpen = false; return true }
+            if (window.messageSelectionActive) { window.endMessageSelection(); return true }
+            if (window.narrowConversation) { backend.closeChat(); return true }
+            if (window.chatSelectionActive) { window.endChatSelection(); return true }
+            if (window.newChatOpen) { window.newChatOpen = false; return true }
+            if (window.searching || searchField.text !== "") { window.clearChatSearch(); return true }
+            if (window.showArchived) { window.showArchived = false; return true }
         }
-        if (window.activeSection !== "chats" || sectionHistory.length)
+        if (window.activeSection !== "chats" || sectionHistory.length) {
             window.leaveSection()
-        else
-            composer.forceActiveFocus()
+            return true
+        }
+        window.focusComposer()
+        return false
     }
 
     MentionPicker {
@@ -3935,19 +3944,32 @@ ApplicationWindow {
         client: backend
         onClosed: Qt.callLater(function() {
             if (window.activeSection === "chats" && backend.selectedChat.jid)
-                composer.forceActiveFocus()
+                window.focusComposer()
         })
     }
+
+    // Popups and full-screen viewers own Escape and Back while open. Leaving
+    // these shortcuts enabled alongside theirs makes Qt treat them as ambiguous.
+    readonly property bool backKeysFree: !newGroupDialog.visible && !newCommunityDialog.visible && !Theme.popupOwnsFocus(window.Overlay.overlay, window.activeFocusItem) && !chatMediaViewer.previewActive
+        && !mediaPreview.previewActive
+        && !(statusViewerLoader.item && statusViewerLoader.item.opened)
 
     Shortcut {
         sequence: "Escape"
         autoRepeat: false
-        // Popups and full-screen viewers own Escape while open. Leaving their
-        // shortcuts enabled alongside this one makes Qt treat it as ambiguous.
-        enabled: !newGroupDialog.visible && !newCommunityDialog.visible && !Theme.popupOwnsFocus(window.Overlay.overlay, window.activeFocusItem) && !chatMediaViewer.previewActive
-            && !mediaPreview.previewActive
-            && !(statusViewerLoader.item && statusViewerLoader.item.opened)
+        enabled: window.backKeysFree
         onActivated: window.navigateBack()
+    }
+
+    // Android's Back, which nothing handled, closed the window and with it the
+    // app. It goes back inside the app as Escape does; with nowhere left to go
+    // it closes the window, which main.cpp turns into going to the background.
+    Shortcut {
+        objectName: "androidBackShortcut"
+        sequences: ["Back"]
+        autoRepeat: false
+        enabled: window.touchFirst && window.backKeysFree
+        onActivated: if (!window.navigateBack()) window.close()
     }
 
     // Verified against the live Web shortcut dialog. Keep window-owned
@@ -4115,7 +4137,7 @@ ApplicationWindow {
             && targetProfile === String(backend.profile)
         onTargetCurrentChanged: if (!targetCurrent) close()
         onClosed: {
-            if (targetCurrent && window.activeSection === "chats") composer.forceActiveFocus()
+            if (targetCurrent && window.activeSection === "chats") window.focusComposer()
         }
         Repeater {
             model: backend.chatLabels

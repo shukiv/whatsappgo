@@ -126,7 +126,8 @@ RowLayout {
                         }
                         Label {
                             Layout.fillWidth: true
-                            text: qsTr("Click to add a status update")
+                            text: Qt.platform.os === "android" || Qt.platform.os === "ios"
+                                ? qsTr("Tap to add a status update") : qsTr("Click to add a status update")
                             color: Theme.textMuted
                             font.pixelSize: 14
                             elide: Text.ElideRight

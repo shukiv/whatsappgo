@@ -69,6 +69,11 @@
 #include <unistd.h>
 #endif
 
+#ifdef Q_OS_ANDROID
+#include <QJniObject>
+#include <QtCore/qcoreapplication_platform.h>
+#endif
+
 // QtTest's wheel helper enters through this QtGui window-system seam. Calling
 // it here keeps the production target free of a QtTest dependency while the
 // embedded headless regression still receives a genuine spontaneous event.
@@ -132,6 +137,32 @@ void installResizeRepaintGuard(QQuickWindow *window)
                             window->property("_resizeRepaintGeneration").toInt() + 1);
     });
 }
+
+#ifdef Q_OS_ANDROID
+// Qt 6.9 closes the window when nothing handles Android's Back, and closing
+// the last window quits the app, daemon and all. An Android app goes to the
+// background instead and comes back where it was, as Qt does from 6.12. Main.qml
+// handles Back while there is somewhere to go back to inside the app.
+class AndroidCloseToBackground : public QObject
+{
+public:
+    using QObject::QObject;
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override
+    {
+        if (event->type() != QEvent::Close)
+            return QObject::eventFilter(watched, event);
+        event->ignore();
+        QNativeInterface::QAndroidApplication::runOnAndroidMainThread([] {
+            QJniObject activity = QNativeInterface::QAndroidApplication::context();
+            activity.callMethod<jboolean>("moveTaskToBack", "(Z)Z", jboolean(true));
+            return QVariant();
+        });
+        return true;
+    }
+};
+#endif
 
 
 // A Qt Quick Controls style is a QML module. Naming one that is not installed
@@ -1105,6 +1136,10 @@ int main(int argc, char *argv[])
         : qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst());
     if (applicationWindow != nullptr)
         installResizeRepaintGuard(applicationWindow);
+#ifdef Q_OS_ANDROID
+    if (applicationWindow != nullptr)
+        applicationWindow->installEventFilter(new AndroidCloseToBackground(applicationWindow));
+#endif
     // The first size is a laptop's; a phone or a small screen gets a window
     // that fits it. Test runs keep the fixed size their layouts expect, which
     // the offscreen platform's small screen would otherwise cut down.
@@ -7012,10 +7047,17 @@ QtObject {
         require(composer->property("text").toString() == QStringLiteral("half a thought"),
                 QStringLiteral("going back to the list lost the message being typed"));
         composer->setProperty("text", QString());
-        QMetaObject::invokeMethod(mainRoot, "navigateBack");
+        QVariant wentBack;
+        require(QMetaObject::invokeMethod(mainRoot, "navigateBack", Q_RETURN_ARG(QVariant, wentBack)),
+                QStringLiteral("navigateBack could not be called"));
         settle(150);
-        require(selectedJid().isEmpty() && sidebar->isVisible(),
+        require(wentBack.toBool() && selectedJid().isEmpty() && sidebar->isVisible(),
                 QStringLiteral("Escape did not return from the narrow conversation to the list"));
+        // At the list there is nowhere left to go, which is when Android's
+        // Back leaves the app instead of staying put.
+        require(QMetaObject::invokeMethod(mainRoot, "navigateBack", Q_RETURN_ARG(QVariant, wentBack))
+                    && !wentBack.toBool(),
+                QStringLiteral("Back at the chat list said it went somewhere, so Android's Back would never leave the app"));
 
         // Every other section is one pane too, and nothing in it is cut off.
         for (const auto *section : {"calls", "status", "channels", "communities", "media", "profile"}) {
