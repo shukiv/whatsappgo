@@ -300,7 +300,7 @@ RowLayout {
                         Label {
                             visible: root.section === "status" || root.section === "calls"
                             text: root.section === "calls" ? root.callTime(modelData.timestamp)
-                                  : Qt.formatTime(new Date(modelData.timestamp || 0), "HH:mm")
+                                  : RowTime.clock(new Date(modelData.timestamp || 0))
                             color: Theme.textMuted
                             font.pixelSize: 11
                         }

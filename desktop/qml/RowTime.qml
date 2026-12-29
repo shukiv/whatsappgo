@@ -10,6 +10,14 @@ QtObject {
     // en-US (11/29/26) where the phone and WhatsApp write 29/11/26.
     property string shortDateFormat: ""
 
+    // WhatsApp Web writes a time the way the locale does, without a leading
+    // zero on the hour: "7:04" where the locale counts 24 hours, "7:04 PM"
+    // where it counts 12.
+    function clock(when) {
+        const format = Qt.locale().timeFormat(Locale.ShortFormat).replace(/HH/g, "H").replace(/hh/g, "h")
+        return Qt.formatTime(when, format)
+    }
+
     function shortDate(when) {
         return shortDateFormat ? Qt.formatDate(when, shortDateFormat)
             : when.toLocaleDateString(Qt.locale(), Locale.ShortFormat)
@@ -23,7 +31,7 @@ QtObject {
         const now = new Date()
         const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
         if (when.getTime() >= startOfToday)
-            return Qt.formatTime(when, "HH:mm")
+            return clock(when)
         if (when.getTime() >= startOfToday - 24 * 60 * 60 * 1000)
             return qsTr("Yesterday")
         if (when.getTime() >= startOfToday - 6 * 24 * 60 * 60 * 1000)

@@ -770,14 +770,14 @@ ApplicationWindow {
         const sameDay = seen.getFullYear() === today.getFullYear()
             && seen.getMonth() === today.getMonth() && seen.getDate() === today.getDate()
         if (sameDay)
-            return qsTr("Last seen today at %1").arg(Qt.formatTime(seen, "HH:mm"))
+            return qsTr("Last seen today at %1").arg(RowTime.clock(seen))
         const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1)
         const wasYesterday = seen.getFullYear() === yesterday.getFullYear()
             && seen.getMonth() === yesterday.getMonth() && seen.getDate() === yesterday.getDate()
         if (wasYesterday)
-            return qsTr("Last seen yesterday at %1").arg(Qt.formatTime(seen, "HH:mm"))
+            return qsTr("Last seen yesterday at %1").arg(RowTime.clock(seen))
         return qsTr("Last seen %1 at %2").arg(Qt.formatDate(seen, Qt.DefaultLocaleShortDate))
-            .arg(Qt.formatTime(seen, "HH:mm"))
+            .arg(RowTime.clock(seen))
     }
 
     function selectedPresenceText() {

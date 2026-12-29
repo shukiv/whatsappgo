@@ -821,7 +821,7 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
             }
             Label {
-                text: Qt.formatTime(new Date(root.modelData.timestamp), "HH:mm")
+                text: RowTime.clock(new Date(root.modelData.timestamp))
                 color: Theme.textMuted
                 font.pixelSize: root.metaFontSize
                 anchors.verticalCenter: parent.verticalCenter

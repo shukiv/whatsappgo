@@ -23,7 +23,7 @@ RowLayout {
         const today = new Date()
         const sameDay = date.getFullYear() === today.getFullYear()
             && date.getMonth() === today.getMonth() && date.getDate() === today.getDate()
-        const time = Qt.formatTime(date, "HH:mm")
+        const time = RowTime.clock(date)
         return sameDay ? qsTr("Today at %1").arg(time) : qsTr("Yesterday at %1").arg(time)
     }
 

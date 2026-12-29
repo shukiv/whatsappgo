@@ -3552,6 +3552,7 @@ QtObject {
                     return shown
                 }
                 function currentDay() { return RowTime.daySeparator(new Date(2020, 10, 29).getTime()) }
+                function clockAt(hour, minute) { return RowTime.clock(new Date(2020, 10, 29, hour, minute)) }
             }
         )QML", QUrl(QStringLiteral("qrc:/schedule-send-test.qml")));
         std::unique_ptr<QObject> harness(component.create());
@@ -3618,6 +3619,15 @@ QtObject {
                 qWarning() << "Java date pattern" << java << "became" << qtDateFormatFromJava(QString::fromLatin1(java));
                 return WHATSAPPGO_TEST_FAILURE();
             }
+        }
+        // WhatsApp Web writes "7:04", never "07:04", whether the locale
+        // counts 12 hours or 24.
+        QVariant morning;
+        if (!QMetaObject::invokeMethod(harness.get(), "clockAt", Q_RETURN_ARG(QVariant, morning),
+                                       Q_ARG(QVariant, 7), Q_ARG(QVariant, 4))
+            || morning.toString().startsWith(QLatin1Char('0')) || !morning.toString().contains(QStringLiteral("7:04"))) {
+            qWarning() << "seven past four in the morning reads" << morning;
+            return WHATSAPPGO_TEST_FAILURE();
         }
         QVariant oldDay;
         if (!QMetaObject::invokeMethod(harness.get(), "oldDay", Q_RETURN_ARG(QVariant, oldDay),
