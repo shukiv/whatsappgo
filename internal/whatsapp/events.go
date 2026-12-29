@@ -1210,6 +1210,26 @@ func (c *Client) handleHistorySync(evt *waEvents.HistorySync) {
 			}
 		}
 	}
+	// Status updates posted before this device was linked come in a history
+	// page of their own rather than as a conversation, so the loop above never
+	// saw them: the Status tab said "No recent status updates" while the phone
+	// and WhatsApp Web listed a dozen.
+	for _, webMessage := range evt.Data.GetStatusV3Messages() {
+		parsed, err := c.wa.ParseWebMessage(types.StatusBroadcastJID, webMessage)
+		if err != nil {
+			continue
+		}
+		msg := c.withSenderName(context.Background(), messageFromEvent(parsed))
+		if msg.ID == "" || msg.ChatJID != types.StatusBroadcastJID.String() {
+			continue
+		}
+		msg = c.withCachedThumbnail(msg, parsed.Message)
+		msg = c.withCachedLinkPreview(msg, parsed.Message)
+		if err := c.store.UpsertMessage(context.Background(), msg, "", false); err == nil {
+			c.rememberMediaPayload(msg, parsed.Message)
+			total++
+		}
+	}
 	for _, record := range evt.Data.GetCallLogRecords() {
 		if call, ok := callLogFromRecord(record); ok {
 			_ = c.store.UpsertCallLog(context.Background(), call)

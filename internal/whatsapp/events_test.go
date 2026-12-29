@@ -1914,3 +1914,36 @@ func TestReadingOnThePhoneClearsUnreadWhenTheNewestMessageIsMissing(t *testing.T
 		t.Fatalf("their read receipt changed this account's unread count: %d (%v)", chat.UnreadCount, err)
 	}
 }
+
+func TestStatusUpdatesFromBeforeLinkingAreKept(t *testing.T) {
+	st, err := localstore.OpenMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	ctx := context.Background()
+	c := &Client{store: st}
+	posted := time.Now().Add(-2 * time.Hour)
+	c.handleHistorySync(&waEvents.HistorySync{Data: &waHistorySync.HistorySync{
+		SyncType: waHistorySync.HistorySync_INITIAL_STATUS_V3.Enum(),
+		StatusV3Messages: []*waWeb.WebMessageInfo{{
+			Key: &waCommon.MessageKey{
+				ID:          proto.String("STATUS1"),
+				RemoteJID:   proto.String("status@broadcast"),
+				FromMe:      proto.Bool(false),
+				Participant: proto.String("573000000001@s.whatsapp.net"),
+			},
+			MessageTimestamp: proto.Uint64(uint64(posted.Unix())),
+			PushName:         proto.String("George"),
+			Message:          &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: proto.String("Feliz Navidad")}},
+		}},
+	}})
+	groups, err := st.ListStatusGroups(ctx, time.Now().Add(-24*time.Hour).UnixMilli(), 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(groups) != 1 || len(groups[0].Items) != 1 || groups[0].Items[0].Body != "Feliz Navidad" ||
+		groups[0].SenderJID != "573000000001@s.whatsapp.net" {
+		t.Fatalf("status groups = %+v, want George's one update", groups)
+	}
+}
