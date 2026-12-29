@@ -16,6 +16,10 @@ func TestSendTargetRefusesAddressesThatAreNotConversations(t *testing.T) {
 		"an address with no @":      "1234567890",
 		"an address with no user":   "@s.whatsapp.net",
 		"an address with no server": "1234567890@",
+		// whatsmeow reads the server after the first "@".
+		"the status broadcast, disguised": "status@broadcast@s.whatsapp.net",
+		"a channel, disguised":            "1@newsletter@s.whatsapp.net",
+		"two @ in a group":                "1@g.us@g.us",
 	}
 	for name, target := range refused {
 		if err := ValidateSendTarget(target); err == nil {

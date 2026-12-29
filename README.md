@@ -302,7 +302,8 @@ to keep it. Emoji show as squares there whatever the font.
   media sending, contact resolution, and a discoverable local API for bots
 - `whatsappmcp` serves the same local API over the Model Context Protocol, so
   an assistant can read and act on the account through the tools the daemon
-  already publishes
+  already publishes; reading and messaging are on by default, and the rest are
+  opt-in flags in the assistant's configuration
 
 **Packaging**
 
@@ -328,7 +329,7 @@ Three ways in, all to the backend that is already running:
 | --- | --- |
 | `whatsappctl` | A command-line client that prints one JSON value per command |
 | the socket | Newline-delimited JSON on a Unix socket, for programs that cannot start a subprocess |
-| `whatsappmcp` | A Model Context Protocol server that turns every backend method into a tool |
+| `whatsappmcp` | A Model Context Protocol server that offers the backend's methods as tools, reading and messaging by default |
 
 A source build makes the programs in `bin/`:
 
@@ -402,10 +403,18 @@ bin/whatsappmcp --profile default
 
 `whatsappmcp` speaks JSON-RPC on standard input and output, so an assistant
 starts it as a subprocess. It asks the backend which methods it has and offers
-each one as a tool: `message.send` becomes `message_send`, and every tool that
+each one the owner has allowed as a tool: `message.send` becomes `message_send`, and every tool that
 changes the account is marked `[mutating]`. If no backend is listening for the
 profile, it starts one headless and stops it when the assistant closes the
 server.
+
+By default an assistant may read the account and send and receive messages.
+The rest are opt-in options in the assistant's MCP configuration, each a flag
+on the `whatsappmcp` command: `--files-dir FOLDER` lets tools send files from
+one folder, `--allow-changes` adds the tools that change chats, groups, contacts
+and settings, and `--allow-account-tools` adds exporting, unlinking and linking
+the account. See
+[choosing what an assistant may do](docs/API.md#choosing-what-an-assistant-may-do).
 
 The [API guide](docs/API.md) has every method, the event names, linking a
 headless profile, moving an account to another machine, and more examples.
