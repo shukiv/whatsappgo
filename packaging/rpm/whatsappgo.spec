@@ -1,5 +1,5 @@
 Name:           whatsappgo
-Version:        0.1.32
+Version:        0.1.33
 Release:        1%{?dist}
 Summary:        Low-memory native WhatsApp client for Linux
 License:        GPL-3.0-or-later
@@ -46,6 +46,9 @@ install -Dm644 packaging/metainfo/org.whatsappgo.Desktop.metainfo.xml %{buildroo
 %{_metainfodir}/org.whatsappgo.Desktop.metainfo.xml
 
 %changelog
+* Mon Dec 28 2026 WhatsAppGo Contributors <maintainers@whatsappgo.org> - 0.1.33-1
+- An AppImage for arm64 Linux
+
 * Mon Dec 28 2026 WhatsAppGo Contributors <maintainers@whatsappgo.org> - 0.1.32-1
 - Phone and portrait layouts for the window and the terminal client, and menus on a held touch
 
