@@ -46,6 +46,52 @@ whatsappctl contact --phone +15551234567
 whatsappctl contact --phone +15551234567 --name 'Alice'
 ```
 
+## Shortcuts for common actions
+
+These commands wrap RPC methods that otherwise need `call` and a JSON object.
+Their shape follows [wacli](https://github.com/openclaw/wacli) (MIT), a
+command-line WhatsApp client whose surface we borrowed for agents and scripts.
+
+```bash
+# React, delete for everyone, pin and unpin. The sender is read from the
+# stored message; pass --sender JID for a message this computer never saw.
+whatsappctl messages react --chat '120363000000000000@g.us' --message ID 👍
+whatsappctl messages react --chat '120363000000000000@g.us' --message ID --remove
+whatsappctl messages revoke --chat '15551234567@s.whatsapp.net' --message ID
+whatsappctl messages pin --chat '15551234567@s.whatsapp.net' --message ID --for 24h
+whatsappctl messages unpin --chat '15551234567@s.whatsapp.net' --message ID
+
+# Read state, on every linked device
+whatsappctl chats mark-read --chat '15551234567@s.whatsapp.net'
+whatsappctl chats mark-read --chat '15551234567@s.whatsapp.net' --unread
+
+# Groups
+whatsappctl --pretty groups info --chat '120363000000000000@g.us'
+whatsappctl groups create --name 'Team' --member +15551234567 --member +15559876543
+
+# Is everything working? Exits 1 and lists the problems when not.
+whatsappctl --pretty doctor
+```
+
+`--for` takes `24h`, `7d` (the default) or `30d`, the three lengths WhatsApp
+offers. `groups create` checks each phone number with WhatsApp first.
+
+## Read-only mode
+
+`--read-only`, or `WHATSAPPCTL_READONLY=1` in the environment, refuses every
+command that can change WhatsApp or WhatsAppGo's local data. Use it for an agent
+that should read chats but never send. The environment variable wins over the
+flag, so a program started with it cannot turn it off with `--read-only=false`.
+
+The list of safe methods comes from the running daemon: `rpc.discover` marks
+each method `mutating` or not, and a method it does not mark, or does not list,
+is refused. A refusal is an error with code `read_only`. `send` is refused
+before it does anything, because it would otherwise fetch link previews first.
+`events` and `doctor` work as usual.
+
+This is a guard in `whatsappctl`, not a sandbox. Any program running as your
+user can open the socket without it; see [security and privacy](SECURITY.md).
+
 `contact --name` cannot edit the phone's address book. The linked-device
 protocol does not offer a supported address-book write operation. It saves a
 local WhatsAppGo label so a bot can identify the conversation without inventing
@@ -233,6 +279,27 @@ whatsappctl events --event message.upsert |
   jq -c 'select(.data.from_me == false) |
          {chat: .data.chat_jid, id: .data.id, text: .data.body}'
 ```
+
+To hand events to a web service, `--webhook` POSTs each one, as the same JSON
+object, instead of printing it:
+
+```bash
+umask 077; openssl rand -hex 32 > ~/.config/whatsappgo-webhook.secret
+whatsappctl events --event message.upsert \
+  --webhook https://bot.example.com/whatsapp \
+  --webhook-secret-file ~/.config/whatsappgo-webhook.secret
+```
+
+With a secret, every request carries
+`X-WhatsAppGo-Signature: sha256=<hex HMAC-SHA256 of the raw body>`; compare it
+in constant time before trusting the body. `X-WhatsAppGo-Event` names the event.
+The secret can also come from `WHATSAPPCTL_WEBHOOK_SECRET`, never from an
+argument, because other users can read arguments. A secret file must be a
+regular file only you can read, at most 64 KiB; one trailing newline is
+ignored. Delivery is best effort: there are no retries, redirects are not
+followed, a slow receiver loses events once 256 are waiting, and every failure
+is reported on standard error. Plain `http://` is accepted but warned about
+unless it points at this computer.
 
 Stop it with `Ctrl+C`. A production bot should ignore its own messages, keep a
 deduplication set keyed by chat JID and message ID, rate-limit replies, and

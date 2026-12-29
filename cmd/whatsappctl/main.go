@@ -24,17 +24,20 @@ import (
 var version = "dev"
 
 type options struct {
-	profile string
-	socket  string
-	timeout time.Duration
-	pretty  bool
+	profile  string
+	socket   string
+	timeout  time.Duration
+	pretty   bool
+	readOnly bool
 }
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := run(ctx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr); err != nil {
-		writeError(os.Stderr, err)
+		if !errors.Is(err, errReported) {
+			writeError(os.Stderr, err)
+		}
 		os.Exit(1)
 	}
 }
@@ -47,6 +50,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	global.StringVar(&opts.socket, "socket", "", "override the daemon Unix socket")
 	global.DurationVar(&opts.timeout, "timeout", 30*time.Second, "RPC timeout")
 	global.BoolVar(&opts.pretty, "pretty", false, "indent JSON output")
+	global.BoolVar(&opts.readOnly, "read-only", false, "refuse every command that can change WhatsApp or local data")
 	showVersion := global.Bool("version", false, "print version and exit")
 	global.Usage = func() { printUsage(stderr) }
 	if err := global.Parse(args); err != nil {
@@ -71,10 +75,18 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	if opts.socket == "" {
 		opts.socket = paths.Socket
 	}
+	opts.readOnly = opts.readOnly || readOnlyFromEnv()
 
 	command, commandArgs := rest[0], rest[1:]
-	if command == "events" {
+	switch {
+	case command == "events":
 		return runEvents(ctx, opts, commandArgs, stdout, stderr)
+	case command == "doctor":
+		return runDoctor(ctx, opts, commandArgs, stdout)
+	case command == "send" && opts.readOnly:
+		// Refused before its first call: send looks up link previews, which
+		// fetches the linked page, before message.send would be refused.
+		return readOnlyRefusal("send")
 	}
 
 	callCtx, cancel := context.WithTimeout(ctx, opts.timeout)
@@ -85,7 +97,13 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	}
 	defer client.Close()
 
-	result, err := dispatch(callCtx, client, command, commandArgs, stdin, stderr)
+	var target caller = client
+	if opts.readOnly {
+		if target, err = newReadOnlyCaller(callCtx, client); err != nil {
+			return err
+		}
+	}
+	result, err := dispatch(callCtx, target, command, commandArgs, stdin, stderr)
 	if err != nil {
 		return err
 	}
@@ -103,6 +121,9 @@ func dispatch(ctx context.Context, client caller, command string, args []string,
 	case "discover":
 		return noArgCall(ctx, client, command, args, "rpc.discover")
 	case "chats":
+		if len(args) != 0 && args[0] == "mark-read" {
+			return markReadCommand(ctx, client, args[1:], stderr)
+		}
 		fs := commandFlags(command, stderr)
 		query := fs.String("query", "", "filter chats by title or message text")
 		limit := fs.Int("limit", 100, "maximum chats")
@@ -116,6 +137,12 @@ func dispatch(ctx context.Context, client caller, command string, args []string,
 		}
 		return client.Call(ctx, "chats.list", map[string]any{"query": *query, "limit": *limit, "offset": *offset, "archived": *archived})
 	case "messages":
+		if len(args) != 0 {
+			switch args[0] {
+			case "react", "revoke", "pin", "unpin":
+				return messageAction(ctx, client, args[0], args[1:], stderr)
+			}
+		}
 		fs := commandFlags(command, stderr)
 		chat := fs.String("chat", "", "chat JID")
 		before := fs.Int64("before", 0, "only messages before this Unix millisecond timestamp")
@@ -125,6 +152,9 @@ func dispatch(ctx context.Context, client caller, command string, args []string,
 		}
 		if strings.TrimSpace(*chat) == "" {
 			return nil, errors.New("messages: --chat is required")
+		}
+		if fs.NArg() != 0 {
+			return nil, fmt.Errorf("messages: unexpected argument %q", fs.Arg(0))
 		}
 		return client.Call(ctx, "messages.list", map[string]any{"chat_jid": *chat, "before": *before, "limit": *limit})
 	case "search":
@@ -140,6 +170,8 @@ func dispatch(ctx context.Context, client caller, command string, args []string,
 		return client.Call(ctx, "messages.search", map[string]any{"query": query, "limit": *limit})
 	case "contact":
 		return contactCommand(ctx, client, args, stderr)
+	case "groups":
+		return groupsCommand(ctx, client, args, stderr)
 	case "send":
 		return sendCommand(ctx, client, args, stdin, stderr)
 	case "download":
@@ -268,7 +300,7 @@ func resolveTarget(ctx context.Context, client caller, target string) (string, e
 	}
 	phone := normalizePhone(target)
 	if phone == "" {
-		return "", errors.New("send: --to must be a chat JID or international phone number")
+		return "", fmt.Errorf("%q is neither a chat JID nor an international phone number", target)
 	}
 	raw, err := client.Call(ctx, "contact.resolve", map[string]any{"phone": phone})
 	if err != nil {
@@ -353,11 +385,22 @@ func runEvents(ctx context.Context, opts options, args []string, stdout, stderr 
 	fs := commandFlags("events", stderr)
 	var filters stringList
 	fs.Var(&filters, "event", "event name to include; repeat for several")
+	webhookURL := fs.String("webhook", "", "POST each event to this URL instead of printing it")
+	secretFile := fs.String("webhook-secret-file", "", "sign webhook bodies with the secret in this private file")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 {
 		return fmt.Errorf("events: unexpected argument %q", fs.Arg(0))
+	}
+	var hook *webhook
+	if *webhookURL != "" {
+		var err error
+		if hook, err = newWebhook(*webhookURL, *secretFile, os.Getenv(webhookSecretEnv), stderr); err != nil {
+			return err
+		}
+	} else if *secretFile != "" {
+		return errors.New("events: --webhook-secret-file needs --webhook")
 	}
 	dialCtx, cancel := context.WithTimeout(ctx, opts.timeout)
 	client, err := rpc.Dial(dialCtx, opts.socket)
@@ -380,11 +423,17 @@ func runEvents(ctx context.Context, opts options, args []string, stdout, stderr 
 	if opts.pretty {
 		enc.SetIndent("", "  ")
 	}
+	deliver := func(evt rpc.Event) error { return enc.Encode(evt) }
+	if hook != nil {
+		go hook.run(streamCtx)
+		defer hook.stop()
+		deliver = hook.enqueue
+	}
 	err = client.Watch(streamCtx, func(evt rpc.Event) error {
 		if len(allowed) != 0 && !allowed[evt.Event] {
 			return nil
 		}
-		return enc.Encode(evt)
+		return deliver(evt)
 	})
 	if errors.Is(err, context.Canceled) {
 		return nil
@@ -398,7 +447,7 @@ func (s *stringList) String() string { return strings.Join(*s, ",") }
 func (s *stringList) Set(value string) error {
 	value = strings.TrimSpace(value)
 	if value == "" {
-		return errors.New("event name cannot be empty")
+		return errors.New("value cannot be empty")
 	}
 	*s = append(*s, value)
 	return nil
@@ -446,13 +495,23 @@ Global flags:
   --socket PATH        Override the Unix socket
   --timeout DURATION   RPC timeout (default: 30s)
   --pretty             Indent JSON output
+  --read-only          Refuse anything that can change WhatsApp or local
+                       data (also WHATSAPPCTL_READONLY=1, which wins)
   --version            Print version
 
 Commands:
   status                         Connection and login state
+  doctor                         Check the daemon, the link and the connection
   discover                       Machine-readable methods and events
   chats [flags]                  List or search chats
+  chats mark-read --chat JID [--unread]
   messages --chat JID [flags]    Page through chat history
+  messages react --chat JID --message ID [--sender JID] EMOJI|--remove
+  messages revoke --chat JID --message ID   Delete for everyone
+  messages pin --chat JID --message ID [--for 24h|7d|30d]
+  messages unpin --chat JID --message ID
+  groups info --chat JID         Live members, roles and settings
+  groups create --name NAME --member N|JID [--member ...]
   search [--limit N] QUERY       Search locally stored messages
   contact --phone N [--name N]   Resolve a number; optionally save local label
   send --to N|JID [TEXT]         Send text or piped stdin
@@ -460,6 +519,8 @@ Commands:
   download --chat JID --message ID
   call METHOD [JSON|-|@FILE]     Call any method directly
   events [--event NAME]          Stream daemon events as JSON Lines
+  events --webhook URL [--webhook-secret-file PATH]
+                                 POST each event instead, HMAC-signed
 
 Run whatsappctl --pretty discover or read docs/API.md for the full API.`)
 }

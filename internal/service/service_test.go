@@ -463,6 +463,17 @@ func TestDiscoveryListsCompleteAutomationSurface(t *testing.T) {
 			t.Fatalf("discovery omitted %q", required)
 		}
 	}
+	// whatsappctl --read-only and the MCP server trust this flag, so a method
+	// that changes a chat or writes a file must not claim to be read-only.
+	mutating := make(map[string]bool, len(methods))
+	for _, method := range methods {
+		mutating[method.Name] = method.Mutating
+	}
+	for _, name := range []string{"chat.clear", "chat.disappearing", "chat.export", "chat.favorite", "message.send", "chat.set_read"} {
+		if !mutating[name] {
+			t.Fatalf("%s changes something but is not marked mutating", name)
+		}
+	}
 }
 
 func TestMessageReceiptsListsWhoGotHowFar(t *testing.T) {
