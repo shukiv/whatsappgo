@@ -57,7 +57,12 @@ protected:
             "\\x{FE0F}?[\\x{1F3FB}-\\x{1F3FF}]?)*"
             "[\\x{E0020}-\\x{E007F}]*)+"));
         QTextCharFormat format;
-        format.setFontFamilies({QStringLiteral("Noto Color Emoji"),
+        format.setFontFamilies({
+#ifdef Q_OS_ANDROID
+                                // Bundled; Android's own emoji font breaks line height.
+                                QStringLiteral("WhatsAppGo Emoji"),
+#endif
+                                QStringLiteral("Noto Color Emoji"),
                                 QStringLiteral("Apple Color Emoji"),
                                 QStringLiteral("Segoe UI Emoji")});
         auto matches = emoji.globalMatch(text);

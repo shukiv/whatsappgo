@@ -517,6 +517,15 @@ int main(int argc, char *argv[])
         // against, and every other bundled family is only a script fallback.
         bundledFamilies.removeAll(QStringLiteral("Roboto"));
         bundledFamilies.prepend(QStringLiteral("Roboto"));
+#if defined(Q_OS_ANDROID) && QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+        // Only the Android build bundles this face (see fonts/README.md). Its
+        // own emoji font is an sbix bitmap font that Qt lays out with a line
+        // several hundred pixels tall, which pushed a chat row's text out of
+        // the row. Registering ours as the emoji font makes every emoji draw
+        // from it; it is not a text face, so it stays out of the list below.
+        if (bundledFamilies.removeAll(QStringLiteral("WhatsAppGo Emoji")) > 0)
+            QFontDatabase::addApplicationEmojiFontFamily(QStringLiteral("WhatsAppGo Emoji"));
+#endif
 
         QFont interfaceFont = QGuiApplication::font();
         interfaceFont.setFamilies(bundledFamilies + QStringList{

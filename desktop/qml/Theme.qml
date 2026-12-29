@@ -135,7 +135,8 @@ QtObject {
     // WhatsApp Web keeps the light-theme doodles faint so the canvas reads as
     // an airy background rather than a second foreground texture.
     readonly property real patternOpacity: dark ? 0.10 : 0.12
-    readonly property string emojiFontFamily: "Noto Color Emoji"
+    // Android bundles its own copy: the system emoji font there breaks line height.
+    readonly property string emojiFontFamily: Qt.platform.os === "android" ? "WhatsAppGo Emoji" : "Noto Color Emoji"
 
     readonly property int radiusSmall: 6
     readonly property int radiusMedium: 10
@@ -184,7 +185,7 @@ QtObject {
         const atom = "(?:[\\uD83C-\\uDBFF][\\uDC00-\\uDFFF]|[\\u2600-\\u27BF])(?:\\uFE0F|\\uFE0E)?(?:\\uD83C[\\uDFFB-\\uDFFF])?"
         const flags = "(?:\\uD83C[\\uDDE6-\\uDDFF]){2}"
         const cluster = new RegExp("(" + flags + "|" + atom + "(?:\\u200D" + atom + ")*)", "g")
-        return safe.replace(cluster, "<span style=\"font-family:'Noto Color Emoji'\">$1</span>")
+        return safe.replace(cluster, "<span style=\"font-family:'" + emojiFontFamily + "'\">$1</span>")
     }
 
     function richTextSegment(value) {
