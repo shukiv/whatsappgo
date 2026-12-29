@@ -2088,7 +2088,7 @@ ApplicationWindow {
                     }
                     Label {
                         width: parent.width
-                        text: qsTr("Send and receive messages without keeping your phone online. Your history is stored locally on this computer.")
+                        text: qsTr("Send and receive messages without keeping your phone online. Your history is stored locally on %1.").arg(Theme.thisDevice)
                         color: Theme.textMuted
                         font.pixelSize: 14
                         wrapMode: Text.Wrap
@@ -3690,7 +3690,8 @@ ApplicationWindow {
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         height: visible ? 64 : 0
-        visible: backend.loggedIn && window.narrow && !window.narrowConversation
+        // Hidden in an open chat and in New chat, as in the phone app.
+        visible: backend.loggedIn && window.narrow && !window.narrowConversation && !window.newChatOpen
         color: Theme.navigation
 
         Rectangle {
@@ -4725,7 +4726,7 @@ ApplicationWindow {
     WhatsAppDialog {
         id: logoutDialog
         objectName: "logoutDialog"
-        title: qsTr("Unlink this computer?")
+        title: qsTr("Unlink %1?").arg(Theme.thisDevice)
         subtitle: qsTr("Local message history remains until you remove the application data.")
         acceptText: qsTr("Unlink")
         destructive: true
@@ -4742,7 +4743,7 @@ ApplicationWindow {
         id: starredMessagesDialog
         objectName: "starredMessagesDialog"
         title: qsTr("Starred messages")
-        subtitle: qsTr("Search up to 100 recently starred messages stored on this computer.")
+        subtitle: qsTr("Search up to 100 recently starred messages stored on %1.").arg(Theme.thisDevice)
         preferredWidth: 640
         preferredHeight: 560
         showAccept: false
@@ -4929,7 +4930,7 @@ ApplicationWindow {
         property string profile: ""
         readonly property string profileName: String(backend.profileDisplayNames[profile] || profile)
         title: qsTr("Remove %1?").arg(profileName)
-        subtitle: qsTr("The account is unlinked from this computer and its messages, media and login are deleted from it. Your WhatsApp account itself is not affected.")
+        subtitle: qsTr("The account is unlinked from %1 and its messages, media and login are deleted from it. Your WhatsApp account itself is not affected.").arg(Theme.thisDevice)
         acceptText: qsTr("Remove")
         destructive: true
         onAccepted: backend.removeProfile(profile)
@@ -5089,7 +5090,7 @@ ApplicationWindow {
         chatScoped: true
         objectName: "conversationClearDialog"
         title: qsTr("Clear this chat?")
-        subtitle: qsTr("The messages are removed from this computer and from your other devices. The chat itself stays in the list.")
+        subtitle: qsTr("The messages are removed from %1 and from your other devices. The chat itself stays in the list.").arg(Theme.thisDevice)
         acceptText: qsTr("Clear chat")
         destructive: true
         onAccepted: backend.clearChat(confirmationChat)
@@ -5100,7 +5101,7 @@ ApplicationWindow {
         chatScoped: true
         objectName: "conversationDeleteDialog"
         title: qsTr("Delete this chat?")
-        subtitle: qsTr("The conversation is removed from this computer and from your other devices. This cannot be undone.")
+        subtitle: qsTr("The conversation is removed from %1 and from your other devices. This cannot be undone.").arg(Theme.thisDevice)
         acceptText: qsTr("Delete")
         destructive: true
         onAccepted: backend.deleteChat(confirmationChat)

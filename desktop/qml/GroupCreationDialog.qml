@@ -74,7 +74,12 @@ Popup {
         nameField.text = ""
         filterField.text = ""
     }
-    onOpened: { filterField.forceActiveFocus(Qt.TabFocusReason); searchNow() }
+    onOpened: {
+        // On a phone the keyboard would cover the list; search waits for a tap.
+        if (Qt.platform.os !== "android" && Qt.platform.os !== "ios")
+            filterField.forceActiveFocus(Qt.TabFocusReason)
+        searchNow()
+    }
     onClosed: {
         searchDelay.stop()
         searchToken = ""

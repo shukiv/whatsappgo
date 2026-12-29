@@ -540,7 +540,7 @@ ColumnLayout {
                 SettingsRow {
                     Layout.fillWidth: true
                     text: qsTr("Security notifications")
-                    description: qsTr("Security-code change alerts on this computer")
+                    description: qsTr("Security-code change alerts on %1").arg(Theme.thisDevice)
                     iconSource: Qt.resolvedUrl("icons/shield.svg")
                     showChevron: true
                     onClicked: root.openSection = "security"
@@ -591,8 +591,8 @@ ColumnLayout {
                 SettingsToggleRow {
                     objectName: "settingsSecurityNotifications"
                     Layout.fillWidth: true
-                    text: qsTr("Show security notifications on this computer")
-                    description: qsTr("Receive an alert when a contact's security code changes. Muted chats stay quiet. Alerts are silent on Linux; other desktops use their system sound settings. This preference applies only to this account on this computer.")
+                    text: qsTr("Show security notifications on %1").arg(Theme.thisDevice)
+                    description: qsTr("Receive an alert when a contact's security code changes. Muted chats stay quiet. Alerts are silent on Linux; other desktops use their system sound settings. This preference applies only to this account on %1.").arg(Theme.thisDevice)
                     on: backend.notificationSettings.security === true
                     enabled: backend.daemonConnected && !backend.notificationSettingsBusy && backend.notificationSettings.security !== undefined
                     onSwitched: value => backend.setNotificationSetting("security", value)
@@ -988,7 +988,7 @@ ColumnLayout {
                 Label {
                     Layout.fillWidth: true
                     Layout.margins: 22
-                    text: qsTr("Saved for this account on this computer. Muted chats remain muted. Your desktop must also allow notifications for WhatsAppGo.")
+                    text: qsTr("Saved for this account on %1. Muted chats remain muted. Your desktop must also allow notifications for WhatsAppGo.").arg(Theme.thisDevice)
                     font.pixelSize: 13
                     color: Theme.textMuted
                     wrapMode: Text.Wrap

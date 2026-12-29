@@ -140,6 +140,9 @@ QtObject {
     // Android registers that font as Qt's emoji font, so plain text draws emoji
     // in colour there and, unlike rich text, can elide.
     readonly property bool plainTextEmoji: Qt.platform.os === "android"
+    // Where this copy runs, for wording such as "stored on this computer".
+    readonly property string thisDevice: Qt.platform.os === "android" || Qt.platform.os === "ios"
+        ? qsTr("this phone") : qsTr("this computer")
 
     readonly property int radiusSmall: 6
     readonly property int radiusMedium: 10

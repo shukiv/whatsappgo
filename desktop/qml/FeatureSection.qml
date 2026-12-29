@@ -73,7 +73,7 @@ RowLayout {
         case "calls": return qsTr("Synced voice and video call records appear here. Placing calls is not supported by the protocol library yet.")
         case "channels": return qsTr("Channels you follow are loaded directly from WhatsApp.")
         case "communities": return qsTr("Communities associated with your joined groups appear here.")
-        case "profile": return qsTr("Your linked-device identity and application preferences are available on this computer.")
+        case "profile": return qsTr("Your linked-device identity and application preferences are available on %1.").arg(Theme.thisDevice)
         default: return ""
         }
     }

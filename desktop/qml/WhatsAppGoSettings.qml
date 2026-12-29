@@ -48,7 +48,7 @@ Drawer {
         for (let i = 0; i < keyFields.count; ++i)
             keys[providers[i].value] = keyFields.itemAt(i).value
         saveFailed = !AppSettings.saveGifProviders(draftProvider, keys)
-        statusText = saveFailed ? AppSettings.error : qsTr("Settings saved on this computer.")
+        statusText = saveFailed ? AppSettings.error : qsTr("Settings saved on %1.").arg(Theme.thisDevice)
     }
     background: Rectangle { color: Theme.surface }
     Overlay.modal: Rectangle { color: Theme.dark ? "#99000000" : "#66000000" }

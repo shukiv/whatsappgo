@@ -652,7 +652,7 @@ ItemDelegate {
         id: clearChatDialog
         objectName: "chatClearDialog"
         title: qsTr("Clear this chat?")
-        subtitle: qsTr("The messages are removed from this computer and from your other devices. The chat itself stays in the list.")
+        subtitle: qsTr("The messages are removed from %1 and from your other devices. The chat itself stays in the list.").arg(Theme.thisDevice)
         acceptText: qsTr("Clear chat")
         destructive: true
         onAccepted: backend.clearChat(root.modelData.jid)
@@ -662,7 +662,7 @@ ItemDelegate {
         id: deleteChatDialog
         objectName: "chatDeleteDialog"
         title: qsTr("Delete this chat?")
-        subtitle: qsTr("The conversation is removed from this computer and from your other devices. This cannot be undone.")
+        subtitle: qsTr("The conversation is removed from %1 and from your other devices. This cannot be undone.").arg(Theme.thisDevice)
         acceptText: qsTr("Delete")
         destructive: true
         onAccepted: backend.deleteChat(root.modelData.jid)

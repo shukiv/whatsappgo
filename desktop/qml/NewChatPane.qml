@@ -294,8 +294,10 @@ Rectangle {
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
                         spacing: 3
+                        // Left to right like the row, whatever the script.
                         Label {
                             Layout.fillWidth: true
+                            horizontalAlignment: Text.AlignLeft
                             text: root.displayTitle(modelData)
                             color: Theme.text
                             font.pixelSize: 16
@@ -304,6 +306,7 @@ Rectangle {
                         }
                         Label {
                             Layout.fillWidth: true
+                            horizontalAlignment: Text.AlignLeft
                             text: modelData.is_group ? qsTr("Group") : (modelData.last_message || qsTr("WhatsApp contact"))
                             color: Theme.textMuted
                             font.pixelSize: 13

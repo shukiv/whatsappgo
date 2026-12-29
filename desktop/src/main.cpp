@@ -7349,6 +7349,14 @@ QtObject {
         require(QMetaObject::invokeMethod(mainRoot, "navigateBack", Q_RETURN_ARG(QVariant, tabBack))
                     && !tabBack.toBool(),
                 QStringLiteral("Back at Chats after visiting tabs did not leave the app"));
+        // New chat covers the list the way a conversation does, and the phone
+        // app hides its tabs there too.
+        mainRoot->setProperty("newChatOpen", true);
+        settle(100);
+        require(tabs && !tabs->isVisible(), QStringLiteral("the tab bar stays on screen in New chat"));
+        mainRoot->setProperty("newChatOpen", false);
+        settle(100);
+        require(tabs && tabs->isVisible(), QStringLiteral("the tab bar did not come back after New chat"));
 
         // At 760 the panes sit side by side again, with the least room the
         // conversation ever gets; one pixel less is a phone again.
