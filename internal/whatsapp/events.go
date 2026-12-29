@@ -1084,11 +1084,16 @@ func (c *Client) handleReceipt(evt *waEvents.Receipt) {
 		}
 	}
 	_ = c.store.RecalculateChatUnread(context.Background(), evt.Chat.String())
-	// A read-self receipt is generated when this account reads incoming
-	// messages on another linked device while read receipts are disabled. It
-	// is chat state, not merely delivery state for one outgoing message.
-	if evt.Type == types.ReceiptTypeReadSelf {
-		_ = c.store.MarkChatRead(context.Background(), evt.Chat.String())
+	// This account read the chat on another device: a read-self receipt when
+	// read receipts are off, a read receipt from its own address when they are
+	// on. That is chat state, not merely delivery state for one message. The
+	// receipt names the messages that were seen, but the newest may be one this
+	// device never stored - business templates were dropped that way - and
+	// then the IDs alone moved nothing and the chat stayed unread here while
+	// the phone and WhatsApp Web had it read. Everything up to the moment of
+	// reading was read.
+	if evt.Type == types.ReceiptTypeReadSelf || (evt.Type == types.ReceiptTypeRead && evt.IsFromMe) {
+		_ = c.store.MarkChatReadThrough(context.Background(), evt.Chat.String(), evt.Timestamp.UnixMilli())
 	}
 	c.emit(gateway.Event{Name: "message.receipt", Data: map[string]any{"chat_jid": evt.Chat.String(), "message_ids": ids, "status": status, "timestamp": evt.Timestamp.UnixMilli()}})
 }
@@ -1603,6 +1608,7 @@ func messageFromEvent(evt *waEvents.Message) model.Message {
 	if msg == nil {
 		return m
 	}
+	liftHeaderMedia(msg)
 	switch {
 	case msg.GetConversation() != "":
 		m.Kind = "text"
@@ -1754,6 +1760,14 @@ func messageFromEvent(evt *waEvents.Message) model.Message {
 	// buttons under it is.
 	if text, prompt, ok := promptFromMessage(msg); ok {
 		m.Prompt = prompt
+		if m.Kind == "" {
+			m.Kind = "text"
+			m.Body = text
+		} else if m.Body == "" {
+			m.Body = text
+		}
+		applyContext(&m, promptContext(msg))
+	} else if text := businessText(msg); text != "" {
 		if m.Kind == "" {
 			m.Kind = "text"
 			m.Body = text

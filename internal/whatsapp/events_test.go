@@ -1809,3 +1809,108 @@ func TestListsStoredBeforeTheirKindAreFetchedAgainOnce(t *testing.T) {
 		t.Fatalf("after the fresh copy lists = %v (%v), want the built-in one hidden and list 9 kept", labels, err)
 	}
 }
+
+func businessEvent(msg *waE2E.Message) *waEvents.Message {
+	return &waEvents.Message{Info: types.MessageInfo{MessageSource: types.MessageSource{
+		Chat: types.NewJID("573000000000", types.DefaultUserServer), Sender: types.NewJID("573000000000", types.DefaultUserServer),
+	}, ID: "biz", Timestamp: time.Unix(100, 0)}, Message: msg}
+}
+
+// A business announcement is a template with no buttons. It was dropped
+// before the store, so a message the phone and WhatsApp Web showed was missing.
+func TestABusinessTemplateWithoutButtonsIsKept(t *testing.T) {
+	m := messageFromEvent(businessEvent(&waE2E.Message{TemplateMessage: &waE2E.TemplateMessage{
+		Format: &waE2E.TemplateMessage_HydratedFourRowTemplate_{
+			HydratedFourRowTemplate: &waE2E.TemplateMessage_HydratedFourRowTemplate{
+				HydratedContentText: proto.String("¡Hola Buenas tardes! 👋\nQueremos compartirte una información importante."),
+				HydratedFooterText:  proto.String("Cordialmente, BeFast."),
+			},
+		},
+	}}))
+	if m.Kind != "text" || m.Prompt != nil {
+		t.Fatalf("kind %q prompt %+v, want plain text", m.Kind, m.Prompt)
+	}
+	if m.Body != "¡Hola Buenas tardes! 👋\nQueremos compartirte una información importante.\nCordialmente, BeFast." {
+		t.Fatalf("body %q", m.Body)
+	}
+	interactive := messageFromEvent(businessEvent(&waE2E.Message{TemplateMessage: &waE2E.TemplateMessage{
+		Format: &waE2E.TemplateMessage_InteractiveMessageTemplate{
+			InteractiveMessageTemplate: &waE2E.InteractiveMessage{Body: &waE2E.InteractiveMessage_Body{Text: proto.String("Horario")}},
+		},
+	}}))
+	if interactive.Kind != "text" || interactive.Body != "Horario" {
+		t.Fatalf("interactive template = %q %q", interactive.Kind, interactive.Body)
+	}
+}
+
+// The picture above a template's text was never read, so it never showed.
+func TestABusinessTemplatePictureIsAnAttachment(t *testing.T) {
+	evt := businessEvent(&waE2E.Message{TemplateMessage: &waE2E.TemplateMessage{
+		HydratedTemplate: &waE2E.TemplateMessage_HydratedFourRowTemplate{
+			Title: &waE2E.TemplateMessage_HydratedFourRowTemplate_ImageMessage{ImageMessage: &waE2E.ImageMessage{
+				Mimetype: proto.String("image/jpeg"), FileLength: proto.Uint64(42), DirectPath: proto.String("/v/x"),
+			}},
+			HydratedContentText: proto.String("Horario navideño"),
+			HydratedButtons: []*waE2E.HydratedTemplateButton{{HydratedButton: &waE2E.HydratedTemplateButton_QuickReplyButton{
+				QuickReplyButton: &waE2E.HydratedTemplateButton_HydratedQuickReplyButton{ID: proto.String("q"), DisplayText: proto.String("Ok")},
+			}}},
+		},
+	}})
+	m := messageFromEvent(evt)
+	if m.Kind != "image" || m.Body != "Horario navideño" || m.MediaSize != 42 {
+		t.Fatalf("message = kind %q body %q size %d, want the picture with its text", m.Kind, m.Body, m.MediaSize)
+	}
+	if m.Prompt == nil || len(m.Prompt.Choices) != 1 {
+		t.Fatalf("the quick reply under the picture was lost: %+v", m.Prompt)
+	}
+	// The stored payload is what later downloads read the attachment from.
+	if downloadableFromMessage(evt.Message) == nil {
+		t.Fatal("the payload kept for downloads has no attachment in it")
+	}
+}
+
+// The phone read the chat, and its receipt named a message this device never
+// stored. The chat must still be read here, but a message that arrived after
+// the reading must stay unread.
+func TestReadingOnThePhoneClearsUnreadWhenTheNewestMessageIsMissing(t *testing.T) {
+	st, err := localstore.OpenMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	ctx := context.Background()
+	jid := types.NewJID("573000000000", types.DefaultUserServer)
+	for _, m := range []model.Message{
+		{ID: "older", ChatJID: jid.String(), SenderJID: jid.String(), Timestamp: 1000, Kind: "text", Body: "No encuentro un servicio", Status: "received"},
+		{ID: "later", ChatJID: jid.String(), SenderJID: jid.String(), Timestamp: 9000, Kind: "text", Body: "after", Status: "received"},
+	} {
+		if err := st.UpsertMessage(ctx, m, "Be Fast", true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := &Client{store: st}
+	c.handleReceipt(&waEvents.Receipt{
+		MessageSource: types.MessageSource{Chat: jid, Sender: types.NewJID("999", types.DefaultUserServer), IsFromMe: true},
+		MessageIDs:    []types.MessageID{"template-never-stored"},
+		Timestamp:     time.UnixMilli(5000),
+		Type:          types.ReceiptTypeRead,
+	})
+	chat, err := st.GetChat(ctx, jid.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if chat.UnreadCount != 1 {
+		t.Fatalf("unread = %d, want only the message that came after the reading", chat.UnreadCount)
+	}
+	// Somebody else reading this account's message says nothing about this
+	// account's own unread messages.
+	c.handleReceipt(&waEvents.Receipt{
+		MessageSource: types.MessageSource{Chat: jid, Sender: jid},
+		MessageIDs:    []types.MessageID{"mine"},
+		Timestamp:     time.UnixMilli(10000),
+		Type:          types.ReceiptTypeRead,
+	})
+	if chat, err = st.GetChat(ctx, jid.String()); err != nil || chat.UnreadCount != 1 {
+		t.Fatalf("their read receipt changed this account's unread count: %d (%v)", chat.UnreadCount, err)
+	}
+}
