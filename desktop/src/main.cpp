@@ -567,14 +567,19 @@ int main(int argc, char *argv[])
         // against, and every other bundled family is only a script fallback.
         bundledFamilies.removeAll(QStringLiteral("Roboto"));
         bundledFamilies.prepend(QStringLiteral("Roboto"));
-#if defined(Q_OS_ANDROID) && QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
-        // Only the Android build bundles this face (see fonts/README.md). Its
+#if defined(Q_OS_LINUX)
+        // Android and Linux bundle this face (see fonts/README.md). Android's
         // own emoji font is an sbix bitmap font that Qt lays out with a line
         // several hundred pixels tall, which pushed a chat row's text out of
-        // the row. Registering ours as the emoji font makes every emoji draw
-        // from it; it is not a text face, so it stays out of the list below.
-        if (bundledFamilies.removeAll(QStringLiteral("WhatsAppGo Emoji")) > 0)
+        // the row; a Linux machine may have no emoji font at all, and then
+        // every emoji was a box. Registering ours as the emoji font makes
+        // every emoji draw from it. It is not a text face - it has digits for
+        // keycaps - so it stays out of the list below on every Qt.
+        if (bundledFamilies.removeAll(QStringLiteral("WhatsAppGo Emoji")) > 0) {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
             QFontDatabase::addApplicationEmojiFontFamily(QStringLiteral("WhatsAppGo Emoji"));
+#endif
+        }
 #endif
 
         QFont interfaceFont = QGuiApplication::font();
@@ -2560,6 +2565,31 @@ int main(int argc, char *argv[])
                 qInfo().noquote() << QStringLiteral("FAIL: ") + description;
             }
         };
+        // Call rows say which day, not only a time, and which way the call
+        // went. Asserted on the return value: invokeMethod also "succeeds"
+        // for a function the QML no longer has.
+        const auto callText = [&panel](const char *function, const QVariant &argument) {
+            QVariant result;
+            if (!QMetaObject::invokeMethod(panel.get(), function, Q_RETURN_ARG(QVariant, result), Q_ARG(QVariant, argument)))
+                return QStringLiteral("<no %1>").arg(QLatin1String(function));
+            return result.toString();
+        };
+        const QVariantMap missedCall{{QStringLiteral("incoming"), true}, {QStringLiteral("result"), QStringLiteral("missed")},
+                                     {QStringLiteral("video"), false}};
+        const QVariantMap outgoingCall{{QStringLiteral("incoming"), false}, {QStringLiteral("result"), QStringLiteral("connected")},
+                                       {QStringLiteral("video"), true}};
+        const auto missedSummary = callText("callSummary", missedCall);
+        const auto outgoingSummary = callText("callSummary", outgoingCall);
+        require(missedSummary == QString(QChar(0x2199)) + QStringLiteral(" Missed voice call"),
+                QStringLiteral("a missed call reads ") + missedSummary);
+        require(outgoingSummary == QString(QChar(0x2197)) + QStringLiteral(" Outgoing video call"),
+                QStringLiteral("an outgoing call reads ") + outgoingSummary);
+        const auto olderCall = callText("callTime",
+            QVariant::fromValue<double>(QDateTime::currentDateTime().addDays(-10).toMSecsSinceEpoch()));
+        const auto todaysCall = callText("callTime", QVariant::fromValue<double>(QDateTime::currentMSecsSinceEpoch()));
+        require(!olderCall.isEmpty() && !olderCall.contains(QLatin1Char(':')),
+                QStringLiteral("a call from ten days ago shows a time instead of its date: ") + olderCall);
+        require(todaysCall.contains(QLatin1Char(':')), QStringLiteral("a call from today shows no time: ") + todaysCall);
         qInfo().noquote() << QStringLiteral("channel row: panel=%1 title=[%2,%3] subtitle=[%4,%5] leave ends at %6")
                              .arg(panelItem->width()).arg(startOf(title)).arg(edgeOf(title))
                              .arg(startOf(subtitle)).arg(edgeOf(subtitle)).arg(edgeOf(leaveButton));
@@ -2771,12 +2801,25 @@ QtObject {
             if (!QFontMetrics(probe).inFont(sample))
                 uncovered.append(script);
         }
-        qInfo().noquote() << QStringLiteral("bundled font: present=%1 resolved=%2 styles=%3 scripts=%4/%5 uncovered=%6")
+        // Linux bundles its emoji face: a machine without one drew every emoji
+        // as a box. It must draw an emoji, and it must not be one of the
+        // interface's text families - it has digits of its own for keycaps.
+        bool emojiBundled = true;
+#if defined(Q_OS_LINUX)
+        const QString emojiFamily = QStringLiteral("WhatsAppGo Emoji");
+        QFont emojiProbe(emojiFamily);
+        emojiBundled = families.contains(emojiFamily)
+            && QFontInfo(emojiProbe).family() == emojiFamily
+            && QFontMetrics(emojiProbe).inFontUcs4(0x1F600)
+            && !QGuiApplication::font().families().contains(emojiFamily);
+#endif
+        qInfo().noquote() << QStringLiteral("bundled font: present=%1 resolved=%2 styles=%3 scripts=%4/%5 uncovered=%6 emoji=%7")
                                  .arg(robotoPresent).arg(resolved).arg(styles.join(QLatin1Char(',')))
                                  .arg(scriptSamples.size() - uncovered.size()).arg(scriptSamples.size())
-                                 .arg(uncovered.isEmpty() ? QStringLiteral("none") : uncovered.join(QLatin1Char(',')));
+                                 .arg(uncovered.isEmpty() ? QStringLiteral("none") : uncovered.join(QLatin1Char(',')))
+                                 .arg(emojiBundled);
         return robotoPresent && resolved == QStringLiteral("Roboto") && styles.size() >= 3
-                && uncovered.isEmpty()
+                && uncovered.isEmpty() && emojiBundled
             ? EXIT_SUCCESS
             : EXIT_FAILURE;
     }

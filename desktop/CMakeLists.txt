@@ -145,8 +145,9 @@ qt_add_resources(whatsappgo "bundled-fonts"
         "${CMAKE_CURRENT_SOURCE_DIR}/fonts/Roboto-Regular.ttf"
 )
 
-# Android's system emoji font breaks Qt's line height; see fonts/README.md.
-if(ANDROID)
+# Android's system emoji font breaks Qt's line height, and a Linux desktop may
+# have no emoji font at all; see fonts/README.md.
+if(ANDROID OR (UNIX AND NOT APPLE))
     qt_add_resources(whatsappgo "bundled-emoji-font"
         BIG_RESOURCES
         PREFIX "/fonts"

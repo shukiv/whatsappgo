@@ -136,7 +136,10 @@ QtObject {
     // an airy background rather than a second foreground texture.
     readonly property real patternOpacity: dark ? 0.10 : 0.12
     // Android bundles its own copy: the system emoji font there breaks line height.
-    readonly property string emojiFontFamily: Qt.platform.os === "android" ? "WhatsAppGo Emoji" : "Noto Color Emoji"
+    // Bundled on Android and Linux (fonts/README.md): Android's own emoji font
+    // breaks line height, and a Linux machine may have none.
+    readonly property string emojiFontFamily: Qt.platform.os === "android" || Qt.platform.os === "linux"
+                                              ? "WhatsAppGo Emoji" : "Noto Color Emoji"
     // Android registers that font as Qt's emoji font, so plain text draws emoji
     // in colour there and, unlike rich text, can elide.
     readonly property bool plainTextEmoji: Qt.platform.os === "android"

@@ -58,8 +58,8 @@ protected:
             "[\\x{E0020}-\\x{E007F}]*)+"));
         QTextCharFormat format;
         format.setFontFamilies({
-#ifdef Q_OS_ANDROID
-                                // Bundled; Android's own emoji font breaks line height.
+#ifdef Q_OS_LINUX
+                                // Bundled on Android and Linux; see fonts/README.md.
                                 QStringLiteral("WhatsAppGo Emoji"),
 #endif
                                 QStringLiteral("Noto Color Emoji"),

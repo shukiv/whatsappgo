@@ -17,13 +17,16 @@ Qt to accept it. The OFL permits the modification; Noto reserves no font name.
 desktop-bundled-font covers the outcome: it asserts that a sample from each
 bundled script is drawable by the interface font.
 
-`WhatsAppGoEmoji.ttf` is bundled only in the Android build. It is upstream's
+`WhatsAppGoEmoji.ttf` is bundled in the Android and Linux builds. It is upstream's
 Noto Color Emoji v2.051 (the CBDT build from
 https://github.com/googlefonts/noto-emoji, the same font Linux desktops ship)
 with its family renamed to "WhatsAppGo Emoji" by `tools/rename-emoji-font.py`;
 the glyphs are untouched. Android's own emoji font has the same family name
 but is an sbix bitmap font, and Qt 6.9 lays any line holding one of its
 emoji out several hundred pixels tall, which left chat rows with no visible
-text. The new name keeps the system face from shadowing ours; the
-application registers it as its emoji font. OFL 1.1, no reserved font name;
+text. A Linux machine may have no emoji font at all - a Raspberry Pi
+desktop drew every emoji as a box - so the Linux builds bundle it too. The
+new name keeps a system face from shadowing ours; the application registers
+it as its emoji font (Qt 6.9 and later; with an older Qt only rich text
+names it). OFL 1.1, no reserved font name;
 see NotoColorEmoji-LICENSE.

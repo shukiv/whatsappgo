@@ -85,6 +85,22 @@ RowLayout {
         return String(text || "").replace(/\s+/g, " ").trim()
     }
 
+    // A call row names its day the way a chat row does. A time alone could be
+    // any day, and WhatsApp Web writes the weekday or the date.
+    function callTime(epochMillis) {
+        return RowTime.label(epochMillis)
+    }
+
+    // What WhatsApp Web's status line under a call says: which way it went,
+    // and whether it was missed.
+    function callSummary(call) {
+        if (call.incoming && call.result === "missed")
+            return call.video ? qsTr("↙ Missed video call") : qsTr("↙ Missed voice call")
+        if (call.incoming)
+            return call.video ? qsTr("↙ Incoming video call") : qsTr("↙ Incoming voice call")
+        return call.video ? qsTr("↗ Outgoing video call") : qsTr("↗ Outgoing voice call")
+    }
+
     signal createChannelRequested()
     signal followChannelRequested()
     signal createCommunityRequested()
@@ -249,7 +265,7 @@ RowLayout {
 									if (root.section === "calls") return modelData.peer_name || root.jidLabel(modelData.peer_jid)
                                     return modelData.name || qsTr("Unnamed")
                                 }
-                                color: root.section === "calls" && modelData.result === "missed" ? Theme.danger : Theme.text
+                                color: Theme.text
                                 font.pixelSize: 16
                                 font.weight: Font.Medium
                                 elide: Text.ElideRight
@@ -262,12 +278,13 @@ RowLayout {
                                 readonly property string plain: root.section === "status"
                                         ? modelData.body || (modelData.kind === "image" ? qsTr("Photo") : modelData.kind)
                                         : root.section === "calls"
-                                            ? (modelData.video ? qsTr("Video") : qsTr("Voice")) + " · " + modelData.result
+                                            ? root.callSummary(modelData)
                                             : root.section === "channels"
                                                 ? root.oneLine(modelData.description) || qsTr("%1 followers").arg(modelData.subscriber_count || 0)
                                                 : root.oneLine(modelData.description) || qsTr("%1 participants").arg(modelData.participant_count || 0)
                                 text: Theme.plainTextEmoji ? plain : Theme.emojiRichText(plain)
-                                color: Theme.textMuted
+                                color: root.section === "calls" && modelData.incoming && modelData.result === "missed"
+                                       ? Theme.danger : Theme.textMuted
                                 font.pixelSize: 14
                                 elide: Text.ElideRight
                                 // A channel description carries its own line
@@ -282,7 +299,8 @@ RowLayout {
                         }
                         Label {
                             visible: root.section === "status" || root.section === "calls"
-                            text: Qt.formatTime(new Date(modelData.timestamp || 0), "HH:mm")
+                            text: root.section === "calls" ? root.callTime(modelData.timestamp)
+                                  : Qt.formatTime(new Date(modelData.timestamp || 0), "HH:mm")
                             color: Theme.textMuted
                             font.pixelSize: 11
                         }
