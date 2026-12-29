@@ -36,8 +36,13 @@ adb exec-out screencap -p > "${out}/screen-15s.png"
 sleep 45
 adb exec-out screencap -p > "${out}/screen-60s.png"
 # The same screen unencoded, for the check below: a width, a height and a
-# format, a colour space on newer Android, then RGBA pixels.
-adb exec-out screencap > "${out}/screen-60s.raw"
+# format, a colour space on newer Android, then RGBA pixels. Over the
+# emulator's adb it has come back cut short, so it is taken again until whole.
+for _ in 1 2 3; do
+    adb exec-out screencap > "${out}/screen-60s.raw"
+    python3 -I -c 'import struct, sys; d = open(sys.argv[1], "rb").read(); w, h, _ = struct.unpack_from("<III", d); sys.exit(len(d) < 12 + w * h * 4)' "${out}/screen-60s.raw" && break
+    sleep 2
+done
 alive=0
 # pidof over adb has come back empty twice while the app was on screen and
 # logcat recorded no death, so one miss is not taken as a crash.
@@ -68,6 +73,9 @@ python3 -I - "${out}/screen-60s.raw" <<'EOF'
 import struct, sys
 data = open(sys.argv[1], "rb").read()
 width, height, _ = struct.unpack_from("<III", data)
+# A short capture is not a blank window; say which it was.
+if len(data) < 12 + width * height * 4:
+    sys.exit(f"The screen capture came back short: {len(data)} bytes for {width}x{height}. See screen-60s.png.")
 pixels = data[len(data) - width * height * 4:]
 colours = set()
 for y in range(height // 5, height * 11 // 20, 4):
