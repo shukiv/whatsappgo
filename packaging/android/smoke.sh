@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Starts the APK on a running emulator or phone and checks that the daemon
-# inside the app came up and the window stayed open. It saves the log and a
-# screenshots in the output directory either way.
+# inside the app came up, the window stayed open and something is drawn in
+# it. It saves the log and the screenshots in the output directory either way.
 #
 #   smoke.sh WhatsAppGo.apk [output-dir]
 set -euo pipefail
@@ -35,6 +35,9 @@ sleep 15
 adb exec-out screencap -p > "${out}/screen-15s.png"
 sleep 45
 adb exec-out screencap -p > "${out}/screen-60s.png"
+# The same screen unencoded, for the check below: a width, a height and a
+# format, a colour space on newer Android, then RGBA pixels.
+adb exec-out screencap > "${out}/screen-60s.raw"
 alive=0
 adb shell pidof "${package}" >/dev/null && alive=1
 
@@ -50,5 +53,22 @@ if [ "${alive}" -ne 1 ]; then
     echo "The app is no longer running; see ${out}/logcat.txt" >&2
     exit 1
 fi
+# A window Qt never draws is one flat colour, and the app is still alive with
+# its daemon listening, so the checks above pass on it. Look at the middle of
+# the screen, below the status bar and above where a keyboard would be.
+python3 -I - "${out}/screen-60s.raw" <<'EOF'
+import struct, sys
+data = open(sys.argv[1], "rb").read()
+width, height, _ = struct.unpack_from("<III", data)
+pixels = data[len(data) - width * height * 4:]
+colours = set()
+for y in range(height // 5, height * 11 // 20, 4):
+    row = y * width * 4
+    for x in range(width // 10, width * 9 // 10, 4):
+        colours.add(pixels[row + x * 4 : row + x * 4 + 4])
+print(f"{width}x{height}, {len(colours)} colours in the middle of the screen")
+if len(colours) < 8:
+    sys.exit("The window is blank: Qt drew nothing in it. See logcat.txt and screen-60s.png.")
+EOF
 grep 'whatsappd' "${out}/logcat.txt" | head -20
-echo "The daemon is listening and the app is still running; the screens are in ${out}"
+echo "The daemon is listening, the app is still running and its window is drawn; the screens are in ${out}"

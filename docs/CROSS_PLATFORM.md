@@ -216,6 +216,11 @@ daemon. It is not in a release yet.
   arm64), `QT_HOST` (the desktop Qt of the same version), `ANDROID_SDK_ROOT`
   and `ANDROID_NDK_ROOT`. Without `QT_ANDROID_KEYSTORE_PATH` and its three
   companions, the APK is unsigned.
+- **The hardware renderer.** On the desktop `main.cpp` makes Qt Quick draw in
+  software. On Android it does not: a software window there still reaches the
+  screen through a GLES context made for a raster surface, which phone and
+  emulator drivers refuse (`EGL_BAD_MATCH`, "Failed to create QRhi for
+  QBackingStoreRhiSupport"), and the window stays blank.
 - **arm64 only.** An x86_64 build does not run: modernc's libc, under the
   store, calls `lstat` on x86_64, and Android's seccomp filter kills an app
   that does (`SIGSYS`, `SYS_SECCOMP`, syscall 6). arm64 has no `lstat` and
@@ -223,14 +228,16 @@ daemon. It is not in a release yet.
 - **CI.** `.github/workflows/android.yml` builds the arm64 APK, signs a copy
   with a key made for the run, and starts it on an x86_64 emulator, through
   Android's ARM translation, with `packaging/android/smoke.sh`. That checks the
-  daemon inside the app says it is listening and the app stays up. It keeps
-  the log and a screenshot.
+  daemon inside the app says it is listening, the app stays up and something
+  is drawn in the middle of its window. It keeps the log and the
+  screenshots.
 
 Not done yet:
 
 - Notifications, and staying connected in the background (a foreground
   service).
-- The release signing key. Until it exists, no APK for phones is published.
+- Release signing in CI. The key exists, but CI signs only with a key made for
+  the run, so no APK for phones is published.
 - libwebp for Android, so animated stickers show a still frame.
 - A launcher icon.
 - Trimming the permissions Qt Multimedia adds: camera, microphone, Bluetooth

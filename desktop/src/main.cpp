@@ -287,8 +287,15 @@ int main(int argc, char *argv[])
     // avoids fragile GLX/EGL setup on hybrid-GPU Linux systems and does not
     // create a persistent GPU context. Set QT_QUICK_BACKEND=rhi to opt back
     // into the hardware renderer on systems with a working graphics stack.
+    //
+    // Not on Android: there a software window still reaches the screen through
+    // a GLES context, made for a raster surface, which phone and emulator
+    // drivers refuse (EGL_BAD_MATCH, "Failed to create QRhi for
+    // QBackingStoreRhiSupport"), so the window stayed blank.
+#ifndef Q_OS_ANDROID
     if (qEnvironmentVariableIsEmpty("QT_QUICK_BACKEND"))
         qputenv("QT_QUICK_BACKEND", QByteArrayLiteral("software"));
+#endif
 
     QApplication app(argc, argv);
     QApplication::setOrganizationName(QStringLiteral("WhatsAppGo"));
