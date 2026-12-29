@@ -186,7 +186,9 @@ Drawer {
                     Label {
                         Layout.fillWidth: true
                         Layout.topMargin: 14
-                        text: qsTr("Keys are stored locally, not encrypted or synced to WhatsApp. On Linux, only your user can read the saved file. Clear a field and press Save to remove its key. These settings apply to all accounts on this computer.")
+                        text: Qt.platform.os === "android"
+                            ? qsTr("Keys are stored on this phone, not encrypted or synced to WhatsApp. Only WhatsAppGo can read them. Clear a field and press Save to remove its key.")
+                            : qsTr("Keys are stored locally, not encrypted or synced to WhatsApp. On Linux, only your user can read the saved file. Clear a field and press Save to remove its key. These settings apply to all accounts on this computer.")
                         color: Theme.textMuted
                         font.pixelSize: 13
                         wrapMode: Text.Wrap

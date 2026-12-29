@@ -550,6 +550,8 @@ ColumnLayout {
                 // before anything is written; see Main.qml's saveAccountDialog.
                 SettingsRow {
                     objectName: "settingsSaveAccountFile"
+                    // A desktop flow: the phone app holds one account.
+                    visible: Qt.platform.os !== "android" && Qt.platform.os !== "ios"
                     Layout.fillWidth: true
                     text: qsTr("Save account file")
                     description: qsTr("Download this account as one file another machine can import")

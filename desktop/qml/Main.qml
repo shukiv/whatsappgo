@@ -1646,13 +1646,19 @@ ApplicationWindow {
                                     iconSource: Qt.resolvedUrl("icons/gallery.svg")
                                     onClicked: { sidebarMenu.close(); window.showSection("media") }
                                 }
+                                // A second account and moving one to another machine
+                                // are desktop flows; the phone app holds one account.
                                 WhatsAppMenuItem {
+                                    visible: !window.touchFirst
+                                    height: visible ? implicitHeight : 0
                                     text: qsTr("Add another account")
                                     iconSource: Qt.resolvedUrl("icons/new-chat.svg")
                                     onClicked: { sidebarMenu.close(); addAccountDialog.open() }
                                 }
                                 WhatsAppMenuItem {
                                     objectName: "saveAccountFileMenuItem"
+                                    visible: !window.touchFirst
+                                    height: visible ? implicitHeight : 0
                                     text: qsTr("Save account file…")
                                     iconSource: Qt.resolvedUrl("icons/copy.svg")
                                     // Only a linked account is worth moving.

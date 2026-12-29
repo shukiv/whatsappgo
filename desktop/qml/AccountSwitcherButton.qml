@@ -123,6 +123,9 @@ ThemedToolButton {
         // the tick beside the account actually in use. Start on the current
         // one, which is also where a keyboard reader expects to be.
         onOpened: Qt.callLater(() => {
+            // A finger has no use for the keyboard ring; the tick marks the account in use.
+            if (Qt.platform.os === "android" || Qt.platform.os === "ios")
+                return
             for (let i = 0; i < accountItems.count; ++i) {
                 const item = accountItems.itemAt(i)
                 if (item && item.checked) {

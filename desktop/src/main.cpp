@@ -261,6 +261,16 @@ QString qtDateFormatFromJava(const QString &pattern)
     return format;
 }
 
+// Hands the phone's date pattern to RowTime. False when either is missing.
+bool applyShortDateFormat(QQmlEngine &engine, const QString &javaPattern)
+{
+    const auto format = qtDateFormatFromJava(javaPattern);
+    auto *rowTime = engine.singletonInstance<QObject *>(QStringLiteral("org.whatsappgo"), QStringLiteral("RowTime"));
+    if (format.isEmpty() || rowTime == nullptr)
+        return false;
+    return rowTime->setProperty("shortDateFormat", format);
+}
+
 // A Qt Quick Controls style is a QML module. Naming one that is not installed
 // does not fall back to anything: the style's own imports fail and the
 // application's root component never loads. setFallbackStyle only covers
@@ -1284,13 +1294,11 @@ int main(int argc, char *argv[])
         const QJniObject format = QJniObject::callStaticObjectMethod(
             "java/text/DateFormat", "getDateInstance", "(I)Ljava/text/DateFormat;", jint(3) /* SHORT */);
         const auto pattern = format.isValid()
-            ? qtDateFormatFromJava(format.callObjectMethod("toPattern", "()Ljava/lang/String;").toString())
+            ? format.callObjectMethod("toPattern", "()Ljava/lang/String;").toString()
             : QString();
-        if (auto *rowTime = engine.singletonInstance<QObject *>(QStringLiteral("org.whatsappgo"), QStringLiteral("RowTime"));
-            rowTime && !pattern.isEmpty()) {
-            qInfo().noquote() << QStringLiteral("Short dates follow the phone: %1").arg(pattern);
-            rowTime->setProperty("shortDateFormat", pattern);
-        }
+        const bool applied = applyShortDateFormat(engine, pattern);
+        qInfo().noquote() << QStringLiteral("Short dates follow the phone: \"%1\" %2")
+                                 .arg(pattern, applied ? QStringLiteral("applied") : QStringLiteral("NOT applied"));
     }
     reshowAndroidKeyboard();
 #endif
@@ -3412,6 +3420,7 @@ QtObject {
                     RowTime.shortDateFormat = ""
                     return shown
                 }
+                function currentDay() { return RowTime.daySeparator(new Date(2020, 10, 29).getTime()) }
             }
         )QML", QUrl(QStringLiteral("qrc:/schedule-send-test.qml")));
         std::unique_ptr<QObject> harness(component.create());
@@ -3486,6 +3495,16 @@ QtObject {
             qWarning() << "a day separator with the phone's pattern reads" << oldDay;
             return WHATSAPPGO_TEST_FAILURE();
         }
+        // The path Android takes: the pattern reaches the singleton from C++.
+        QVariant shownDay;
+        if (!applyShortDateFormat(engine, QStringLiteral("d/MM/y"))
+            || !QMetaObject::invokeMethod(harness.get(), "currentDay", Q_RETURN_ARG(QVariant, shownDay))
+            || shownDay.toString() != QStringLiteral("29/11/2020")) {
+            qWarning() << "the phone's pattern set from C++ did not reach RowTime:" << shownDay;
+            return WHATSAPPGO_TEST_FAILURE();
+        }
+        if (auto *rowTime = engine.singletonInstance<QObject *>(QStringLiteral("org.whatsappgo"), QStringLiteral("RowTime")))
+            rowTime->setProperty("shortDateFormat", QString());
 
         // The dialog opens on an hour from now, to the minute.
         const QDateTime expectedDefault(QDate(2026, 9, 25), QTime(22, 30, 0));
