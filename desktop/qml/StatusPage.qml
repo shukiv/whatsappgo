@@ -15,6 +15,7 @@ RowLayout {
     signal textStatusRequested()
     signal photoStatusRequested()
     signal statusPrivacyRequested()
+    signal channelsRequested()
     spacing: 0
 
     function relativeTime(milliseconds) {
@@ -45,7 +46,7 @@ RowLayout {
 
                 Label {
                     Layout.fillWidth: true
-                    text: qsTr("Status")
+                    text: root.narrow ? qsTr("Updates") : qsTr("Status")
                     color: Theme.text
                     font.pixelSize: 22
                     font.weight: Font.DemiBold
@@ -75,6 +76,24 @@ RowLayout {
                         verticalAlignment: Text.AlignVCenter
                     }
                     background: Rectangle { radius: 22; color: parent.hovered ? Theme.hoverRow : "transparent" }
+                }
+            }
+
+            // On a phone, status and channels share the Updates tab.
+            Row {
+                visible: root.narrow
+                Layout.leftMargin: 24
+                Layout.bottomMargin: 8
+                spacing: 8
+                ChatFilterChip {
+                    objectName: "updatesStatusChip"
+                    text: qsTr("Status")
+                    selected: true
+                }
+                ChatFilterChip {
+                    objectName: "updatesChannelsChip"
+                    text: qsTr("Channels")
+                    onClicked: root.channelsRequested()
                 }
             }
 

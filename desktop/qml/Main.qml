@@ -1160,6 +1160,7 @@ ApplicationWindow {
 
     RowLayout {
         anchors.fill: parent
+        anchors.bottomMargin: bottomTabBar.height
         spacing: 0
         visible: backend.loggedIn
 
@@ -1168,7 +1169,8 @@ ApplicationWindow {
             objectName: "navigationRail"
             Layout.preferredWidth: 64
             Layout.fillHeight: true
-            visible: !window.narrowConversation
+            // A narrow window has the bottom tab bar instead.
+            visible: !window.narrow
             color: Theme.navigation
 
             ColumnLayout {
@@ -1630,6 +1632,15 @@ ApplicationWindow {
                                     text: qsTr("Starred messages")
                                     iconSource: Qt.resolvedUrl("icons/star.svg")
                                     onClicked: { sidebarMenu.close(); starredMessagesDialog.openForChat("") }
+                                }
+                                // The rail has the media library; the bottom tab bar does not.
+                                WhatsAppMenuItem {
+                                    objectName: "mediaLibraryMenuItem"
+                                    visible: window.narrow
+                                    height: visible ? implicitHeight : 0
+                                    text: qsTr("Media from all chats")
+                                    iconSource: Qt.resolvedUrl("icons/gallery.svg")
+                                    onClicked: { sidebarMenu.close(); window.showSection("media") }
                                 }
                                 WhatsAppMenuItem {
                                     text: qsTr("Add another account")
@@ -3557,6 +3568,7 @@ ApplicationWindow {
             onFollowChannelRequested: followChannelDialog.open()
             onCreateCommunityRequested: newCommunityDialog.open()
             onChannelRequested: (jid, name) => window.openChannelConversation(jid, name)
+            onStatusRequested: window.showSection("status")
         }
 
         RowLayout {
@@ -3651,6 +3663,104 @@ ApplicationWindow {
             onStatusPrivacyRequested: {
                 window.showSection("profile")
                 settingsPane.openSection = "privacy"
+            }
+            onChannelsRequested: window.showSection("channels")
+        }
+    }
+
+    // A phone, or any window too narrow for two panes, has its sections as tabs
+    // along the bottom, the way phone apps have them, in place of the rail,
+    // which took a sixth of a phone's width. Status and channels share one tab;
+    // the media library and the theme are in the chat list's menu.
+    Rectangle {
+        id: bottomTabBar
+        objectName: "bottomTabBar"
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        height: visible ? 64 : 0
+        visible: backend.loggedIn && window.narrow && !window.narrowConversation
+        color: Theme.navigation
+
+        Rectangle {
+            anchors.top: parent.top
+            width: parent.width
+            height: 1
+            color: Theme.border
+        }
+
+        RowLayout {
+            anchors.fill: parent
+            anchors.topMargin: 1
+            spacing: 0
+
+            Repeater {
+                model: [
+                    { section: "chats", label: qsTr("Chats"), icon: Qt.resolvedUrl("icons/chats.svg") },
+                    { section: "status", label: qsTr("Updates"), icon: Qt.resolvedUrl("status.svg") },
+                    { section: "communities", label: qsTr("Communities"), icon: Qt.resolvedUrl("communities.svg") },
+                    { section: "calls", label: qsTr("Calls"), icon: Qt.resolvedUrl("calls.svg") },
+                    { section: "profile", label: qsTr("You"), icon: Qt.resolvedUrl("profile.svg") }
+                ]
+                delegate: AbstractButton {
+                    id: tab
+                    required property var modelData
+                    readonly property bool current: window.activeSection === modelData.section
+                        || (modelData.section === "status" && window.activeSection === "channels")
+                    objectName: "bottomTab-" + modelData.section
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    focusPolicy: Qt.NoFocus
+                    Accessible.role: Accessible.PageTab
+                    Accessible.name: modelData.label
+                    Accessible.checked: current
+                    onClicked: window.showSection(modelData.section)
+                    contentItem: Column {
+                        spacing: 4
+                        topPadding: 8
+                        Rectangle {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            width: 56
+                            height: 30
+                            radius: 15
+                            color: tab.current ? Theme.navigationSelected
+                                : tab.down ? Theme.navigationPressed : "transparent"
+                            TintedIcon {
+                                anchors.centerIn: parent
+                                width: 22
+                                height: 22
+                                source: tab.modelData.icon
+                                tint: tab.current ? Theme.text : Theme.icon
+                            }
+                            Rectangle {
+                                visible: tab.modelData.section === "chats" && window.totalUnreadCount > 0
+                                anchors.right: parent.right
+                                anchors.top: parent.top
+                                anchors.rightMargin: 6
+                                anchors.topMargin: -2
+                                width: Math.max(16, unreadTabLabel.implicitWidth + 8)
+                                height: 16
+                                radius: 8
+                                color: Theme.primary
+                                Label {
+                                    id: unreadTabLabel
+                                    anchors.centerIn: parent
+                                    text: window.totalUnreadCount > 99 ? "99+" : window.totalUnreadCount
+                                    color: Theme.primaryText
+                                    font.pixelSize: 10
+                                    font.weight: Font.Medium
+                                }
+                            }
+                        }
+                        Label {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            text: tab.modelData.label
+                            color: tab.current ? Theme.text : Theme.textMuted
+                            font.pixelSize: 12
+                            font.weight: tab.current ? Font.Medium : Font.Normal
+                        }
+                    }
+                }
             }
         }
     }

@@ -28,7 +28,8 @@ RowLayout {
         switch (section) {
         case "status": return qsTr("Status")
         case "calls": return qsTr("Calls")
-        case "channels": return qsTr("Channels")
+        // On a phone, channels are half of the Updates tab.
+        case "channels": return root.narrow ? qsTr("Updates") : qsTr("Channels")
         case "communities": return qsTr("Communities")
         case "profile": return qsTr("Profile")
         default: return ""
@@ -88,6 +89,7 @@ RowLayout {
     signal followChannelRequested()
     signal createCommunityRequested()
     signal channelRequested(string jid, string name)
+    signal statusRequested()
 
     function jidLabel(jid) {
         const value = String(jid || "")
@@ -138,6 +140,23 @@ RowLayout {
                     background: Rectangle { radius: 20; color: parent.hovered ? Theme.hoverRow : "transparent" }
                     ToolTip.visible: hovered
                     ToolTip.text: Accessible.name
+                }
+            }
+
+            Row {
+                visible: root.narrow && root.section === "channels"
+                Layout.leftMargin: 18
+                Layout.bottomMargin: 8
+                spacing: 8
+                ChatFilterChip {
+                    objectName: "updatesStatusChip"
+                    text: qsTr("Status")
+                    onClicked: root.statusRequested()
+                }
+                ChatFilterChip {
+                    objectName: "updatesChannelsChip"
+                    text: qsTr("Channels")
+                    selected: true
                 }
             }
 

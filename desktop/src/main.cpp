@@ -7060,11 +7060,18 @@ QtObject {
         const int held = qRound(QGuiApplication::styleHints()->mousePressAndHoldInterval() * 1.5);
 
         require(mainRoot->property("narrow").toBool(), QStringLiteral("a window 360 pixels wide is not narrow"));
-        require(sidebar->isVisible() && rail->isVisible() && !pane->isVisible(),
-                QStringLiteral("the narrow window does not show the chat list on its own"));
-        require(qAbs(rail->width() + sidebar->width() - mainWindow->width()) <= 1.0,
-                QStringLiteral("the chat list is %1 wide beside a %2 rail in a %3 window")
-                    .arg(sidebar->width()).arg(rail->width()).arg(mainWindow->width()));
+        // The sections are tabs along the bottom, not a rail beside the list.
+        auto *tabs = item("bottomTabBar");
+        require(tabs && tabs->isVisible() && !rail->isVisible() && sidebar->isVisible() && !pane->isVisible(),
+                QStringLiteral("the narrow window does not show the chat list on its own above the tabs"));
+        if (tabs) {
+            require(qAbs(sidebar->width() - mainWindow->width()) <= 1.0,
+                    QStringLiteral("the chat list is %1 wide in a %2 window").arg(sidebar->width()).arg(mainWindow->width()));
+            const auto tabsTop = tabs->mapToScene(QPointF(0, 0)).y();
+            require(qAbs(tabsTop + tabs->height() - mainWindow->height()) <= 1.0
+                        && sidebar->mapToScene(QPointF(0, sidebar->height())).y() <= tabsTop + 1.0,
+                    QStringLiteral("the tabs are not along the bottom, below the chat list"));
+        }
         nothingCutOff(QStringLiteral("chat list"));
         snap(QStringLiteral("list"));
 
@@ -7086,7 +7093,7 @@ QtObject {
         require(selectedJid() == alice, QStringLiteral("tapping a chat row did not open it"));
         settle(400);
 
-        require(pane->isVisible() && !sidebar->isVisible() && !rail->isVisible(),
+        require(pane->isVisible() && !sidebar->isVisible() && !rail->isVisible() && !(tabs && tabs->isVisible()),
                 QStringLiteral("an open chat does not have the narrow window to itself"));
         require(qAbs(pane->width() - mainWindow->width()) <= 1.0,
                 QStringLiteral("the conversation is %1 wide in a %2 window").arg(pane->width()).arg(mainWindow->width()));
@@ -7186,6 +7193,28 @@ QtObject {
         }
         QMetaObject::invokeMethod(mainRoot, "showSection", Q_ARG(QVariant, QStringLiteral("chats")));
         settle(150);
+
+        // A tap on a tab goes to its section; Updates holds status and channels.
+        for (const auto &[tab, section] : {std::pair{"bottomTab-calls", "calls"}, std::pair{"bottomTab-status", "status"},
+                                           std::pair{"updatesChannelsChip", "channels"}, std::pair{"bottomTab-chats", "chats"}}) {
+            // A Repeater's tabs are children of the scene, not of the window
+            // object, so the visible one is found by walking the items.
+            std::function<QQuickItem *(QQuickItem *)> find = [&find, tab](QQuickItem *at) -> QQuickItem * {
+                if (at->isVisible() && at->objectName() == QLatin1String(tab))
+                    return at;
+                for (auto *child : at->childItems()) {
+                    if (auto *found = find(child))
+                        return found;
+                }
+                return nullptr;
+            };
+            QQuickItem *target = find(mainWindow->contentItem());
+            require(target != nullptr, QStringLiteral("%1 is not on screen").arg(QString::fromLatin1(tab)));
+            if (target)
+                press(target, 40);
+            require(mainRoot->property("activeSection").toString() == QString::fromLatin1(section),
+                    QStringLiteral("tapping %1 did not go to %2").arg(QString::fromLatin1(tab), QString::fromLatin1(section)));
+        }
 
         // At 760 the panes sit side by side again, with the least room the
         // conversation ever gets; one pixel less is a phone again.
