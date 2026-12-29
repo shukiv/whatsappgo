@@ -591,6 +591,15 @@ int main(int argc, char *argv[])
         interfaceFont.setPixelSize(14);
         QGuiApplication::setFont(interfaceFont);
     }
+#ifdef Q_OS_ANDROID
+    // Qt for Android keeps its own 800 ms for a press and hold, twice
+    // Android's, so the long press that opens a chat row's menu in other apps
+    // opened the chat here. The phone's own timeout, accessibility setting
+    // included, is asked for instead.
+    if (const jint hold = QJniObject::callStaticMethod<jint>("android/view/ViewConfiguration", "getLongPressTimeout");
+        hold >= 100 && hold <= 3000)
+        QGuiApplication::styleHints()->setMousePressAndHoldInterval(hold);
+#endif
     // org.kde.desktop draws Qt Quick Controls with the platform's own widget
     // theme, which is what makes the application look native on a Linux
     // desktop; it does not require running the Plasma shell. It ships with
