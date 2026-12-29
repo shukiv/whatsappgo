@@ -5,7 +5,9 @@ import org.whatsappgo
 WhatsAppMenuPopup {
     id: root
     objectName: "attachmentMenu"
-    width: 154
+    // WhatsApp Web's width, or wider when the platform's font needs it:
+    // Android's cut "Photos and videos" short at 154.
+    width: Math.max(154, photosVideosAction.implicitWidth + leftPadding + rightPadding)
     property int actionHeight: 35
 
     signal documentRequested()
@@ -16,7 +18,8 @@ WhatsAppMenuPopup {
     signal pollRequested()
     signal unavailableRequested(string feature)
 
-    onOpened: documentAction.forceActiveFocus()
+    // A finger has no use for the keyboard focus ring.
+    onOpened: if (Qt.platform.os !== "android" && Qt.platform.os !== "ios") documentAction.forceActiveFocus()
 
     WhatsAppMenuItem {
         id: documentAction
@@ -32,6 +35,7 @@ WhatsAppMenuPopup {
     }
 
     WhatsAppMenuItem {
+        id: photosVideosAction
         objectName: "attachmentPhotosVideos"
         height: root.actionHeight
         text: qsTr("Photos and videos")

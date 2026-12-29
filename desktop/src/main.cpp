@@ -140,6 +140,28 @@ void installResizeRepaintGuard(QQuickWindow *window)
     });
 }
 
+// Closes the topmost open modal popup that closes on Escape, as Back would
+// close it if it had the focus. Popups are found by class name: Qt Quick
+// Controls' C++ types are private.
+bool closeTopModalPopup(QObject *root)
+{
+    constexpr int closeOnEscape = 0x10; // QQuickPopup::CloseOnEscape
+    QObject *top = nullptr;
+    qreal topZ = 0;
+    for (auto *object : root->findChildren<QObject *>()) {
+        if (!object->inherits("QQuickPopup") || !object->property("visible").toBool()
+            || !object->property("modal").toBool()
+            || !(object->property("closePolicy").toInt() & closeOnEscape))
+            continue;
+        const auto z = object->property("z").toReal();
+        if (top == nullptr || z >= topZ) {
+            top = object;
+            topZ = z;
+        }
+    }
+    return top != nullptr && QMetaObject::invokeMethod(top, "close");
+}
+
 #ifdef Q_OS_ANDROID
 // Qt 6.9 closes the window when nothing handles Android's Back, and closing
 // the last window quits the app, daemon and all. An Android app goes to the
@@ -170,6 +192,10 @@ protected:
             return QObject::eventFilter(watched, event);
         event->ignore();
         if (QGuiApplication::inputMethod()->isVisible() || sinceKeyboardHidden.elapsed() < 600)
+            return true;
+        // A dialog without the focus does not see Back, which then arrives here.
+        // Leaving the app with it open kept it waiting for the next launch.
+        if (closeTopModalPopup(watched))
             return true;
         QNativeInterface::QAndroidApplication::runOnAndroidMainThread([] {
             QJniObject activity = QNativeInterface::QAndroidApplication::context();
@@ -5819,6 +5845,13 @@ QtObject {
                 return WHATSAPPGO_TEST_FAILURE();
             }
         }
+        // Every label is whole; the menu widens rather than cut one short.
+        for (auto *label : attachmentMenu->findChildren<QQuickItem *>()) {
+            if (label->property("truncated").toBool()) {
+                qWarning() << "attachment label cut short:" << label->property("text");
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+        }
         QMetaObject::invokeMethod(attachmentMenu, "close");
 
         const bool invoked = QMetaObject::invokeMethod(root, "prepareClipboardPaste");
@@ -7357,6 +7390,18 @@ QtObject {
         mainRoot->setProperty("newChatOpen", false);
         settle(100);
         require(tabs && tabs->isVisible(), QStringLiteral("the tab bar did not come back after New chat"));
+        // Android's Back that no popup took closes the window; with a dialog
+        // open it closes the dialog instead of leaving the app.
+        {
+            auto *dialog = mainRoot->findChild<QObject *>(QStringLiteral("logoutDialog"));
+            require(dialog && QMetaObject::invokeMethod(dialog, "open"), QStringLiteral("the unlink dialog did not open"));
+            settle(200);
+            require(dialog && dialog->property("visible").toBool(), QStringLiteral("the unlink dialog is not on screen"));
+            require(closeTopModalPopup(mainWindow) , QStringLiteral("Back found no open dialog to close"));
+            settle(300);
+            require(dialog && !dialog->property("visible").toBool(), QStringLiteral("Back left the unlink dialog open"));
+            require(!closeTopModalPopup(mainWindow), QStringLiteral("Back closed a dialog when none was open"));
+        }
 
         // At 760 the panes sit side by side again, with the least room the
         // conversation ever gets; one pixel less is a phone again.

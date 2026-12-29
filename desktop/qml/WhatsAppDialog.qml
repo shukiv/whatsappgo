@@ -31,6 +31,14 @@ Popup {
         }
     }
     onConfirmationMatchesChanged: if (visible && !confirmationMatches) close()
+    // A dialog opened from a menu lost the focus to the menu closing behind
+    // it. Without it Android's Back missed the dialog and left the app.
+    Connections {
+        target: root
+        function onOpened() {
+            Qt.callLater(() => { if (root.visible && !root.activeFocus) root.forceActiveFocus() })
+        }
+    }
     // Named so a caller's own tests and accessibility tooling can address the
     // confirming action by what it does, not by its place in the dialog.
     property string acceptName: "dialogAcceptButton"
