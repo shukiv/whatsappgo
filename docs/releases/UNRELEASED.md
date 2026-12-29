@@ -33,6 +33,9 @@ use them; a rebuild does not replace an already running process.
 - The chat ⋮ menu follows WhatsApp Web's order and gains "Add to list". Block,
   Clear chat and Delete chat sit below a divider at the end, not in red, as in
   Web.
+- The message box is drawn as in WhatsApp Web: a rounder pill with a soft
+  shadow and no border, 12 from the window's edges, round 40-pixel buttons,
+  and 15-pixel text. The keycaps that choose Enter or Ctrl+Enter stay.
 - The Chats menu matches WhatsApp Web's: "Mark all as read" appears only while
   a chat is unread, "Join group with link" moved to New chat, and a menu opened
   with the mouse shows no focus ring until an arrow key is pressed.

@@ -2839,16 +2839,19 @@ ApplicationWindow {
                     objectName: "composerBar"
                     Layout.fillWidth: true
                     visible: window.canWriteHere
-                    implicitHeight: composerColumn.implicitHeight + 20
+                    // As in WhatsApp Web: the pill sits 12 from the bottom and
+                    // the sides, with nothing above it.
+                    implicitHeight: composerColumn.implicitHeight + 12
                     color: "transparent"
 
                     ColumnLayout {
                         id: composerColumn
                         anchors.left: parent.left
                         anchors.right: parent.right
-                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.bottom: parent.bottom
                         anchors.leftMargin: 12
                         anchors.rightMargin: 12
+                        anchors.bottomMargin: 12
                         spacing: 6
 
                         Rectangle {
@@ -2975,32 +2978,51 @@ ApplicationWindow {
                             // let a long message inflate it to fill the window,
                             // and a radius of half that turned it into a blob.
                             implicitHeight: Math.max(52, Math.min(composer.implicitHeight, 148) + 8)
-                            radius: Math.min(height / 2, 22)
+                            radius: Math.min(height / 2, 26)
                             color: Theme.composer
-                            border.color: Theme.dark ? "transparent" : Theme.border
+
+                            // Web draws a soft shadow (0 1px 6px, 12% black)
+                            // rather than a border. Two faint layers below
+                            // the pill come close without an effects module.
+                            Repeater {
+                                model: Theme.dark ? 0 : 2
+                                Rectangle {
+                                    required property int index
+                                    z: -1
+                                    anchors.fill: parent
+                                    anchors.margins: -1 - index
+                                    anchors.topMargin: -index
+                                    anchors.bottomMargin: -2 - index
+                                    radius: parent.radius + 1 + index
+                                    color: Qt.rgba(0, 0, 0, index === 0 ? 0.07 : 0.03)
+                                }
+                            }
 
                             RowLayout {
+                                id: composerRow
                                 anchors.fill: parent
-                                anchors.leftMargin: 6
-                                anchors.rightMargin: 6
-                                spacing: 4
+                                anchors.leftMargin: 5
+                                anchors.rightMargin: 5
+                                spacing: 0
+                                // 40 as in Web; a finger needs a little more.
+                                readonly property int buttonSize: window.touchFirst ? 44 : 40
 
                                 ThemedToolButton {
                                     id: attachmentButton
                                     objectName: "attachmentButton"
                                     // A post in a channel is text alone, for now.
                                     visible: !window.selectedIsChannel
-                                    Layout.minimumWidth: 36
-                                    Layout.preferredWidth: 36
-                                    Layout.maximumWidth: 36
-                                    Layout.preferredHeight: 44
+                                    Layout.minimumWidth: composerRow.buttonSize
+                                    Layout.preferredWidth: composerRow.buttonSize
+                                    Layout.maximumWidth: composerRow.buttonSize
+                                    Layout.preferredHeight: composerRow.buttonSize
                                     iconSource: Qt.resolvedUrl("icons/attach.svg")
                                     Accessible.name: qsTr("Attach")
                                     Accessible.description: attachmentMenu.opened
                                         ? qsTr("Attachment options open") : qsTr("Attachment options closed")
                                     onClicked: window.toggleAttachmentMenu()
                                     background: Rectangle {
-                                        radius: 22
+                                        radius: width / 2
                                         color: parent.hovered || attachmentMenu.opened ? Theme.hoverRow : "transparent"
                                     }
                                     ToolTip.visible: hovered && !attachmentMenu.visible
@@ -3029,10 +3051,10 @@ ApplicationWindow {
                                 ThemedToolButton {
                                     id: emojiButton
                                     objectName: "emojiButton"
-                                    Layout.minimumWidth: 36
-                                    Layout.preferredWidth: 36
-                                    Layout.maximumWidth: 36
-                                    Layout.preferredHeight: 44
+                                    Layout.minimumWidth: composerRow.buttonSize
+                                    Layout.preferredWidth: composerRow.buttonSize
+                                    Layout.maximumWidth: composerRow.buttonSize
+                                    Layout.preferredHeight: composerRow.buttonSize
                                     iconSource: Qt.resolvedUrl("icons/smile.svg")
                                     Accessible.name: qsTr("Choose an emoji")
                                     Accessible.description: emojiPicker.opened ? qsTr("Emoji picker open") : qsTr("Emoji picker closed")
@@ -3040,7 +3062,7 @@ ApplicationWindow {
                                         attachmentMenu.close()
                                         emojiPicker.opened ? emojiPicker.close() : emojiPicker.open()
                                     }
-                                    background: Rectangle { radius: 22; color: parent.hovered || emojiPicker.opened ? Theme.hoverRow : "transparent" }
+                                    background: Rectangle { radius: width / 2; color: parent.hovered || emojiPicker.opened ? Theme.hoverRow : "transparent" }
                                     ToolTip.visible: hovered
                                     ToolTip.text: Accessible.name
                                 }
@@ -3057,14 +3079,15 @@ ApplicationWindow {
                                 TextArea {
                                     id: composer
                                     objectName: "messageComposer"
-                                    leftPadding: 10
+                                    leftPadding: 6
                                     rightPadding: 10
                                     topPadding: 11
                                     bottomPadding: 8
                                     placeholderText: qsTr("Type a message")
+                                    placeholderTextColor: Theme.dark ? Theme.textMuted : Qt.rgba(0, 0, 0, 0.60)
                                     color: Theme.text
                                     font.family: Application.font.family
-                                    font.pixelSize: 14
+                                    font.pixelSize: 15
                                     wrapMode: TextEdit.Wrap
                                     textFormat: TextEdit.PlainText
                                     ComposerText {
@@ -3243,14 +3266,14 @@ ApplicationWindow {
                                     // beside an empty composer is a control
                                     // for a message that does not exist.
                                     visible: composer.text.trim().length > 0 && !window.selectedIsChannel
-                                    Layout.preferredWidth: 44
-                                    Layout.preferredHeight: 44
+                                    Layout.preferredWidth: composerRow.buttonSize
+                                    Layout.preferredHeight: composerRow.buttonSize
                                     iconSource: Qt.resolvedUrl("icons/calendar.svg")
                                     iconTint: Theme.icon
                                     Accessible.name: qsTr("Schedule this message")
                                     enabled: !backend.busy
                                     background: Rectangle {
-                                        radius: 22
+                                        radius: width / 2
                                         color: parent.hovered ? Theme.hoverRow : "transparent"
                                     }
                                     onClicked: window.openScheduleDialog()
@@ -3264,14 +3287,14 @@ ApplicationWindow {
                                     // Empty, it records a voice note, which a
                                     // channel post cannot be.
                                     visible: !window.selectedIsChannel || composer.text.trim().length > 0
-                                    Layout.preferredWidth: 44
-                                    Layout.preferredHeight: 44
+                                    Layout.preferredWidth: composerRow.buttonSize
+                                    Layout.preferredHeight: composerRow.buttonSize
                                     iconSource: composer.text.trim().length > 0 ? Qt.resolvedUrl("icons/send.svg") : (window.recordingVoice ? Qt.resolvedUrl("icons/stop.svg") : Qt.resolvedUrl("icons/mic.svg"))
                                     iconTint: composer.text.trim().length > 0 ? Theme.primaryText : Theme.icon
                                     Accessible.name: composer.text.trim().length > 0 ? qsTr("Send message") : (window.recordingVoice ? qsTr("Stop and send voice message") : qsTr("Record voice message"))
                                     enabled: !backend.busy
                                     background: Rectangle {
-                                        radius: 22
+                                        radius: width / 2
                                         color: composer.text.trim().length > 0 ? Theme.primary : parent.hovered ? Theme.hoverRow : "transparent"
                                     }
                                     onClicked: {

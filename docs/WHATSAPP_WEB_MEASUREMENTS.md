@@ -60,6 +60,8 @@ New sticker #06cf9c.
   (15 px weight 400, line height 22.05, placeholder "Type a message" in
   rgba(0,0,0,0.60)), and the voice-message button (40 × 40) at the end, which
   becomes Send once there is text. Nothing else: no send-mode chip.
+  WhatsAppGo keeps its Enter / Ctrl+Enter keycaps there all the same: they
+  were asked for, and Web has no Ctrl+Enter mode to show.
 
 ## Default avatar (no photo)
 
