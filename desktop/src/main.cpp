@@ -6025,6 +6025,16 @@ QtObject {
                 return WHATSAPPGO_TEST_FAILURE();
             }
         }
+        // As on Web the menu starts 57 px left of the paperclip, unless the
+        // window's edge stops it 8 px in.
+        if (auto *clip = qobject_cast<QQuickItem *>(attachmentButton)) {
+            const qreal wanted = clip->mapToScene(QPointF(0, 0)).x() - 57;
+            const qreal shownAt = attachmentMenu->property("x").toReal();
+            if (wanted >= 8 ? qAbs(shownAt - wanted) > 1 : !qFuzzyCompare(shownAt, 8.0)) {
+                qWarning() << "attachment menu opens at" << shownAt << "not" << wanted;
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+        }
         // Every label is whole; the menu widens rather than cut one short.
         for (auto *label : attachmentMenu->findChildren<QQuickItem *>()) {
             if (label->property("truncated").toBool()) {

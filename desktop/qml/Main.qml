@@ -3031,7 +3031,8 @@ ApplicationWindow {
                                         anchorItem: attachmentButton
                                         anchorAlignLeft: true
                                         anchorAbove: true
-                                        anchorOffsetX: -8
+                                        // Web's opens 57 px left of the paperclip.
+                                        anchorOffsetX: -57
                                         onDocumentRequested: documentFileDialog.open()
                                         onPhotosVideosRequested: photosVideosFileDialog.open()
                                         onAudioRequested: audioFileDialog.open()
