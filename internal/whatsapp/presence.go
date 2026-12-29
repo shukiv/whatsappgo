@@ -34,13 +34,7 @@ func (c *Client) chatPresenceData(evt *waEvents.ChatPresence) map[string]any {
 	// Normalize both PN and LID events to the same member, including paused
 	// events. Whatsmeow's LID store is a local mapping, not a network lookup.
 	if c.wa != nil && c.wa.Store != nil && c.wa.Store.LIDs != nil {
-		var alias types.JID
-		if sender.Server == types.HiddenUserServer {
-			alias, _ = c.wa.Store.LIDs.GetPNForLID(ctx, sender)
-		} else {
-			alias, _ = c.wa.Store.LIDs.GetLIDForPN(ctx, sender)
-		}
-		if !alias.IsEmpty() {
+		if alias, _ := c.wa.Store.GetAltJID(ctx, sender); !alias.IsEmpty() {
 			alias = alias.ToNonAD()
 			identities = append(identities, alias)
 			if sender.Server == types.HiddenUserServer {

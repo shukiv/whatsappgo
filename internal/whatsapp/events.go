@@ -711,13 +711,7 @@ func (c *Client) mappedIdentity(ctx context.Context, jid types.JID) types.JID {
 	if c.wa == nil || c.wa.Store == nil || c.wa.Store.LIDs == nil {
 		return types.JID{}
 	}
-	var other types.JID
-	switch jid.Server {
-	case types.HiddenUserServer:
-		other, _ = c.wa.Store.LIDs.GetPNForLID(ctx, jid)
-	case types.DefaultUserServer:
-		other, _ = c.wa.Store.LIDs.GetLIDForPN(ctx, jid)
-	}
+	other, _ := c.wa.Store.GetAltJID(ctx, jid)
 	return other
 }
 
