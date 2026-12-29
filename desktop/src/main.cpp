@@ -70,6 +70,7 @@
 #endif
 
 #ifdef Q_OS_ANDROID
+#include <QInputMethod>
 #include <QJniObject>
 #include <QtCore/qcoreapplication_platform.h>
 #endif
@@ -162,6 +163,68 @@ protected:
         return true;
     }
 };
+
+// Qt 6.9 shows the keyboard by asking Android for control of the keyboard's
+// animation, then asking for the keyboard, and does nothing with the control
+// once it arrives (QtInputDelegate.showKeyboard). When the control lands after
+// the keyboard started to come up, the keyboard counts as shown but is held
+// below the screen: on a Pixel the bottom of the window went black and nothing
+// could be typed. Asking again cancels that control, and Android brings the
+// keyboard up itself.
+void reshowAndroidKeyboard()
+{
+    // shortcut: WindowInsetsController is API 30+; Android 9 and 10 keep Qt's behaviour.
+    if (QNativeInterface::QAndroidApplication::sdkVersion() < 30)
+        return;
+    QObject::connect(QGuiApplication::inputMethod(), &QInputMethod::visibleChanged, qApp, [] {
+        if (!QGuiApplication::inputMethod()->isVisible())
+            return;
+        QTimer::singleShot(250, qApp, [] {
+            if (!QGuiApplication::inputMethod()->isVisible())
+                return;
+            qInfo("Asking Android again to show the keyboard");
+            QNativeInterface::QAndroidApplication::runOnAndroidMainThread([] {
+                QJniObject activity = QNativeInterface::QAndroidApplication::context();
+                QJniObject controller = activity.callObjectMethod("getWindow", "()Landroid/view/Window;")
+                    .callObjectMethod("getInsetsController", "()Landroid/view/WindowInsetsController;");
+                const jint ime = QJniObject::callStaticMethod<jint>("android/view/WindowInsets$Type", "ime", "()I");
+                if (controller.isValid())
+                    controller.callMethod<void>("show", "(I)V", ime);
+                return QVariant();
+            });
+        });
+    });
+}
+
+// Android draws the status and navigation bar icons white unless told the
+// bars are light. With the app's light theme behind them they were white on
+// white. The icons follow the app's theme, not the phone's.
+void followThemeWithSystemBars(QQuickWindow *window)
+{
+    // shortcut: WindowInsetsController is API 30+; Android 9 and 10 keep the phone's icons.
+    if (QNativeInterface::QAndroidApplication::sdkVersion() < 30)
+        return;
+    auto *dark = new QQmlExpression(qmlContext(window), window, QStringLiteral("Theme.dark"), window);
+    dark->setNotifyOnValueChanged(true);
+    const auto apply = [dark] {
+        const bool light = !dark->evaluate().toBool();
+        QNativeInterface::QAndroidApplication::runOnAndroidMainThread([light] {
+            constexpr jint lightStatusBars = 8;      // APPEARANCE_LIGHT_STATUS_BARS
+            constexpr jint lightNavigationBars = 16; // APPEARANCE_LIGHT_NAVIGATION_BARS
+            constexpr jint both = lightStatusBars | lightNavigationBars;
+            QJniObject activity = QNativeInterface::QAndroidApplication::context();
+            QJniObject controller = activity.callObjectMethod("getWindow", "()Landroid/view/Window;")
+                .callObjectMethod("getInsetsController", "()Landroid/view/WindowInsetsController;");
+            if (controller.isValid())
+                controller.callMethod<void>("setSystemBarsAppearance", "(II)V", light ? both : 0, both);
+            return QVariant();
+        });
+    };
+    QObject::connect(dark, &QQmlExpression::valueChanged, window, apply);
+    // Qt sets the status bar icons itself when the phone's theme changes.
+    QObject::connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, window, apply);
+    apply();
+}
 #endif
 
 
@@ -1137,8 +1200,11 @@ int main(int argc, char *argv[])
     if (applicationWindow != nullptr)
         installResizeRepaintGuard(applicationWindow);
 #ifdef Q_OS_ANDROID
-    if (applicationWindow != nullptr)
+    if (applicationWindow != nullptr) {
         applicationWindow->installEventFilter(new AndroidCloseToBackground(applicationWindow));
+        followThemeWithSystemBars(applicationWindow);
+    }
+    reshowAndroidKeyboard();
 #endif
     // The first size is a laptop's; a phone or a small screen gets a window
     // that fits it. Test runs keep the fixed size their layouts expect, which
