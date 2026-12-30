@@ -749,7 +749,7 @@ ApplicationWindow {
     // in WhatsApp's apps and WhatsApp Web. A video or any other file goes at
     // once, as before.
     function attachPickedMedia(fileUrl) {
-        if (mediaPreview.sending || !/\.(jpe?g|png|webp|bmp)$/i.test(String(fileUrl))) {
+        if (mediaPreview.sending || !backend.previewablePhoto(String(fileUrl))) {
             window.sendAttachment(fileUrl)
             return
         }

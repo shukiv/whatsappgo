@@ -6468,9 +6468,10 @@ QtObject {
 
         // A picked photo opens in the preview first, as in WhatsApp's apps;
         // sending it leaves the reader's own file where it was. A video goes
-        // at once.
+        // at once. The photo's name has no extension, as an Android copy's
+        // may not.
         {
-            const auto pickedPath = QDir(QDir::tempPath()).filePath(QStringLiteral("whatsappgo-picked-photo-test.png"));
+            const auto pickedPath = QDir(QDir::tempPath()).filePath(QStringLiteral("whatsappgo-picked-photo-test"));
             QImage pickedImage(32, 24, QImage::Format_RGB32);
             pickedImage.fill(QColor(QStringLiteral("#25D366")));
             auto *pickedPreview = root->findChild<QObject *>(QStringLiteral("mediaPreviewOverlay"));

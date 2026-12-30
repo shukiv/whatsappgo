@@ -408,6 +408,7 @@ public:
     // A file chosen in a picker, as an address this client and the daemon
     // can read: Android's content:// addresses are copied into the cache.
     // Empty when the file could not be read.
+    Q_INVOKABLE bool previewablePhoto(const QString &localUrl) const;
     Q_INVOKABLE QString pickedFile(const QString &url);
     // Android's own recorder, which writes the Ogg Opus WhatsApp's apps
     // require; Qt's writes Ogg FLAC there. False where it is not available.

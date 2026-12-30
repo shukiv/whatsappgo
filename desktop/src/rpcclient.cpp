@@ -4788,6 +4788,18 @@ QString RpcClient::prepareClipboardImage()
 	return QUrl::fromLocalFile(path).toString();
 }
 
+// previewablePhoto says whether a picked file is a photo the preview can show
+// and turn. It reads the file's first bytes, not its name: a file picked on
+// Android is a copy whose name may have no extension.
+bool RpcClient::previewablePhoto(const QString &localUrl) const
+{
+    const QUrl url(localUrl);
+    QImageReader reader(url.isLocalFile() ? url.toLocalFile() : localUrl);
+    reader.setDecideFormatFromContent(true);
+    static const QList<QByteArray> formats { "jpeg", "png", "webp", "bmp" };
+    return reader.canRead() && formats.contains(reader.format());
+}
+
 QString RpcClient::pickedFile(const QString &url)
 {
     if (!isContentUrl(url))
