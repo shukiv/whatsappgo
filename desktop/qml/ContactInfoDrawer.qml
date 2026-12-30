@@ -417,6 +417,42 @@ Rectangle {
 
                 Rectangle { width: parent.width; height: 8; color: Theme.surfaceMuted }
 
+                // What the person shows on their profile, as Web shows it
+                // under the photo: a label, then their words.
+                Column {
+                    objectName: "contactInfoAbout"
+                    readonly property string about: !root.isGroup && root.info ? String(root.info.about || "") : ""
+                    visible: about !== ""
+                    width: parent.width
+                    topPadding: 14
+                    bottomPadding: 14
+                    leftPadding: 24
+                    rightPadding: 24
+                    spacing: 6
+                    Label {
+                        text: qsTr("About")
+                        color: Theme.textMuted
+                        font.pixelSize: 14
+                        font.weight: Font.DemiBold
+                    }
+                    CopyableInfoText {
+                        objectName: "contactInfoAboutText"
+                        width: parent.width - parent.leftPadding - parent.rightPadding
+                        text: parent.about
+                        copyEnabled: true
+                        copyLabel: qsTr("Copy About")
+                        onCopyRequested: value => root.copyRequested(value)
+                        color: Theme.text
+                        font.pixelSize: 16
+                    }
+                }
+                Rectangle {
+                    visible: !root.isGroup && root.info && String(root.info.about || "") !== ""
+                    width: parent.width
+                    height: 8
+                    color: Theme.surfaceMuted
+                }
+
                 ItemDelegate {
                     width: parent.width
                     height: 72

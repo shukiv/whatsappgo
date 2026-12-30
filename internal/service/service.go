@@ -728,6 +728,27 @@ func (s *Service) handle(ctx context.Context, method string, raw json.RawMessage
 			return nil, err
 		}
 		return settings, nil
+	case "contact.about":
+		var p struct {
+			JID string `json:"jid"`
+		}
+		if err := decode(raw, &p); err != nil {
+			return nil, err
+		}
+		jid := strings.TrimSpace(p.JID)
+		// A person's profile only: groups, channels and lists have no About.
+		if !strings.HasSuffix(jid, "@s.whatsapp.net") && !strings.HasSuffix(jid, "@lid") {
+			return nil, errors.New("jid must be a person's address such as 123@lid")
+		}
+		reader, ok := s.gateway.(gateway.ContactAboutReader)
+		if !ok {
+			return nil, errors.New("profiles are unavailable with this backend")
+		}
+		about, err := reader.ContactAbout(ctx, jid)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]string{"about": about}, nil
 	case "profile.get", "status.audience":
 		if err := decode(raw, &struct{}{}); err != nil {
 			return nil, err

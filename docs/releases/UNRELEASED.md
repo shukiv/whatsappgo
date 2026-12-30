@@ -46,6 +46,10 @@ use them; a rebuild does not replace an already running process.
 - The message box is drawn as in WhatsApp Web: a rounder pill with a soft
   shadow and no border, 12 from the window's edges, round 40-pixel buttons,
   and 15-pixel text. The keycaps that choose Enter or Ctrl+Enter stay.
+- Contact info shows the About a person has on their profile, under the photo
+  as in WhatsApp Web, when they have one and let this account see it. It is
+  read once per person while the window is open; `contact.about` reads it from
+  the API.
 - A followed channel's row reads as in WhatsApp Web: the channel's photo, its
   newest post rather than its description, when that came, and how many posts
   are unread, at a chat row's size.

@@ -1171,6 +1171,8 @@ int main(int argc, char *argv[])
                         result = QJsonObject{{QStringLiteral("logged_in"), true},
                                              {QStringLiteral("state"), QStringLiteral("connected")}};
                     }
+                    if (narrowLayoutTest && method == QStringLiteral("contact.about"))
+                        result = QJsonObject{{QStringLiteral("about"), QStringLiteral("Out walking the dog")}};
                     // Two chats, one named far wider than a phone, and a
                     // conversation with a message long enough to be cut short
                     // behind "Read more".
@@ -7467,6 +7469,10 @@ QtObject {
             require(contactInfo->isVisible() && qAbs(contactInfo->width() - mainWindow->width()) <= 1.0,
                     QStringLiteral("contact information is %1 wide in a %2 window").arg(contactInfo->width()).arg(mainWindow->width()));
             nothingCutOff(QStringLiteral("contact information"));
+            // The person's About, read from their profile, under the photo.
+            auto *about = item("contactInfoAboutText");
+            require(about && about->isVisible() && about->property("text").toString() == QStringLiteral("Out walking the dog"),
+                    QStringLiteral("contact information does not show the person's About"));
             snap(QStringLiteral("contact-info"));
             QMetaObject::invokeMethod(mainRoot, "navigateBack");
             settle(200);

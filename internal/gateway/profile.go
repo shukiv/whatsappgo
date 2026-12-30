@@ -23,6 +23,12 @@ type AccountSettingsReader interface {
 	StatusAudience(context.Context) (model.StatusAudience, error)
 }
 
+// ContactAboutReader reads the About text a person shows on their profile.
+// It is empty when they have none or keep it from this account.
+type ContactAboutReader interface {
+	ContactAbout(context.Context, string) (string, error)
+}
+
 type DefaultTimerEditor interface {
 	SetDefaultDisappearingTimer(context.Context, time.Duration) error
 }

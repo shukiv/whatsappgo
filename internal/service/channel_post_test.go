@@ -114,3 +114,43 @@ func TestAChannelRowCarriesItsNewestPost(t *testing.T) {
 		t.Fatalf("a channel with no posts kept shows %+v", quiet)
 	}
 }
+
+type aboutGateway struct {
+	postingGateway
+	asked string
+}
+
+func (g *aboutGateway) ContactAbout(_ context.Context, jid string) (string, error) {
+	g.asked = jid
+	return "Available", nil
+}
+
+// contact.about answers for a person and refuses any other address before it
+// reaches WhatsApp.
+func TestContactAboutIsForAPerson(t *testing.T) {
+	st, err := store.Open("file:" + t.Name() + "?mode=memory&cache=shared")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	gw := &aboutGateway{}
+	svc := New(st, gw, events.New())
+	t.Cleanup(svc.Close)
+	ctx := context.Background()
+	result, err := svc.Handle(ctx, "contact.about", json.RawMessage(`{"jid":" 123@lid "}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if answer, _ := result.(map[string]string); answer["about"] != "Available" || gw.asked != "123@lid" {
+		t.Fatalf("contact.about answered %#v after asking about %q", result, gw.asked)
+	}
+	gw.asked = ""
+	for _, params := range []string{`{"jid":"123@g.us"}`, `{"jid":"123@newsletter"}`, `{"jid":""}`, `{}`} {
+		if _, err := svc.Handle(ctx, "contact.about", json.RawMessage(params)); err == nil {
+			t.Fatalf("contact.about accepted %s", params)
+		}
+	}
+	if gw.asked != "" {
+		t.Fatalf("a refused address reached WhatsApp: %q", gw.asked)
+	}
+}

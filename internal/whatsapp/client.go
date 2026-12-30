@@ -114,6 +114,8 @@ type Client struct {
 	// downloadPath fetches a file WhatsApp names by its path alone, such as
 	// a channel's picture.
 	downloadPath func(context.Context, string) ([]byte, error)
+	// userInfo stands in for WhatsApp's profile lookup.
+	userInfo func(context.Context, []types.JID) (map[types.JID]types.UserInfo, error)
 }
 
 func New(ctx context.Context, deviceDB, mediaDir string, st *store.Store, media *mediastore.Store, notifier notify.Notifier) (*Client, error) {

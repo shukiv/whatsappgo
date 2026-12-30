@@ -1906,8 +1906,35 @@ void RpcClient::refreshChatInfo()
                     if (m_chatInfo.contains(QStringLiteral("chat")))
                         m_chatInfo.insert(QStringLiteral("chat"),
                                           titledLikeWhatsApp(m_chatInfo.value(QStringLiteral("chat")).toMap()));
+                    if (m_contactAbout.contains(chatJid))
+                        m_chatInfo.insert(QStringLiteral("about"), m_contactAbout.value(chatJid));
                     emit chatInfoChanged();
+                    fetchContactAbout(chatJid);
                 });
+}
+
+// A person's About lives on their profile, not here, so it is asked for once
+// per person while the window is open rather than on every refresh.
+void RpcClient::fetchContactAbout(const QString &chatJid)
+{
+    if (m_contactAbout.contains(chatJid)
+            || (!chatJid.endsWith(QStringLiteral("@s.whatsapp.net")) && !chatJid.endsWith(QStringLiteral("@lid"))))
+        return;
+    m_contactAbout.insert(chatJid, QString());
+    sendRequest(QStringLiteral("contact.about"), {{QStringLiteral("jid"), chatJid}},
+                [this, chatJid](const QJsonValue &result, const QJsonObject &error) {
+                    if (!error.isEmpty()) {
+                        // Asked again next time, once there may be a connection.
+                        m_contactAbout.remove(chatJid);
+                        return;
+                    }
+                    const auto about = result.toObject().value(QStringLiteral("about")).toString();
+                    m_contactAbout.insert(chatJid, about);
+                    if (m_selectedChat.value(QStringLiteral("jid")).toString() != chatJid || about.isEmpty())
+                        return;
+                    m_chatInfo.insert(QStringLiteral("about"), about);
+                    emit chatInfoChanged();
+                }, OnFailure::StayQuiet);
 }
 
 void RpcClient::refreshGroupInfo()

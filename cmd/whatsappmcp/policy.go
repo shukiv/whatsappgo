@@ -45,7 +45,7 @@ var methodKinds = map[string]kind{
 	"message.revisions": kindRead, "messages.list": kindRead, "messages.on_date": kindRead,
 	"messages.scheduled": kindRead, "messages.search": kindRead, "messages.starred": kindRead,
 	"notifications.get": kindRead, "poll.info": kindRead, "preferences.get": kindRead,
-	"privacy.get": kindRead, "profile.get": kindRead, "rpc.discover": kindRead,
+	"privacy.get": kindRead, "profile.get": kindRead, "contact.about": kindRead, "rpc.discover": kindRead,
 	"status.audience": kindRead, "status.audience_contacts": kindRead, "status.get": kindRead,
 	"statuses.list": kindRead, "update.check": kindRead, "update.status": kindRead,
 

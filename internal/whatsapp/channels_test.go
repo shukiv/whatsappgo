@@ -358,3 +358,35 @@ func TestAChannelsPictureIsKeptUntilItChanges(t *testing.T) {
 		}
 	}
 }
+
+// A person's About comes from their profile, under whichever of their
+// addresses WhatsApp files the answer. Only a person is asked about.
+func TestAPersonsAboutIsRead(t *testing.T) {
+	c := newConflictClient(t)
+	var asked []types.JID
+	c.userInfo = func(_ context.Context, jids []types.JID) (map[types.JID]types.UserInfo, error) {
+		asked = append(asked, jids...)
+		filed := jids[0]
+		if filed.Server == types.HiddenUserServer {
+			filed = types.NewJID("573108863302", types.DefaultUserServer)
+		}
+		return map[types.JID]types.UserInfo{filed: {Status: "Out walking the dog"}}, nil
+	}
+	for _, address := range []string{"573108863302@s.whatsapp.net", "114916346343611:17@lid"} {
+		about, err := c.ContactAbout(context.Background(), address)
+		if err != nil || about != "Out walking the dog" {
+			t.Fatalf("%s: About %q, %v", address, about, err)
+		}
+	}
+	if asked[1].Device != 0 {
+		t.Fatalf("a device was asked about: %v", asked[1])
+	}
+	for _, address := range []string{"120363000000000000@g.us", "120363421242390117@newsletter", "status@broadcast", "nonsense"} {
+		if _, err := c.ContactAbout(context.Background(), address); err == nil {
+			t.Fatalf("%s was asked about", address)
+		}
+	}
+	if len(asked) != 2 {
+		t.Fatalf("asked about %v", asked)
+	}
+}

@@ -520,6 +520,7 @@ signals:
     void localSettingsChanged();
 
 private:
+    void fetchContactAbout(const QString &chatJid);
     void downloadAttachment(const QVariantMap &message, const QString &expectedKind, std::function<void(bool)> finished = {});
     void runNextMediaSelection(quint64 generation);
     QVariantMap resolveMediaSelectionItem(const QVariantMap &identity) const;
@@ -631,6 +632,7 @@ private:
     QSet<QString> m_documentDownloads;
     QVariantMap m_selectedPresence;
     QVariantMap m_chatInfo;
+    QHash<QString, QString> m_contactAbout;
     QVariantMap m_groupInfo;
     QString m_groupInfoJid;
     QString m_groupInfoError;

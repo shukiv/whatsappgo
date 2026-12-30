@@ -424,6 +424,7 @@ The sticker fields are display metadata, not upload paths accepted from a peer.
 | `chat.export` | `chat_jid`, `path`, optional `replace` | Write the conversation to an absolute path, owner-only. An existing file is kept and the call fails unless `replace` is true; the desktop passes it after its save dialog has asked. |
 | `statuses.list` | `{}` | Active (last 24 hours) status stories grouped by sender; each group contains resolved identity fields and chronologically ordered `items` |
 | `calls.list` | `{}` | Locally synchronized call records |
+| `contact.about` | `jid` | The About text a person (`@s.whatsapp.net` or `@lid`) shows on their profile; empty when they have none or keep it from this account. Needs a connection. |
 | `channels.list` | `{}` | Followed channels, each with its `role`, `avatar_path` (the channel's picture, when it has one), and the newest post kept here: `last_message_preview`, `last_message_at` and `unread_count` |
 | `communities.list` | `{}` | Joined communities |
 | `community.create` | `name` | Create a community and return its metadata; trimmed name 1–100 Unicode characters, no controls, requires a connected WhatsApp session |
