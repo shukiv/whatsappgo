@@ -4124,6 +4124,14 @@ void RpcClient::removeProfile(const QString &profile)
     emit profilesChanged();
     emit profileDisplayNamesChanged();
     emit profileUnreadCountsChanged();
+#ifdef Q_OS_ANDROID
+    // Forgotten first, before any step below can stop halfway: the connection
+    // service, started again by Android, would bring a removed account back.
+    QJniObject::callStaticMethod<void>("org/whatsappgo/app/ConnectionService", "forget",
+                                       "(Landroid/content/Context;Ljava/lang/String;)V",
+                                       QNativeInterface::QAndroidApplication::context().object(),
+                                       QJniObject::fromString(profile).object<jstring>());
+#endif
 
     if (auto *monitor = m_profileMonitors.take(profile)) {
         // deleteLater keeps the monitor alive until the event loop returns, and
@@ -4170,10 +4178,6 @@ void RpcClient::removeProfile(const QString &profile)
         emit errorOccurred(tr("The account's background service did not stop, so its files were kept."));
         return;
     }
-    QJniObject::callStaticMethod<void>("org/whatsappgo/app/ConnectionService", "forget",
-                                       "(Landroid/content/Context;Ljava/lang/String;)V",
-                                       QNativeInterface::QAndroidApplication::context().object(),
-                                       QJniObject::fromString(profile).object<jstring>());
 #endif
     if (process == nullptr || process->state() == QProcess::NotRunning) {
         deleteFiles();

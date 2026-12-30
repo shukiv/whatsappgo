@@ -39,12 +39,13 @@ public class ConnectionService extends Service
             .apply();
     }
 
-    // Called by the window when an account is removed.
+    // Called by the window when an account is removed. Written at once: the
+    // process can end any moment after, and a removed account must not come back.
     public static void forget(Context context, String profile)
     {
         context.getApplicationContext().getSharedPreferences(DAEMONS, Context.MODE_PRIVATE).edit()
             .remove(profile)
-            .apply();
+            .commit();
     }
 
     private static void startDaemons(Context context)
