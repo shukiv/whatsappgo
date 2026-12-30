@@ -53,6 +53,9 @@
 #include <QMenu>
 #include <QQmlProperty>
 #include <QQuickItem>
+#include <QQuickTextDocument>
+#include <QTextDocument>
+#include <QTextOption>
 #include <QScopeGuard>
 #include <QQuickView>
 #include <QStyleHints>
@@ -717,6 +720,8 @@ int main(int argc, char *argv[])
     parser.addOption(scheduleSendTestOption);
     QCommandLineOption channelPostsTestOption(QStringLiteral("channel-posts-test"), QStringLiteral("Verify a followed channel opens onto its posts and offers no composer, nor does a group where only admins send"));
     parser.addOption(channelPostsTestOption);
+    QCommandLineOption touchMenuTestOption(QStringLiteral("touch-menu-test"), QStringLiteral("Verify a tap outside a menu on a phone only closes it, and a tap on a row still runs it"));
+    parser.addOption(touchMenuTestOption);
     QCommandLineOption voiceSeekTestOption(QStringLiteral("voice-seek-test"), QStringLiteral("Verify moving through a recording that is not playing survives the decoder"));
     parser.addOption(voiceSeekTestOption);
     QCommandLineOption desktopEntryTestOption(QStringLiteral("desktop-entry-test"), QStringLiteral("Verify the launcher entry and icon this program writes for itself"));
@@ -1043,6 +1048,7 @@ int main(int argc, char *argv[])
     const bool statusStoriesTest = parser.isSet(statusStoriesTestOption);
     const bool channelPostsTest = parser.isSet(channelPostsTestOption);
     const bool voiceSeekTest = parser.isSet(voiceSeekTestOption);
+    const bool touchMenuTest = parser.isSet(touchMenuTestOption);
     const bool stickerAnimationTest = parser.isSet(stickerAnimationTestOption);
     const bool stickerGridTest = parser.isSet(stickerGridTestOption);
     const bool gifGridTest = parser.isSet(gifGridTestOption);
@@ -1057,7 +1063,7 @@ int main(int argc, char *argv[])
         || layoutRegressionTest || mediaPreviewTest || chatFilterTest || chatRowMenuTest || searchResultsTest || archivedListTest || videoDownloadTest || profileRemovalTest
         || backendLifecycleTest || resizeRenderingTest || channelRowTest
         || messageLayoutTest || messageScrollTest || desktopIntegrationTest || contactInfoTest || statusStoriesTest
-        || channelPostsTest || voiceSeekTest || stickerAnimationTest
+        || channelPostsTest || voiceSeekTest || touchMenuTest || stickerAnimationTest
         || presenceDisplayTest || bundledFontTest || fileDropTest || bugReportTest || updateSettingsTest
         || styleDetectionTest || fileUrlTest || menuPlacementTest || composerDraftTest || narrowLayoutTest
         || !screenshotPath.isEmpty();
@@ -1818,41 +1824,7 @@ int main(int argc, char *argv[])
             ? EXIT_SUCCESS
             : EXIT_FAILURE;
     }
-    if (voiceSeekTest) {
-        // A file chosen on a desktop is already a path the daemon can read;
-        // only Android's content:// addresses are copied.
-        {
-            QString picked;
-            const auto chosen = QUrl::fromLocalFile(QDir::tempPath() + QStringLiteral("/chosen.png")).toString();
-            if (!QMetaObject::invokeMethod(&backend, "pickedFile", Q_RETURN_ARG(QString, picked), Q_ARG(QString, chosen))
-                    || picked != chosen)
-                return WHATSAPPGO_TEST_FAILURE();
-        }
-        // A video's picture is painted on the CPU on the desktop and drawn by
-        // the GPU on Android, where a decoder's frame is a GPU texture. Either
-        // way the player's frames reach it, and the thumbnail over a GIF
-        // gives way once the first one does.
-        for (const bool gpu : {false, true}) {
-            QQmlComponent pictureComponent(&engine, QUrl(QStringLiteral("qrc:/qt/qml/org/whatsappgo/qml/VideoPicture.qml")));
-            std::unique_ptr<QObject> picture(pictureComponent.createWithInitialProperties({{QStringLiteral("gpu"), gpu}}));
-            auto *output = picture ? picture->property("output").value<QObject *>() : nullptr;
-            auto *sink = output ? output->property("videoSink").value<QVideoSink *>() : nullptr;
-            if (!sink || QByteArray(output->metaObject()->className()).contains("VideoSurface") == gpu
-                    || picture->property("hasFrame").toBool()) {
-                qWarning() << "VideoPicture gave no sink, or the wrong one, for gpu" << gpu << pictureComponent.errorString();
-                return WHATSAPPGO_TEST_FAILURE();
-            }
-            QVideoFrame frame(QVideoFrameFormat(QSize(16, 8), QVideoFrameFormat::Format_RGBX8888));
-            if (frame.map(QVideoFrame::WriteOnly)) {
-                memset(frame.bits(0), 0x80, frame.mappedBytes(0));
-                frame.unmap();
-            }
-            sink->setVideoFrame(frame);
-            if (!picture->property("hasFrame").toBool()) {
-                qWarning() << "VideoPicture did not see its first frame, gpu" << gpu;
-                return WHATSAPPGO_TEST_FAILURE();
-            }
-        }
+    if (touchMenuTest) {
         // On a phone a tap outside a menu only closes it. Let through, it
         // also reached what lay under the menu: closing the chat menu by
         // tapping the chat opened a photo. A desktop click still goes through.
@@ -1900,6 +1872,217 @@ Window {
                                << menu->property("opened").toBool() << "and reached the window" << taps << "times";
                     return WHATSAPPGO_TEST_FAILURE();
                 }
+            }
+        }
+        // A message's menu and its reaction row open together. On a phone
+        // both swallow a tap outside them, but a tap on a menu row must still
+        // run it: a modal row on top took that tap as one outside itself and
+        // closed both.
+        {
+            struct Finger : QTest::QTouchEventSequence {
+                Finger(QWindow *window, QPointingDevice *device) : QTest::QTouchEventSequence(window, device, false) {}
+            };
+            QPointingDevice *finger = QTest::createTouchDevice();
+            const auto waitFor = [](const std::function<bool()> &done) {
+                for (int waited = 0; waited < 40 && !done(); ++waited) {
+                    QEventLoop pause;
+                    QTimer::singleShot(25, &pause, &QEventLoop::quit);
+                    pause.exec();
+                }
+                return done();
+            };
+            QQmlComponent harnessComponent(&engine);
+            harnessComponent.setData(R"QML(
+import QtQuick
+import QtQuick.Controls
+import org.whatsappgo
+ApplicationWindow {
+    id: harness
+    width: 500; height: 700; visible: true
+    property string infoMessageId: ""
+    property int behindTaps: 0
+    MouseArea { anchors.fill: parent; onClicked: harness.behindTaps++ }
+    MessageDelegate {
+        objectName: "touchDelegate"
+        y: 40; width: 500
+        touchFirst: true
+        modelData: ({ id: "touch-menu-test", kind: "text", body: "Hello", from_me: true, timestamp: 0, status: "read" })
+        onInfoRequested: message => harness.infoMessageId = String(message.id || "")
+    }
+}
+)QML", QUrl(QStringLiteral("qrc:/touch-menu-test.qml")));
+            std::unique_ptr<QObject> harness(harnessComponent.create());
+            auto *window = qobject_cast<QQuickWindow *>(harness.get());
+            auto *delegate = harness ? harness->findChild<QObject *>(QStringLiteral("touchDelegate")) : nullptr;
+            if (!window || !delegate) {
+                qWarning() << "the message menu test window did not load" << harnessComponent.errorString();
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+            QCoreApplication::processEvents();
+            const auto tap = [&](QPoint at) {
+                Finger(window, finger).press(0, at, window).commit();
+                QCoreApplication::processEvents();
+                Finger(window, finger).release(0, at, window).commit();
+                QCoreApplication::processEvents();
+            };
+            QObject *menu = nullptr;
+            QObject *tray = nullptr;
+            const auto openPair = [&] {
+                QMetaObject::invokeMethod(delegate, "openMessageMenuAt", Q_ARG(QVariant, 150), Q_ARG(QVariant, 250));
+                return waitFor([&] {
+                    menu = delegate->findChild<QObject *>(QStringLiteral("messageContextMenu"));
+                    tray = delegate->findChild<QObject *>(QStringLiteral("quickReactionPopup"));
+                    return menu && tray && menu->property("opened").toBool() && tray->property("opened").toBool();
+                });
+            };
+            const auto pairClosed = [&] {
+                return waitFor([&] { return !menu->property("visible").toBool() && !tray->property("visible").toBool(); });
+            };
+            // A tap on a menu row runs it and closes both.
+            if (!openPair()) {
+                qWarning() << "the message menu and its reaction row did not open";
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+            auto *info = qobject_cast<QQuickItem *>(delegate->findChild<QObject *>(QStringLiteral("messageInfoAction")));
+            if (!info || !info->isVisible()) {
+                qWarning() << "the message menu has no Info row";
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+            tap(info->mapToScene(QPointF(info->width() / 2, info->height() / 2)).toPoint());
+            const bool rowRan = waitFor([&] { return harness->property("infoMessageId").toString() == QStringLiteral("touch-menu-test"); });
+            if (!rowRan || !pairClosed()) {
+                qWarning() << "a tap on the menu's Info row ran it" << rowRan << "menu open" << menu->property("visible").toBool()
+                           << "reaction row open" << tray->property("visible").toBool();
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+            // A tap outside both closes both and reaches nothing under them.
+            if (!openPair()) {
+                qWarning() << "the message menu did not open a second time";
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+            const int behindBefore = harness->property("behindTaps").toInt();
+            tap(QPoint(480, 680));
+            if (!pairClosed() || harness->property("behindTaps").toInt() != behindBefore) {
+                qWarning() << "a tap outside the message menu: menu open" << menu->property("visible").toBool()
+                           << "reaction row open" << tray->property("visible").toBool()
+                           << "reached the window" << harness->property("behindTaps").toInt() - behindBefore << "times";
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+        }
+        return EXIT_SUCCESS;
+    }
+    if (voiceSeekTest) {
+        // A file chosen on a desktop is already a path the daemon can read;
+        // only Android's content:// addresses are copied.
+        {
+            QString picked;
+            const auto chosen = QUrl::fromLocalFile(QDir::tempPath() + QStringLiteral("/chosen.png")).toString();
+            if (!QMetaObject::invokeMethod(&backend, "pickedFile", Q_RETURN_ARG(QString, picked), Q_ARG(QString, chosen))
+                    || picked != chosen)
+                return WHATSAPPGO_TEST_FAILURE();
+        }
+        // A video's picture is painted on the CPU on the desktop and drawn by
+        // the GPU on Android, where a decoder's frame is a GPU texture. Either
+        // way the player's frames reach it, and the thumbnail over a GIF
+        // gives way once the first one does.
+        for (const bool gpu : {false, true}) {
+            QQmlComponent pictureComponent(&engine, QUrl(QStringLiteral("qrc:/qt/qml/org/whatsappgo/qml/VideoPicture.qml")));
+            std::unique_ptr<QObject> picture(pictureComponent.createWithInitialProperties({{QStringLiteral("gpu"), gpu}}));
+            auto *output = picture ? picture->property("output").value<QObject *>() : nullptr;
+            auto *sink = output ? output->property("videoSink").value<QVideoSink *>() : nullptr;
+            if (!sink || QByteArray(output->metaObject()->className()).contains("VideoSurface") == gpu
+                    || picture->property("hasFrame").toBool()) {
+                qWarning() << "VideoPicture gave no sink, or the wrong one, for gpu" << gpu << pictureComponent.errorString();
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+            QVideoFrame frame(QVideoFrameFormat(QSize(16, 8), QVideoFrameFormat::Format_RGBX8888));
+            if (frame.map(QVideoFrame::WriteOnly)) {
+                memset(frame.bits(0), 0x80, frame.mappedBytes(0));
+                frame.unmap();
+            }
+            sink->setVideoFrame(frame);
+            if (!picture->property("hasFrame").toBool()) {
+                qWarning() << "VideoPicture did not see its first frame, gpu" << gpu;
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+        }
+        // A number keeps its order when the keyboard writes right to left. A
+        // text field takes the keyboard's direction for text without letters,
+        // and with a Hebrew keyboard "+57 311 2522689" read "2522689 311 57+".
+        {
+            QQmlComponent infoComponent(&engine);
+            infoComponent.setData(R"QML(
+import QtQuick
+import org.whatsappgo
+CopyableInfoText { objectName: "number"; width: 300; height: 40; text: "+57 311 2522689" }
+)QML", QUrl(QStringLiteral("qrc:/number-direction-test.qml")));
+            std::unique_ptr<QObject> info(infoComponent.create());
+            auto *editor = info ? info->findChild<QQuickItem *>(QStringLiteral("numberText")) : nullptr;
+            auto *document = editor ? editor->property("textDocument").value<QQuickTextDocument *>() : nullptr;
+            if (!document || !document->textDocument()) {
+                qWarning() << "the number test field did not load" << infoComponent.errorString();
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+            QTextOption rightToLeft = document->textDocument()->defaultTextOption();
+            rightToLeft.setTextDirection(Qt::RightToLeft);
+            document->textDocument()->setDefaultTextOption(rightToLeft);
+            const QString shown = editor->property("text").toString();
+            const auto xAt = [&](int position) {
+                QRectF at;
+                QMetaObject::invokeMethod(editor, "positionToRectangle", Q_RETURN_ARG(QRectF, at), Q_ARG(int, position));
+                return at.x();
+            };
+            // Carets inside the digit runs, between 5|7 and 8|9: the ends of
+            // a run sit on a direction boundary, where the caret may go either way.
+            const qreal countryAt = xAt(shown.indexOf(QStringLiteral("57")) + 1);
+            const qreal lastDigitsAt = xAt(shown.lastIndexOf(QLatin1Char('9')));
+            if (countryAt >= lastDigitsAt) {
+                qWarning() << "a number in a right-to-left field is drawn backwards: 5|7 at" << countryAt << "8|9 at" << lastDigitsAt;
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+            // Which texts count as a number, and a sender's long text is
+            // answered at once rather than by backtracking through it.
+            auto *theme = engine.singletonInstance<QObject *>(QStringLiteral("org.whatsappgo"), QStringLiteral("Theme"));
+            const auto numberOnly = [&](const QString &text) {
+                QVariant answer;
+                QMetaObject::invokeMethod(theme, "numberOnly", Q_RETURN_ARG(QVariant, answer), Q_ARG(QVariant, text));
+                return answer.toBool();
+            };
+            QElapsedTimer hostile;
+            hostile.start();
+            const bool longTextRefused = !numberOnly(QString(200000, QLatin1Char('1')) + QLatin1Char('a'));
+            if (!theme || !numberOnly(QStringLiteral("+57 311 2522689")) || !numberOnly(QStringLiteral("(03) 555-0100"))
+                    || numberOnly(QStringLiteral("call 555 0100")) || numberOnly(QStringLiteral("+ - ( )"))
+                    || numberOnly(QString()) || !longTextRefused || hostile.elapsed() > 500) {
+                qWarning() << "Theme.numberOnly answers wrongly, or took" << hostile.elapsed() << "ms on a long text";
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+            // The same number sent as a message.
+            QQmlComponent bodyComponent(&engine);
+            bodyComponent.setData(R"QML(
+import QtQuick
+import org.whatsappgo
+SelectableMessageText { width: 300; height: 40; plainText: "+57 311 2522689" }
+)QML", QUrl(QStringLiteral("qrc:/message-number-direction-test.qml")));
+            std::unique_ptr<QObject> body(bodyComponent.create());
+            auto *bodyEditor = body ? body->findChild<QQuickItem *>(QStringLiteral("messageBody")) : nullptr;
+            auto *bodyDocument = bodyEditor ? bodyEditor->property("textDocument").value<QQuickTextDocument *>() : nullptr;
+            if (!bodyDocument || !bodyDocument->textDocument()) {
+                qWarning() << "the message number test did not load" << bodyComponent.errorString();
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+            bodyDocument->textDocument()->setDefaultTextOption(rightToLeft);
+            const QString bodyShown = bodyDocument->textDocument()->toPlainText();
+            const auto bodyXAt = [&](int position) {
+                QRectF at;
+                QMetaObject::invokeMethod(bodyEditor, "positionToRectangle", Q_RETURN_ARG(QRectF, at), Q_ARG(int, position));
+                return at.x();
+            };
+            const qreal bodyCountryAt = bodyXAt(bodyShown.indexOf(QStringLiteral("57")) + 1);
+            const qreal bodyLastDigitsAt = bodyXAt(bodyShown.lastIndexOf(QLatin1Char('9')));
+            if (bodyShown.contains(QChar(0x2066)) || bodyCountryAt >= bodyLastDigitsAt) {
+                qWarning() << "a number sent as a message is drawn backwards: 5|7 at" << bodyCountryAt << "8|9 at" << bodyLastDigitsAt << bodyShown;
+                return WHATSAPPGO_TEST_FAILURE();
             }
         }
         // The recorder makes its microphone at the first recording, not when

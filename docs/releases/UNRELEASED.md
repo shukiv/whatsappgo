@@ -27,6 +27,10 @@ use them; a rebuild does not replace an already running process.
 - On Android, a tap outside an open menu or reaction row only closes it,
   as in WhatsApp's app. Before, the tap also reached what was under the
   menu: closing the chat menu by tapping the chat opened a photo.
+- A phone number keeps its order when the keyboard writes right to left.
+  With a Hebrew keyboard, contact info showed "+57 311 2522689" as
+  "2522689 311 57+", and a message that was only a number was reversed the
+  same way. Its copy button and menu copy the number alone.
 - On Android, Back closes the photo viewer, the video player, the status
   viewer and the photo preview before sending. Before, it sent the app to
   the home screen with the viewer still open.

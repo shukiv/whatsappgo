@@ -339,6 +339,16 @@ QtObject {
         return mentionParts(value, mentions).map(part => part.text).join("")
     }
 
+    // Text that is only a number: digits with spaces, +, -, dots or brackets.
+    // A text field takes the keyboard's direction for text without letters,
+    // and with a Hebrew keyboard "+57 311 2522689" read "2522689 311 57+".
+    function numberOnly(value) {
+        const text = String(value || "")
+        // Two linear checks and a cap: a sender controls a message's text,
+        // and one pattern with a digit between two runs backtracks on it.
+        return text.length <= 40 && /\d/.test(text) && !/[^\s\d+\-().\u00a0]/.test(text)
+    }
+
     function mentionRichText(value, mentions, focusedMention) {
         let index = 0
         return mentionParts(value, mentions).map(part => {

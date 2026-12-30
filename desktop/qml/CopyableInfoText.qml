@@ -20,7 +20,11 @@ Item {
     signal editRequested()
     implicitHeight: Math.max(32, editor.implicitHeight)
 
+    // A number is shown inside a left-to-right isolate, which copying drops.
+    // See Theme.numberOnly.
+    readonly property bool numberOnly: Theme.numberOnly(text)
     function copyValue(value) {
+        value = String(value || "").replace(/[\u2066\u2069]/g, "")
         if (!copyEnabled || !value) return
         copyRequested(value)
         copiedTimer.restart()
@@ -45,7 +49,7 @@ Item {
             Layout.fillWidth: true
             Layout.minimumWidth: 0
             Layout.alignment: Qt.AlignVCenter
-            text: root.text
+            text: root.numberOnly ? "\u2066" + root.text + "\u2069" : root.text
             textFormat: TextEdit.PlainText
             readOnly: true
             selectByMouse: true

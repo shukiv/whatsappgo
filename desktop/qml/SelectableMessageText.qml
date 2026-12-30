@@ -91,7 +91,12 @@ Item {
         objectName: "messageBody"
         property string activeLink: ""
         anchors.fill: parent
-        text: Theme.mentionRichText(root.plainText, root.mentions, root.activeFocus ? root.focusedMentionIndex : -1)
+        // A message that is only a number reads left to right whatever the
+        // keyboard's direction; see Theme.numberOnly. The block's own
+        // direction puts no invisible marks into a copy.
+        text: (Theme.numberOnly(root.plainText) ? "<div dir=\"ltr\">" : "")
+            + Theme.mentionRichText(root.plainText, root.mentions, root.activeFocus ? root.focusedMentionIndex : -1)
+            + (Theme.numberOnly(root.plainText) ? "</div>" : "")
         textFormat: TextEdit.RichText
         readOnly: true
         selectByMouse: true

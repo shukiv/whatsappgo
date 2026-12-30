@@ -7,6 +7,8 @@ import org.whatsappgo
 Item {
     id: root
     required property var modelData
+    // Phones get modal popups: a tap outside one only closes it.
+    property bool touchFirst: Qt.platform.os === "android" || Qt.platform.os === "ios"
     property string chatTitle: ""
     property url chatAvatarSource
     property string ownTitle: ""
@@ -2078,7 +2080,7 @@ Item {
                 implicitHeight: Math.min(384, reactionDetailsColumn.implicitHeight + 24)
                 padding: 12
                 // A tap outside only closes it on a phone; see WhatsAppMenuPopup.
-                modal: Qt.platform.os === "android" || Qt.platform.os === "ios"
+                modal: root.touchFirst
                 dim: false
                 focus: true
                 // See quickReactionPopup: this is positioned inside the application
@@ -2240,7 +2242,10 @@ Item {
                 height: 44
                 padding: 6
                 // A tap outside only closes it on a phone; see WhatsAppMenuPopup.
-                modal: Qt.platform.os === "android" || Qt.platform.os === "ios"
+                // Beside the menu it stays modeless: a modal row on top took a
+                // tap on the menu as one outside itself and closed both. The
+                // modal menu under it keeps that tap from going any further.
+                modal: root.touchFirst && !pairedWithMenu
                 dim: false
                 focus: true
                 // Qt 6.8 added Popup.popupType, and 6.9 opens a plain Popup in its own
@@ -2338,6 +2343,7 @@ Item {
                 id: contextMenu
                 objectName: "messageContextMenu"
                 parent: Overlay.overlay
+                touchFirst: root.touchFirst
                 width: 196
                 property string capturedSelection: ""
                 closePolicy: Popup.CloseOnEscape
