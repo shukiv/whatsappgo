@@ -7541,6 +7541,31 @@ QtObject {
                 const auto textAt = starred->mapToItem(contactInfo, QPointF(0, 0)).x();
                 require(qAbs(textAt - 84) <= 1.0, QStringLiteral("contact info row text starts at %1, not 84").arg(textAt));
             }
+            // Web's order: Starred, Mute, Disappearing; Favorites after the
+            // encryption band; then Clear, Block and Delete, in Web's red.
+            {
+                QStringList order;
+                qreal last = -1;
+                bool inOrder = true;
+                for (const char *row : {"drawerStarredRow", "drawerMuteRow", "drawerDisappearingRow", "drawerFavoriteRow",
+                                        "drawerExportRow", "drawerClearRow", "drawerBlockRow", "drawerDeleteRow"}) {
+                    auto *found = item(row);
+                    const qreal y = found ? found->mapToItem(contactInfo, QPointF(0, 0)).y() : -1;
+                    inOrder = inOrder && found && y > last;
+                    last = y;
+                    order << QStringLiteral("%1@%2").arg(QString::fromLatin1(row)).arg(y);
+                }
+                require(inOrder, QStringLiteral("contact info rows are not in Web's order: %1").arg(order.join(QLatin1Char(' '))));
+                auto *blockLabel = item("drawerBlockLabel");
+                require(blockLabel && blockLabel->property("text").toString() == QStringLiteral("Block Alice")
+                            && blockLabel->property("color").value<QColor>() == QColor(QStringLiteral("#b80531")),
+                        QStringLiteral("the Block row reads \"%1\" in %2, not \"Block Alice\" in #b80531")
+                            .arg(blockLabel ? blockLabel->property("text").toString() : QString(),
+                                 blockLabel ? blockLabel->property("color").value<QColor>().name() : QString()));
+                auto *toggle = item("drawerMuteToggle");
+                require(toggle && qFuzzyCompare(toggle->width(), 40.0) && qFuzzyCompare(toggle->height(), 24.0),
+                        QStringLiteral("the mute toggle is not Web's 40 x 24"));
+            }
             // A Repeater's tiles are not QObject children, so they are found
             // through the row that holds them.
             QQuickItem *tile = nullptr;

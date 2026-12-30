@@ -69,7 +69,10 @@ use them; a rebuild does not replace an already running process.
 - Contact info is laid out as in WhatsApp Web: rounder action tiles without a
   border, row icons and text at Web's positions, and wider section gaps. The
   number under the name is written as WhatsApp writes it ("+57 311
-  2000000"); chats carry it as `display_phone`.
+  2000000"); chats carry it as `display_phone`. Its rows follow Web's order
+  (Starred messages, Mute notifications with Web's toggle, Disappearing
+  messages, Encryption; then Add to Favorites and Export chat), and Clear
+  chat, "Block <name>" and Delete chat end it in Web's red.
 - The Chats menu matches WhatsApp Web's: "Mark all as read" appears only while
   a chat is unread, "Join group with link" moved to New chat, and a menu opened
   with the mouse shows no focus ring until an arrow key is pressed.
