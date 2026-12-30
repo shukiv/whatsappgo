@@ -1125,7 +1125,7 @@ func (c *Client) RefreshAvatar(ctx context.Context, jidString string) (string, e
 }
 
 // avatarSubject names whose picture is being asked for. A picture belongs to a
-// person, not to one of their phones: asking for 114916346343611:17@lid is
+// person, not to one of their phones: asking for 100000000000077:17@lid is
 // answered with "400: bad-request", which the window then drew in red across
 // the conversation. Status senders arrive with the device still on them, so it
 // is dropped here rather than at each of the places that ask.

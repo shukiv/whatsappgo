@@ -1551,8 +1551,8 @@ fixture was missing. The test now writes the image itself.
 
 The first pass compared WhatsAppGo with a WhatsApp Web session that was signed in
 as a *different* account. Chrome holds the `default` profile's account
-(`573112522689`); the app under inspection was running the `israeli` profile
-(`972525290986`). Layout and menu structure do not depend on the account, so the
+(its own number); the app under inspection was running the `israeli` profile
+(another number). Layout and menu structure do not depend on the account, so the
 earlier geometry stands, but every behavioural check that crossed the two — most
 of all the starred-message round trip — had to be redone. This section records
 the second pass, taken at a `1236 × 674` CSS viewport with device pixel ratio

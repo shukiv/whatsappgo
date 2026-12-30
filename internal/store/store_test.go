@@ -151,7 +151,7 @@ func TestListChatsExcludesNonChatFeedsSystemOnlyAndArchivedConversations(t *test
 		message model.Message
 		title   string
 	}{
-		{model.Message{ID: "self-system", ChatJID: "573112522689@s.whatsapp.net", Timestamp: 50, Kind: "system", FromMe: true, Status: "sent"}, "+57 311 2522689"},
+		{model.Message{ID: "self-system", ChatJID: "573001234567@s.whatsapp.net", Timestamp: 50, Kind: "system", FromMe: true, Status: "sent"}, "+57 300 1234567"},
 		{model.Message{ID: "status-image", ChatJID: "status@broadcast", Timestamp: 40, Kind: "image", Body: "status update", Status: "received"}, "status"},
 		{model.Message{ID: "channel-post", ChatJID: "120363000000000000@newsletter", Timestamp: 30, Kind: "text", Body: "channel post", Status: "received"}, "Channel"},
 		{model.Message{ID: "visible", ChatJID: "alice@s.whatsapp.net", Timestamp: 20, Kind: "text", Body: "hello", Status: "received"}, "Alice"},
@@ -336,8 +336,8 @@ func TestUpdateChatFavoritesReplacesSynchronizedSet(t *testing.T) {
 func TestLinkChatAliasesCombinesHistoryAndCanonicalizesFutureMessages(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
-	const lid = "201850896818405@lid"
-	const phone = "573112522689@s.whatsapp.net"
+	const lid = "100000000000099@lid"
+	const phone = "573001234567@s.whatsapp.net"
 	for i := int64(1); i <= 34; i++ {
 		if err := s.UpsertMessage(ctx, model.Message{
 			ID: fmt.Sprintf("phone-%02d", i), ChatJID: phone, Timestamp: i,
@@ -611,7 +611,7 @@ func TestIncomingPushNameDoesNotReplaceResolvedContactName(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 	const jid = "alice@s.whatsapp.net"
-	if err := s.UpsertChat(ctx, model.Chat{JID: jid, Title: "Adony Robles Lopez"}); err != nil {
+	if err := s.UpsertChat(ctx, model.Chat{JID: jid, Title: "Jamie Doe Lopez"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.UpsertMessage(ctx, model.Message{ID: "message-1", ChatJID: jid, Timestamp: 10, Kind: "text", Body: "hello", Status: "received"}, "zone yalo", true); err != nil {
@@ -621,7 +621,7 @@ func TestIncomingPushNameDoesNotReplaceResolvedContactName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if chat.Title != "Adony Robles Lopez" {
+	if chat.Title != "Jamie Doe Lopez" {
 		t.Fatalf("push name replaced resolved contact name: %q", chat.Title)
 	}
 }
@@ -1069,7 +1069,7 @@ func TestSharedContactAndPlaceRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	const chat = "c@s.whatsapp.net"
 	contact := model.Message{ID: "c1", ChatJID: chat, Timestamp: 1, Kind: "contact", Status: "received",
-		Body: "Adony Robles", ContactName: "Adony Robles", ContactPhone: "+57 311 2522689", ContactCount: 1}
+		Body: "Jamie Doe", ContactName: "Jamie Doe", ContactPhone: "+57 300 1234567", ContactCount: 1}
 	place := model.Message{ID: "l1", ChatJID: chat, Timestamp: 2, Kind: "location", Status: "received",
 		Body: "Bogotá", Latitude: 4.60971, Longitude: -74.08175}
 	for _, message := range []model.Message{contact, place} {
@@ -1084,7 +1084,7 @@ func TestSharedContactAndPlaceRoundTrip(t *testing.T) {
 	if len(page.Messages) != 2 {
 		t.Fatalf("unexpected page: %#v", page.Messages)
 	}
-	if page.Messages[0].ContactName != "Adony Robles" || page.Messages[0].ContactPhone != "+57 311 2522689" ||
+	if page.Messages[0].ContactName != "Jamie Doe" || page.Messages[0].ContactPhone != "+57 300 1234567" ||
 		page.Messages[0].ContactCount != 1 {
 		t.Fatalf("contact details lost: %#v", page.Messages[0])
 	}
@@ -1092,14 +1092,14 @@ func TestSharedContactAndPlaceRoundTrip(t *testing.T) {
 		t.Fatalf("coordinates lost: %#v", page.Messages[1])
 	}
 	// A repeat delivery without the details must not erase them.
-	if err := s.UpsertMessage(ctx, model.Message{ID: "c1", ChatJID: chat, Timestamp: 1, Kind: "contact", Status: "received", Body: "Adony Robles"}, "C", false); err != nil {
+	if err := s.UpsertMessage(ctx, model.Message{ID: "c1", ChatJID: chat, Timestamp: 1, Kind: "contact", Status: "received", Body: "Jamie Doe"}, "C", false); err != nil {
 		t.Fatal(err)
 	}
 	stored, err := s.GetMessage(ctx, chat, "c1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stored.ContactPhone != "+57 311 2522689" {
+	if stored.ContactPhone != "+57 300 1234567" {
 		t.Fatalf("repeat delivery cleared the contact: %#v", stored)
 	}
 }
