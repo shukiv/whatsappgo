@@ -12,8 +12,27 @@ use them; a rebuild does not replace an already running process.
   it. Allowed, it records at once, without restarting the app.
 - On a touch screen, two fingers zoom a photo in the photo viewer, a double
   tap zooms in and back out, one finger drags a zoomed photo and swipes to
-  the next or previous one otherwise. Before, a pinch opened the photo's
-  actions menu. Two fingers held on a message no longer open its menu.
+  the next or previous one otherwise. The spot under the fingers stays under
+  them, and a photo pinched below its fitted size springs back. Before, a
+  pinch opened the photo's actions menu. Two fingers held on a message no
+  longer open its menu.
+- Voice messages now play in WhatsApp's phone, desktop and Web apps. They
+  were sent without the length, waveform and exact type those apps require,
+  and the apps dropped them without a word. A voice message that is not Ogg
+  Opus is now refused with a message instead of being lost the same way.
+- On Android 10 and later, voice messages are recorded as Ogg Opus by
+  Android's own recorder. Qt's recorder has no Opus encoder there and wrote
+  Ogg FLAC, which WhatsApp's apps do not play. Android 9 cannot record a
+  voice message that WhatsApp's apps play, so it is refused there.
+- On Android, Back closes the photo viewer, the video player, the status
+  viewer and the photo preview before sending. Before, it sent the app to
+  the home screen with the viewer still open.
+- On Android, files, photos, videos, stickers and profile or group pictures
+  picked from the phone's picker are sent. The picker gives a `content://`
+  address the daemon cannot open, so sending failed. Saving a photo or an
+  exported chat to a place the picker gives also works now.
+- On Android, a video shows its picture. Before, its sound played over a
+  black screen on some phones.
 - Contact info no longer shows an empty About heading with a copy button
   when the person's About is only spaces or invisible marks.
 

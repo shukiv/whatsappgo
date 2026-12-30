@@ -32,12 +32,12 @@ Item {
         id: videoComponent
         Item {
             readonly property alias hasFrame: video.hasFrame
-            VideoSurface { id: video; anchors.fill: parent }
+            VideoPicture { id: video; anchors.fill: parent }
             MediaPlayer {
                 id: player
                 objectName: "inlineGifPlayer"
                 source: root.source
-                videoOutput: video
+                videoOutput: video.output
                 loops: MediaPlayer.Infinite
                 onMediaStatusChanged: if (mediaStatus === MediaPlayer.LoadedMedia) play()
                 onErrorOccurred: (error, errorString) => root.failed(qsTr("Could not play GIF: %1").arg(errorString))

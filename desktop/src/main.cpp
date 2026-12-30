@@ -33,6 +33,9 @@
 #include <QPointingDevice>
 #include <QtGui/qtestsupport_gui.h>
 #include <QImage>
+#include <QVideoFrame>
+#include <QVideoFrameFormat>
+#include <QVideoSink>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -90,6 +93,11 @@ Q_GUI_EXPORT void qt_handleWheelEvent(QWindow *window, const QPointF &local,
 Q_GUI_EXPORT void qt_handleMouseEvent(QWindow *window, const QPointF &local, const QPointF &global,
                                       Qt::MouseButtons state, Qt::MouseButton button,
                                       QEvent::Type type, Qt::KeyboardModifiers mods, int timestamp);
+
+// And for a key that a shortcut takes, as QtTest delivers one.
+Q_GUI_EXPORT bool qt_sendShortcutOverrideEvent(QObject *o, ulong timestamp, int k, Qt::KeyboardModifiers mods,
+                                               const QString &text = QString(), bool autorep = false,
+                                               ushort count = 1);
 
 namespace {
 
@@ -1793,6 +1801,40 @@ int main(int argc, char *argv[])
             : EXIT_FAILURE;
     }
     if (voiceSeekTest) {
+        // A file chosen on a desktop is already a path the daemon can read;
+        // only Android's content:// addresses are copied.
+        {
+            QString picked;
+            const auto chosen = QUrl::fromLocalFile(QDir::tempPath() + QStringLiteral("/chosen.png")).toString();
+            if (!QMetaObject::invokeMethod(&backend, "pickedFile", Q_RETURN_ARG(QString, picked), Q_ARG(QString, chosen))
+                    || picked != chosen)
+                return WHATSAPPGO_TEST_FAILURE();
+        }
+        // A video's picture is painted on the CPU on the desktop and drawn by
+        // the GPU on Android, where a decoder's frame is a GPU texture. Either
+        // way the player's frames reach it, and the thumbnail over a GIF
+        // gives way once the first one does.
+        for (const bool gpu : {false, true}) {
+            QQmlComponent pictureComponent(&engine, QUrl(QStringLiteral("qrc:/qt/qml/org/whatsappgo/qml/VideoPicture.qml")));
+            std::unique_ptr<QObject> picture(pictureComponent.createWithInitialProperties({{QStringLiteral("gpu"), gpu}}));
+            auto *output = picture ? picture->property("output").value<QObject *>() : nullptr;
+            auto *sink = output ? output->property("videoSink").value<QVideoSink *>() : nullptr;
+            if (!sink || QByteArray(output->metaObject()->className()).contains("VideoSurface") == gpu
+                    || picture->property("hasFrame").toBool()) {
+                qWarning() << "VideoPicture gave no sink, or the wrong one, for gpu" << gpu << pictureComponent.errorString();
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+            QVideoFrame frame(QVideoFrameFormat(QSize(16, 8), QVideoFrameFormat::Format_RGBX8888));
+            if (frame.map(QVideoFrame::WriteOnly)) {
+                memset(frame.bits(0), 0x80, frame.mappedBytes(0));
+                frame.unmap();
+            }
+            sink->setVideoFrame(frame);
+            if (!picture->property("hasFrame").toBool()) {
+                qWarning() << "VideoPicture did not see its first frame, gpu" << gpu;
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+        }
         // The recorder makes its microphone at the first recording, not when
         // it is created: on Android it is created just before the permission
         // is asked, and an input made then never records.
@@ -6410,17 +6452,38 @@ QtObject {
             const bool menuClosedBeforeTouch = !imageActionMenu->property("visible").toBool();
             const QPointF centre(stageItem->width() / 2.0, stageItem->height() / 2.0);
             const auto at = [&](qreal dx) { return stageItem->mapToScene(centre + QPointF(dx, 0)).toPoint(); };
-            ViewerFinger(viewerWindow, viewerTouch).press(0, at(-40), viewerWindow).press(1, at(40), viewerWindow).commit();
-            QCoreApplication::processEvents();
-            for (int step = 1; step <= 10; ++step) {
-                ViewerFinger(viewerWindow, viewerTouch).move(0, at(-40 - 8 * step), viewerWindow)
-                    .move(1, at(40 + 8 * step), viewerWindow).commit();
+            // Two fingers spread from either side of a point right of the
+            // centre, and back in. The photo's point between them stays there.
+            const auto pinch = [&](qreal middle, qreal from, qreal to) {
+                ViewerFinger(viewerWindow, viewerTouch).press(0, at(middle - from), viewerWindow)
+                    .press(1, at(middle + from), viewerWindow).commit();
                 QCoreApplication::processEvents();
-            }
-            ViewerFinger(viewerWindow, viewerTouch).release(0, at(-120), viewerWindow).release(1, at(120), viewerWindow).commit();
-            QCoreApplication::processEvents();
+                for (int step = 1; step <= 10; ++step) {
+                    const qreal spread = from + (to - from) * step / 10.0;
+                    ViewerFinger(viewerWindow, viewerTouch).move(0, at(middle - spread), viewerWindow)
+                        .move(1, at(middle + spread), viewerWindow).commit();
+                    QCoreApplication::processEvents();
+                }
+            };
+            const auto lift = [&](qreal middle, qreal spread) {
+                ViewerFinger(viewerWindow, viewerTouch).release(0, at(middle - spread), viewerWindow)
+                    .release(1, at(middle + spread), viewerWindow).commit();
+                QCoreApplication::processEvents();
+            };
+            pinch(100, 40, 120);
             const qreal pinchedZoom = nativeViewer->property("zoomFactor").toReal();
+            const qreal limitX = qMax(0.0, (nativeViewer->property("drawnSize").toSizeF().width() - stageItem->width()) / 2.0);
+            const qreal expectedPan = qBound(-limitX, 100.0 - 100.0 * pinchedZoom, limitX);
+            const qreal pinchedPan = nativeViewer->property("panX").toReal();
+            lift(100, 120);
             const bool pinchOpenedNoMenu = !imageActionMenu->property("visible").toBool();
+            const bool heldUnderFingers = qAbs(pinchedPan - expectedPan) < 1.5;
+            // Pinched in past the fitted size, the photo springs back.
+            pinch(0, 150, 30);
+            const bool wentBelowFit = nativeViewer->property("zoomFactor").toReal() < 1.0;
+            lift(0, 30);
+            const bool sprangBack = wentBelowFit && qFuzzyCompare(nativeViewer->property("zoomFactor").toReal(), 1.0)
+                && qFuzzyIsNull(nativeViewer->property("panX").toReal());
             const auto tapAt = [&](QPoint where) {
                 ViewerFinger(viewerWindow, viewerTouch).press(0, where, viewerWindow).commit();
                 QCoreApplication::processEvents();
@@ -6450,13 +6513,14 @@ QtObject {
                     pause.exec();
                 }
             const bool tapOpenedNoMenu = !imageActionMenu->property("visible").toBool();
-            touchZoomReady = menuClosedBeforeTouch && pinchedZoom > 1.3 && pinchOpenedNoMenu
-                && qFuzzyCompare(afterFirstDoubleTap, 1.0)
-                && qAbs(afterSecondDoubleTap - 2.5) < 0.01
-                && qFuzzyCompare(afterThirdDoubleTap, 1.0) && tapOpenedNoMenu;
+            touchZoomReady = menuClosedBeforeTouch && pinchedZoom > 1.3 && heldUnderFingers && sprangBack && pinchOpenedNoMenu
+                && qAbs(afterFirstDoubleTap - 2.5) < 0.01
+                && qFuzzyCompare(afterSecondDoubleTap, 1.0)
+                && qAbs(afterThirdDoubleTap - 2.5) < 0.01 && tapOpenedNoMenu;
             if (!touchZoomReady)
                 qWarning() << "Image viewer touch zoom failed: menu closed first" << menuClosedBeforeTouch
-                           << "pinched" << pinchedZoom << "menu after pinch"
+                           << "pinched" << pinchedZoom << "pan" << pinchedPan << "expected" << expectedPan
+                           << "sprang back" << sprangBack << "menu after pinch"
                            << !pinchOpenedNoMenu << "double taps" << afterFirstDoubleTap << afterSecondDoubleTap
                            << afterThirdDoubleTap << "menu after tap" << !tapOpenedNoMenu;
             QMetaObject::invokeMethod(imageActionMenu, "close");
@@ -6523,13 +6587,25 @@ QtObject {
         }
         const bool nativeViewerClosed = nativeClose && QMetaObject::invokeMethod(nativeClose, "click");
         QCoreApplication::processEvents();
+        // Android's Back closes the viewer too. Unhandled, it sent the app to
+        // the background with the viewer still open.
+        bool backClosedViewer = false;
+        if (viewerWindow && QMetaObject::invokeMethod(root, "openChatImage", Q_ARG(QVariant, imageMessage))) {
+            QCoreApplication::processEvents();
+            const bool reopened = nativeViewer->property("previewActive").toBool();
+            qt_sendShortcutOverrideEvent(viewerWindow, 0, Qt::Key_Back, Qt::NoModifier);
+            QCoreApplication::processEvents();
+            backClosedViewer = reopened && !nativeViewer->property("previewActive").toBool();
+            if (!backClosedViewer)
+                qWarning() << "Back did not close the image viewer; it was open:" << reopened;
+        }
         QFile::remove(receivedImagePath);
         QFile::remove(thumbnailPath);
         QFile::remove(savedImagePath);
         QFile::remove(avatarPath);
         if (!nativeViewerReady || !startedWithThumbnail || !completedDownload || !upgradedToFullImage
                 || !imageActionsReady || !viewerCopyWorked || !viewerSaveWorked || !fullStateReady
-                || !nativeZoomReady || !wheelLimitsReady || !dragPanReady || !touchZoomReady || !nativeViewerClosed
+                || !nativeZoomReady || !wheelLimitsReady || !dragPanReady || !touchZoomReady || !nativeViewerClosed || !backClosedViewer
                 || nativeViewer->property("previewActive").toBool())
             return WHATSAPPGO_TEST_FAILURE();
         if (screenshotPath.isEmpty())

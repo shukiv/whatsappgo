@@ -405,6 +405,15 @@ public:
     // is sent is the one the preview was showing. Returns the original URL when
     // there is nothing to turn.
     Q_INVOKABLE QString rotatedImage(const QString &localUrl, int degrees);
+    // A file chosen in a picker, as an address this client and the daemon
+    // can read: Android's content:// addresses are copied into the cache.
+    // Empty when the file could not be read.
+    Q_INVOKABLE QString pickedFile(const QString &url);
+    // Android's own recorder, which writes the Ogg Opus WhatsApp's apps
+    // require; Qt's writes Ogg FLAC there. False where it is not available.
+    Q_INVOKABLE bool nativeVoiceAvailable() const;
+    Q_INVOKABLE bool startNativeVoice(const QString &path);
+    Q_INVOKABLE bool stopNativeVoice();
     Q_INVOKABLE void sendClipboardImage(const QString &localUrl, const QString &caption = {}, const QString &replyTo = {}, const QString &photoQuality = QStringLiteral("original"));
     Q_INVOKABLE void discardClipboardImage(const QString &localUrl);
     Q_INVOKABLE void copyImage(const QString &messageId, const QString &path = {});

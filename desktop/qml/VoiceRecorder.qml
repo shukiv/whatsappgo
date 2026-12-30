@@ -5,7 +5,13 @@ import QtCore
 Item {
     id: root
 
-    readonly property bool recording: recorder.recorderState === MediaRecorder.RecordingState
+    readonly property bool recording: nativeRecording || recorder.recorderState === MediaRecorder.RecordingState
+    // From Android 10, Android's own recorder writes the Ogg Opus WhatsApp's
+    // apps require. Qt's has no Opus encoder there and wrote Ogg FLAC, which
+    // they drop.
+    readonly property bool nativeRecorder: Qt.platform.os === "android" && backend.nativeVoiceAvailable()
+    property bool nativeRecording: false
+    property string nativeFile: ""
     signal finished(url path)
     signal failed(string message)
     property bool sendWhenStopped: false
@@ -40,22 +46,48 @@ Item {
     }
 
     function begin() {
+        const file = StandardPaths.writableLocation(StandardPaths.TempLocation)
+                + "/whatsappgo-voice-" + Date.now() + ".ogg"
+        if (nativeRecorder) {
+            if (!backend.startNativeVoice(file)) {
+                sendWhenStopped = false
+                failed(qsTr("The voice message could not be recorded."))
+                return
+            }
+            nativeFile = file
+            nativeRecording = true
+            return
+        }
         if (!microphone)
             microphone = microphoneComponent.createObject(root)
-        recorder.outputLocation = StandardPaths.writableLocation(StandardPaths.TempLocation)
-                + "/whatsappgo-voice-" + Date.now() + ".ogg"
+        recorder.outputLocation = file
         recorder.record()
     }
 
+    function finishNative() {
+        nativeRecording = false
+        const shouldSend = sendWhenStopped
+        sendWhenStopped = false
+        // A stop straight after the start has nothing to finish.
+        if (backend.stopNativeVoice() && shouldSend)
+            finished(nativeFile)
+    }
+
     function stop() {
-        recorder.stop()
+        if (nativeRecording)
+            finishNative()
+        else
+            recorder.stop()
     }
 
     function cancel() {
         // Set this before stop(): a stop can synchronously emit the state change.
         sendWhenStopped = false
         waitingForPermission = false
-        recorder.stop()
+        if (nativeRecording)
+            finishNative()
+        else
+            recorder.stop()
     }
 
     Connections {

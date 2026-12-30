@@ -200,7 +200,7 @@ Item {
     }
 
     Shortcut {
-        sequence: "Escape"
+        sequences: ["Escape", "Back"]
         autoRepeat: false
         enabled: root.opened && !Theme.popupOwnsFocus(root.Overlay.overlay,
             root.Window.window ? root.Window.window.activeFocusItem : null)
@@ -406,10 +406,10 @@ Item {
             }
         }
 
-        // VideoSurface rather than VideoOutput: the software scene graph this
+        // VideoPicture rather than VideoOutput: the software scene graph this
         // application runs on cannot draw a VideoOutput, so the story played
-        // its audio against a black rectangle. See src/videosurface.h.
-        VideoSurface {
+        // its audio against a black rectangle. See VideoPicture.qml.
+        VideoPicture {
             id: statusVideo
             anchors.fill: parent
             visible: root.videoReady
@@ -443,7 +443,7 @@ Item {
 
     MediaPlayer {
         id: statusPlayer
-        videoOutput: statusVideo
+        videoOutput: statusVideo.output
         audioOutput: AudioOutput {}
         onPositionChanged: if (duration > 0) root.progress = Math.min(1, position / duration)
         onMediaStatusChanged: if (mediaStatus === MediaPlayer.EndOfMedia) root.advance()

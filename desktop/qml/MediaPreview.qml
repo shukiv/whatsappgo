@@ -27,7 +27,7 @@ Item {
 
     // Escape backs out of the preview, the way it closes every other overlay.
     Shortcut {
-        sequences: [StandardKey.Cancel]
+        sequences: [StandardKey.Cancel, "Back"]
         enabled: root.visible && !root.sending && !Theme.popupOwnsFocus(root.Overlay.overlay,
             root.Window.window ? root.Window.window.activeFocusItem : null)
         onActivated: root.closePreview()

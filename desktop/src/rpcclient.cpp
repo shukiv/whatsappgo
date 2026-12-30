@@ -15,6 +15,7 @@
 #endif
 #include "profilemonitor.h"
 #ifdef Q_OS_ANDROID
+#include <QJniObject>
 // Exported by the daemon library; see cmd/whatsappd/android.go.
 extern "C" {
 int WhatsAppGoStartDaemon(char *profile, char *dataHome, char *cacheHome, char *runtimeDir);
@@ -290,6 +291,41 @@ QString localFilePath(const QString &pathOrUrl)
 {
     const QUrl url(pathOrUrl);
     return url.isLocalFile() ? url.toLocalFile() : pathOrUrl;
+}
+
+// Android's pickers hand out content:// addresses. Qt opens them with QFile,
+// but neither the daemon nor a path-based API can.
+bool isContentUrl(const QString &url)
+{
+    return QUrl(url).scheme() == QLatin1String("content");
+}
+
+// Copies a file to a content:// address that Android handed out for saving.
+bool copyIntoContent(const QString &path, const QString &contentUrl)
+{
+    QFile source(path);
+    QFile target(contentUrl);
+    if (!source.open(QIODevice::ReadOnly) || !target.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        return false;
+    while (!source.atEnd()) {
+        const auto block = source.read(1024 * 1024);
+        if ((block.isEmpty() && source.error() != QFile::NoError) || target.write(block) != block.size())
+            return false;
+    }
+    return true;
+}
+
+// A new empty folder in the cache for one file on its way in or out.
+QString cacheStagingDir(const QString &purpose)
+{
+    const QDir root(QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + QLatin1Char('/') + purpose);
+    // A day on, a copy has long been sent or saved.
+    const auto now = QDateTime::currentDateTime();
+    for (const auto &old : root.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot))
+        if (old.lastModified().secsTo(now) > 24 * 60 * 60)
+            QDir(old.absoluteFilePath()).removeRecursively();
+    const auto dir = root.filePath(QUuid::createUuid().toString(QUuid::WithoutBraces));
+    return QDir().mkpath(dir) ? dir : QString();
 }
 }
 
@@ -1772,8 +1808,16 @@ void RpcClient::setChatDisappearing(const QString &jid, int seconds)
 
 void RpcClient::exportChat(const QString &jid, const QString &destinationUrl)
 {
-    const auto path = QUrl(destinationUrl).isLocalFile()
-        ? QUrl(destinationUrl).toLocalFile()
+    // The daemon cannot write to Android's content:// address: it writes a
+    // copy in the cache, which goes there after.
+    const bool content = isContentUrl(destinationUrl);
+    const auto staging = content ? cacheStagingDir(QStringLiteral("export")) : QString();
+    if (content && staging.isEmpty()) {
+        emit errorOccurred(tr("Could not export the chat."));
+        return;
+    }
+    const auto path = content ? QDir(staging).filePath(QStringLiteral("chat.txt"))
+        : QUrl(destinationUrl).isLocalFile() ? QUrl(destinationUrl).toLocalFile()
         : destinationUrl;
     if (jid.isEmpty() || path.isEmpty())
         return;
@@ -1782,9 +1826,21 @@ void RpcClient::exportChat(const QString &jid, const QString &destinationUrl)
                  // The native save dialog has already asked about replacing an
                  // existing file, so this request may do it.
                  {QStringLiteral("replace"), true}},
-                [this, path](const QJsonValue &, const QJsonObject &error) {
+                [this, path, content, staging, destinationUrl](const QJsonValue &, const QJsonObject &error) {
                     if (!error.isEmpty()) {
+                        if (content)
+                            QDir(staging).removeRecursively();
                         emit errorOccurred(error.value(QStringLiteral("message")).toString());
+                        return;
+                    }
+                    if (content) {
+                        const bool copied = copyIntoContent(path, destinationUrl);
+                        QDir(staging).removeRecursively();
+                        if (!copied) {
+                            emit errorOccurred(tr("Could not export the chat."));
+                            return;
+                        }
+                        emit noticeOccurred(tr("Chat exported to %1").arg(QFileInfo(destinationUrl).fileName()));
                         return;
                     }
                     emit noticeOccurred(tr("Chat exported to %1").arg(path));
@@ -1793,6 +1849,12 @@ void RpcClient::exportChat(const QString &jid, const QString &destinationUrl)
 
 void RpcClient::exportProfile(const QString &destinationUrl, bool includeMedia, bool deactivate)
 {
+    // A move retires this copy once the file is written; a file that then
+    // failed to reach Android's content:// address would lose the account.
+    if (isContentUrl(destinationUrl)) {
+        emit errorOccurred(tr("Account files cannot be saved here."));
+        return;
+    }
     const auto path = QUrl(destinationUrl).isLocalFile()
         ? QUrl(destinationUrl).toLocalFile()
         : destinationUrl;
@@ -4726,6 +4788,64 @@ QString RpcClient::prepareClipboardImage()
 	return QUrl::fromLocalFile(path).toString();
 }
 
+QString RpcClient::pickedFile(const QString &url)
+{
+    if (!isContentUrl(url))
+        return url;
+    QFile source(url);
+    // The name is the one the app holding the file gives it, so it is
+    // untrusted: no separator in it survives, and it stays in the folder.
+    auto name = QFileInfo(url).fileName().replace(QLatin1Char('/'), QLatin1Char('_')).replace(QLatin1Char('\\'), QLatin1Char('_'));
+    if (name.isEmpty() || name == QLatin1String(".") || name == QLatin1String(".."))
+        name = QStringLiteral("file");
+    if (name.size() > 120)
+        name = name.right(120);
+    const auto dir = cacheStagingDir(QStringLiteral("picked"));
+    QFile copy(dir.isEmpty() ? QString() : QDir(dir).filePath(name));
+    bool copied = !dir.isEmpty() && source.open(QIODevice::ReadOnly) && copy.open(QIODevice::WriteOnly);
+    while (copied && !source.atEnd()) {
+        const auto block = source.read(1024 * 1024);
+        copied = !(block.isEmpty() && source.error() != QFile::NoError) && copy.write(block) == block.size();
+    }
+    if (!copied) {
+        copy.remove();
+        emit errorOccurred(tr("Could not read the chosen file."));
+        return {};
+    }
+    return QUrl::fromLocalFile(copy.fileName()).toString();
+}
+
+bool RpcClient::nativeVoiceAvailable() const
+{
+#ifdef Q_OS_ANDROID
+    return QJniObject::callStaticMethod<jboolean>("org/whatsappgo/app/VoiceRecording", "available", "()Z");
+#else
+    return false;
+#endif
+}
+
+bool RpcClient::startNativeVoice(const QString &path)
+{
+#ifdef Q_OS_ANDROID
+    const QJniObject context = QNativeInterface::QAndroidApplication::context();
+    return QJniObject::callStaticMethod<jboolean>(
+        "org/whatsappgo/app/VoiceRecording", "start", "(Landroid/content/Context;Ljava/lang/String;)Z",
+        context.object(), QJniObject::fromString(localFilePath(path)).object<jstring>());
+#else
+    Q_UNUSED(path);
+    return false;
+#endif
+}
+
+bool RpcClient::stopNativeVoice()
+{
+#ifdef Q_OS_ANDROID
+    return QJniObject::callStaticMethod<jboolean>("org/whatsappgo/app/VoiceRecording", "stop", "()Z");
+#else
+    return false;
+#endif
+}
+
 // rotatedImage writes a turned copy of a picture. The preview turns what is on
 // screen, and the file was sent untouched: the picture arrived the way the
 // camera wrote it, with the turning the reader had asked for thrown away.
@@ -4789,6 +4909,15 @@ void RpcClient::saveImage(const QString &path, const QString &destination)
 	const auto destinationPath = localFilePath(destination);
 	if (sourcePath.isEmpty() || destinationPath.isEmpty()) {
 		emit errorOccurred(tr("Could not save this image."));
+		return;
+	}
+	// Android's save dialog gives a content:// address, which QSaveFile
+	// cannot replace by renaming.
+	if (isContentUrl(destination)) {
+		if (copyIntoContent(sourcePath, destination))
+			emit noticeOccurred(tr("Image saved"));
+		else
+			emit errorOccurred(tr("Could not save this image."));
 		return;
 	}
 	if (QFileInfo(sourcePath).absoluteFilePath() == QFileInfo(destinationPath).absoluteFilePath()) {

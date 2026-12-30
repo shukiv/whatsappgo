@@ -48,7 +48,7 @@ WhatsAppDialog {
         nameFilters: [qsTr("Photos (*.jpg *.jpeg *.png)")]
         onAccepted: {
             if (root.visible && root.pickerProfile === backend.profile)
-                backend.prepareProfilePhoto(selectedFile.toString())
+                backend.prepareProfilePhoto(backend.pickedFile(selectedFile.toString()))
         }
         onRejected: if (!backend.profilePhotoPreview && !backend.profilePhotoError) root.close()
     }

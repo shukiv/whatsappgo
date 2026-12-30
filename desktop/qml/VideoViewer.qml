@@ -88,7 +88,7 @@ Rectangle {
         ownerChat = String(backend.selectedChat.jid || "")
         ownerProfile = String(backend.profile)
         previousFocus = host ? host.activeFocusItem : null
-        Playback.videoSurface = surface
+        Playback.videoSurface = surface.output
         forceActiveFocus()
     }
     Component.onDestruction: {
@@ -96,7 +96,7 @@ Rectangle {
         Playback.videoSurface = null
     }
     Keys.onPressed: event => {
-        if (event.key === Qt.Key_Escape) goBack()
+        if (event.key === Qt.Key_Escape || event.key === Qt.Key_Back) goBack()
         else if (event.key === Qt.Key_Space) playPause()
         else if (event.key === Qt.Key_Left) Playback.seek(Playback.position - 5000)
         else if (event.key === Qt.Key_Right) Playback.seek(Playback.position + 5000)
@@ -106,7 +106,7 @@ Rectangle {
         event.accepted = true
     }
     MouseArea { anchors.fill: parent; onClicked: { root.forceActiveFocus(); root.playPause() } }
-    VideoSurface { id: surface; anchors.fill: parent; anchors.topMargin: 62; anchors.bottomMargin: controls.height + 24; anchors.leftMargin: 24; anchors.rightMargin: 24 }
+    VideoPicture { id: surface; anchors.fill: parent; anchors.topMargin: 62; anchors.bottomMargin: controls.height + 24; anchors.leftMargin: 24; anchors.rightMargin: 24 }
     RowLayout {
         anchors.top: parent.top
         anchors.left: parent.left

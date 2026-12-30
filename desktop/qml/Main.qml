@@ -3933,7 +3933,7 @@ ApplicationWindow {
         id: documentFileDialog
         title: qsTr("Choose a document")
         nameFilters: [qsTr("All files (*)")]
-        onAccepted: window.sendAttachment(selectedFile, "", true)
+        onAccepted: { const picked = backend.pickedFile(String(selectedFile)); if (picked) window.sendAttachment(picked, "", true) }
     }
     FileDialog {
         id: photosVideosFileDialog
@@ -3942,7 +3942,7 @@ ApplicationWindow {
             qsTr("Photos and videos (*.jpg *.jpeg *.png *.gif *.webp *.bmp *.heic *.heif *.mp4 *.mov *.mkv *.webm *.avi *.3gp)"),
             qsTr("All files (*)")
         ]
-        onAccepted: window.sendAttachment(selectedFile)
+        onAccepted: { const picked = backend.pickedFile(String(selectedFile)); if (picked) window.sendAttachment(picked) }
     }
     FileDialog {
         id: audioFileDialog
@@ -3951,7 +3951,7 @@ ApplicationWindow {
             qsTr("Audio files (*.mp3 *.m4a *.ogg *.opus *.wav *.aac *.flac)"),
             qsTr("All files (*)")
         ]
-        onAccepted: window.sendAttachment(selectedFile)
+        onAccepted: { const picked = backend.pickedFile(String(selectedFile)); if (picked) window.sendAttachment(picked) }
     }
     function leaveSection() {
         const history = sectionHistory.slice()
@@ -4591,7 +4591,7 @@ ApplicationWindow {
             qsTr("Photos and videos (*.jpg *.jpeg *.png *.webp *.mp4 *.mov *.mkv *.webm)"),
             qsTr("All files (*)")
         ]
-        onAccepted: backend.postMediaStatus(selectedFile, "")
+        onAccepted: { const picked = backend.pickedFile(String(selectedFile)); if (picked) backend.postMediaStatus(picked, "") }
     }
 
     WhatsAppDialog {

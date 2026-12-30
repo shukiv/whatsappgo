@@ -189,6 +189,7 @@ qt_add_qml_module(whatsappgo
         qml/Theme.qml
         qml/Playback.qml
         qml/VideoViewer.qml
+        qml/VideoPicture.qml
         qml/SearchHighlight.qml
         qml/MessageSummary.qml
         qml/RowTime.qml

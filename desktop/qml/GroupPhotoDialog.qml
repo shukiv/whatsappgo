@@ -71,7 +71,13 @@ Popup {
         title: qsTr("Choose a group photo")
         fileMode: FileDialog.OpenFile
         nameFilters: [qsTr("Photos (*.jpg *.jpeg *.png)")]
-        onAccepted: if (root.visible && root.sameTarget) root.prepare(selectedFile.toString())
+        onAccepted: {
+            if (!root.visible || !root.sameTarget)
+                return
+            const picked = root.client.pickedFile(selectedFile.toString())
+            if (picked)
+                root.prepare(picked)
+        }
     }
     Connections {
         target: root.client

@@ -259,9 +259,11 @@ Not done yet:
   6.9's activity ends the process when it is destroyed (`System.exit` in
   `QtActivityBase.onDestroy`), daemon and service with it, so notifications
   stop until the app is opened again.
-- Voice messages in Opus. Qt's FFmpeg for Android has no Opus encoder, so
-  they are recorded and sent as Ogg FLAC, not the Ogg Opus WhatsApp's own
-  apps send.
+- Voice messages on Android 9. Qt's FFmpeg for Android has no Opus encoder,
+  so from Android 10 on, Android's own recorder (`VoiceRecording.java`)
+  writes the Ogg Opus WhatsApp's apps require. Android 9's recorder cannot,
+  and the daemon refuses a voice message that is not Ogg Opus, because
+  WhatsApp's apps drop it without a word.
 - libwebp for Android, so animated stickers show a still frame.
 - Trimming the permissions Qt Multimedia adds that the app does not use:
   camera, Bluetooth and storage. The microphone is asked for before the first

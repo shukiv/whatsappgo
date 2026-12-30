@@ -312,8 +312,10 @@ FocusScope {
         saveImageDialog.open()
     }
 
+    // Android's Back closes the viewer; unhandled, it sent the app to the
+    // background with the viewer still open.
     Shortcut {
-        sequences: [StandardKey.Cancel]
+        sequences: [StandardKey.Cancel, "Back"]
         enabled: root.previewActive && !Theme.popupOwnsFocus(root.Overlay.overlay,
             root.Window.window ? root.Window.window.activeFocusItem : null)
         onActivated: root.closePreview()
@@ -621,24 +623,37 @@ FocusScope {
                 objectName: "chatMediaViewerPinch"
                 target: null
                 acceptedDevices: PointerDevice.TouchScreen | PointerDevice.TouchPad
+                // A second finger takes over whatever the first one began.
+                grabPermissions: PointerHandler.CanTakeOverFromAnything
                 property real startZoom: 1
-                property point lastCentroid
+                // The photo's point under the fingers when the pinch began, from
+                // the centre of the photo at its own size. It stays under them.
+                property point held
+                function follow() {
+                    // Below the fitted size the photo gives a little, then
+                    // springs back when the fingers lift.
+                    const zoom = Math.max(root.minimumZoom * 0.75, Math.min(root.maximumZoom, startZoom * activeScale))
+                    root.zoomFactor = zoom
+                    if (zoom <= root.minimumZoom) {
+                        root.panX = 0
+                        root.panY = 0
+                        return
+                    }
+                    root.panX = centroid.position.x - stage.width / 2 - held.x * zoom
+                    root.panY = centroid.position.y - stage.height / 2 - held.y * zoom
+                    root.clampPan()
+                }
                 onActiveChanged: {
-                    if (!active)
-                        return
-                    startZoom = root.zoomFactor
-                    lastCentroid = centroid.position
+                    if (active) {
+                        startZoom = root.zoomFactor
+                        held = Qt.point((centroid.position.x - stage.width / 2 - root.panX) / startZoom,
+                                        (centroid.position.y - stage.height / 2 - root.panY) / startZoom)
+                    } else if (root.zoomFactor < root.minimumZoom) {
+                        root.setZoomAt(root.minimumZoom, 0, 0)
+                    }
                 }
-                onActiveScaleChanged: {
-                    if (active)
-                        root.setZoomAt(startZoom * activeScale, centroid.position.x, centroid.position.y)
-                }
-                onCentroidChanged: {
-                    if (!active)
-                        return
-                    root.panBy(centroid.position.x - lastCentroid.x, centroid.position.y - lastCentroid.y)
-                    lastCentroid = centroid.position
-                }
+                onActiveScaleChanged: if (active) follow()
+                onCentroidChanged: if (active) follow()
             }
 
             DragHandler {
