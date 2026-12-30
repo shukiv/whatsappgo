@@ -836,6 +836,19 @@ func (c *Client) SendMedia(ctx context.Context, req gateway.MediaRequest) (model
 		return model.Message{}, err
 	}
 	kind, mediaType := classifyMedia(mimeType, req.Document)
+	var voice voiceNote
+	if req.Voice {
+		if kind != "audio" {
+			return model.Message{}, errVoiceNotOpus
+		}
+		if voice, err = readVoiceNote(f); err != nil {
+			return model.Message{}, err
+		}
+		if _, err := f.Seek(0, io.SeekStart); err != nil {
+			return model.Message{}, err
+		}
+		mimeType = voiceNoteMIME
+	}
 	var stickerWidth, stickerHeight uint32
 	var animatedSticker bool
 	if req.GIF {
@@ -886,6 +899,15 @@ func (c *Client) SendMedia(ctx context.Context, req gateway.MediaRequest) (model
 		payload.VideoMessage.GifPlayback = proto.Bool(true)
 	}
 	duration := 0
+	var waveform []int
+	if req.Voice {
+		payload.AudioMessage.Seconds = proto.Uint32(voice.Seconds)
+		payload.AudioMessage.Waveform = voice.Waveform
+		duration = int(voice.Seconds)
+		for _, bar := range voice.Waveform {
+			waveform = append(waveform, int(bar))
+		}
+	}
 	if payload.VideoMessage != nil {
 		applyVideoPreview(payload.VideoMessage, req.Video)
 		duration = int(payload.VideoMessage.GetSeconds())
@@ -909,7 +931,7 @@ func (c *Client) SendMedia(ctx context.Context, req gateway.MediaRequest) (model
 			c.emit(gateway.Event{Name: "daemon.error", Data: map[string]string{"message": "store sent attachment: " + err.Error()}})
 		}
 	}
-	sent := model.Message{ID: string(resp.ID), ChatJID: chat.String(), SenderJID: c.selfJID(), Timestamp: resp.Timestamp.UnixMilli(), Kind: kind, Body: req.Caption, FromMe: true, Status: "sent", ReplyTo: req.ReplyTo, MediaMIME: mimeType, MediaName: filepath.Base(req.Path), MediaPath: localPath, MediaSize: stat.Size(), MediaDuration: duration, ForwardingScore: req.ForwardingScore, GIFPlayback: req.GIF}
+	sent := model.Message{ID: string(resp.ID), ChatJID: chat.String(), SenderJID: c.selfJID(), Timestamp: resp.Timestamp.UnixMilli(), Kind: kind, Body: req.Caption, FromMe: true, Status: "sent", ReplyTo: req.ReplyTo, MediaMIME: mimeType, MediaName: filepath.Base(req.Path), MediaPath: localPath, MediaSize: stat.Size(), MediaDuration: duration, AudioWaveform: waveform, ForwardingScore: req.ForwardingScore, GIFPlayback: req.GIF}
 	// The still sent with a video is kept here too, as a received one is: the
 	// device that sent the video otherwise drew it as an empty box.
 	return c.withReplyPreview(ctx, c.withCachedThumbnail(sent, payload)), nil
