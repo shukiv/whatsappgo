@@ -275,6 +275,7 @@ qt_add_qml_module(whatsappgo
         qml/icons/channels.svg
         qml/icons/check.svg
         qml/icons/clear-chat.svg
+        qml/icons/dialpad.svg
         qml/icons/disappearing.svg
         qml/icons/select.svg
         qml/icons/check-check.svg

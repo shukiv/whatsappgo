@@ -3,10 +3,12 @@ package model
 import "time"
 
 type ConnectionStatus struct {
-	State      string `json:"state"`
-	LoggedIn   bool   `json:"logged_in"`
-	Connected  bool   `json:"connected"`
-	UserJID    string `json:"user_jid,omitempty"`
+	State     string `json:"state"`
+	LoggedIn  bool   `json:"logged_in"`
+	Connected bool   `json:"connected"`
+	UserJID   string `json:"user_jid,omitempty"`
+	// UserPhone is this account's number as WhatsApp writes it.
+	UserPhone  string `json:"user_phone,omitempty"`
 	UserName   string `json:"user_name,omitempty"`
 	LastError  string `json:"last_error,omitempty"`
 	LastChange int64  `json:"last_change"`
@@ -68,6 +70,9 @@ type Chat struct {
 	// rely on.
 	UnsavedNumber string `json:"unsaved_number,omitempty"`
 	PushName      string `json:"push_name,omitempty"`
+	// DisplayPhone is a direct chat's number as WhatsApp writes it, saved
+	// or not, when it is known ("+57 311 2000000").
+	DisplayPhone string `json:"display_phone,omitempty"`
 }
 
 // ScheduledMessage is a message written now and meant to go later. It is kept

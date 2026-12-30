@@ -57,12 +57,22 @@ use them; a rebuild does not replace an already running process.
   open channel's ⋮ menu, as in WhatsApp Web: "Mute notifications" there mutes
   the channel, and "Unfollow channel" leaves it (not offered to its owner).
 - New chat lists the people saved in the phone's address book, A to Z under
-  their letters, as in WhatsApp Web, after a row for this account ("Message
-  yourself"); before, it listed recent chats. The search is ready for typing
-  as it opens. Web's About line under each name is left out: it would take a
-  request per person. `contacts.all` reads the list from the API.
+  their letters, as in WhatsApp Web, after a row for this account with its
+  number written as WhatsApp writes it ("+57 311 2522689 (You)", "Message
+  yourself"); before, it listed recent chats. Each person has their picture,
+  fetched as the list scrolls, or the default picture in Web's colour. The
+  search is ready for typing as it opens, and the dial pad at the top opens
+  the number entry for a chat with someone not saved. Web's About line under
+  each name is left out: it would take a request per person.
+  `contacts.all` reads the list from the API, and `status.get` gives this
+  account's number as `user_phone`.
 - Contact info is laid out as in WhatsApp Web: rounder action tiles without a
-  border, row icons and text at Web's positions, and wider section gaps.
+  border, row icons and text at Web's positions, and wider section gaps. The
+  number under the name is written as WhatsApp writes it ("+57 311
+  2000000"); chats carry it as `display_phone`. Its rows follow Web's order
+  (Starred messages, Mute notifications with Web's toggle, Disappearing
+  messages, Encryption; then Add to Favorites and Export chat), and Clear
+  chat, "Block <name>" and Delete chat end it in Web's red.
 - The Chats menu matches WhatsApp Web's: "Mark all as read" appears only while
   a chat is unread, "Join group with link" moved to New chat, and a menu opened
   with the mouse shows no focus ring until an arrow key is pressed.

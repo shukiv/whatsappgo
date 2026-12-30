@@ -153,6 +153,7 @@ func New(ctx context.Context, deviceDB, mediaDir string, st *store.Store, media 
 		c.status.UserJID = wa.Store.ID.String()
 		c.status.UserName = wa.Store.PushName
 	}
+	c.status.UserPhone = ownPhone(c.status.UserJID)
 	return c, nil
 }
 
@@ -195,6 +196,7 @@ func (c *Client) Status() model.ConnectionStatus { c.mu.RLock(); defer c.mu.RUnl
 func (c *Client) setStatus(change func(*model.ConnectionStatus)) {
 	c.mu.Lock()
 	change(&c.status)
+	c.status.UserPhone = ownPhone(c.status.UserJID)
 	c.status.LastChange = model.NowMillis()
 	snapshot := c.status
 	c.mu.Unlock()

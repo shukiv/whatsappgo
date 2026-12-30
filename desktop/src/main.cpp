@@ -1173,10 +1173,18 @@ int main(int argc, char *argv[])
                     }
                     if (narrowLayoutTest && method == QStringLiteral("contact.about"))
                         result = QJsonObject{{QStringLiteral("about"), QStringLiteral("Out walking the dog")}};
+                    // Alice's number, and as WhatsApp writes it.
+                    if (narrowLayoutTest && method == QStringLiteral("chat.info")
+                            && request.value(QStringLiteral("params")).toObject().value(QStringLiteral("chat_jid")).toString() == QStringLiteral("15550000001@s.whatsapp.net"))
+                        result = QJsonObject{{QStringLiteral("phone"), QStringLiteral("15550000001")},
+                                             {QStringLiteral("chat"), QJsonObject{{QStringLiteral("jid"), QStringLiteral("15550000001@s.whatsapp.net")},
+                                                                                  {QStringLiteral("title"), QStringLiteral("Alice")},
+                                                                                  {QStringLiteral("display_phone"), QStringLiteral("+1 555-000-0001")}}}};
                     if (narrowLayoutTest && method == QStringLiteral("status.get"))
                         result = QJsonObject{{QStringLiteral("logged_in"), true},
                                              {QStringLiteral("state"), QStringLiteral("connected")},
-                                             {QStringLiteral("user_jid"), QStringLiteral("15550000099:3@s.whatsapp.net")}};
+                                             {QStringLiteral("user_jid"), QStringLiteral("15550000099:3@s.whatsapp.net")},
+                                             {QStringLiteral("user_phone"), QStringLiteral("+1 555-000-0099")}};
                     // The address book, A to Z as the daemon sends it.
                     if (narrowLayoutTest && method == QStringLiteral("contacts.all")) {
                         QJsonArray contacts;
@@ -7517,6 +7525,10 @@ QtObject {
             auto *about = item("contactInfoAboutText");
             require(about && about->isVisible() && about->property("text").toString() == QStringLiteral("Out walking the dog"),
                     QStringLiteral("contact information does not show the person's About"));
+            // The number under the name is written as WhatsApp writes it.
+            auto *phone = item("contactInfoPhone");
+            require(phone && phone->property("text").toString() == QStringLiteral("+1 555-000-0001"),
+                    QStringLiteral("contact information writes the number \"%1\"").arg(phone ? phone->property("text").toString() : QString()));
             // Every row's label starts at the same place.
             auto *disappearing = item("drawerDisappearingLabel");
             auto *starred = item("drawerStarredLabel");
@@ -7528,6 +7540,31 @@ QtObject {
             if (starred) {
                 const auto textAt = starred->mapToItem(contactInfo, QPointF(0, 0)).x();
                 require(qAbs(textAt - 84) <= 1.0, QStringLiteral("contact info row text starts at %1, not 84").arg(textAt));
+            }
+            // Web's order: Starred, Mute, Disappearing; Favorites after the
+            // encryption band; then Clear, Block and Delete, in Web's red.
+            {
+                QStringList order;
+                qreal last = -1;
+                bool inOrder = true;
+                for (const char *row : {"drawerStarredRow", "drawerMuteRow", "drawerDisappearingRow", "drawerFavoriteRow",
+                                        "drawerExportRow", "drawerClearRow", "drawerBlockRow", "drawerDeleteRow"}) {
+                    auto *found = item(row);
+                    const qreal y = found ? found->mapToItem(contactInfo, QPointF(0, 0)).y() : -1;
+                    inOrder = inOrder && found && y > last;
+                    last = y;
+                    order << QStringLiteral("%1@%2").arg(QString::fromLatin1(row)).arg(y);
+                }
+                require(inOrder, QStringLiteral("contact info rows are not in Web's order: %1").arg(order.join(QLatin1Char(' '))));
+                auto *blockLabel = item("drawerBlockLabel");
+                require(blockLabel && blockLabel->property("text").toString() == QStringLiteral("Block Alice")
+                            && blockLabel->property("color").value<QColor>() == QColor(QStringLiteral("#b80531")),
+                        QStringLiteral("the Block row reads \"%1\" in %2, not \"Block Alice\" in #b80531")
+                            .arg(blockLabel ? blockLabel->property("text").toString() : QString(),
+                                 blockLabel ? blockLabel->property("color").value<QColor>().name() : QString()));
+                auto *toggle = item("drawerMuteToggle");
+                require(toggle && qFuzzyCompare(toggle->width(), 40.0) && qFuzzyCompare(toggle->height(), 24.0),
+                        QStringLiteral("the mute toggle is not Web's 40 x 24"));
             }
             // A Repeater's tiles are not QObject children, so they are found
             // through the row that holds them.
@@ -7742,8 +7779,13 @@ QtObject {
             auto *listHeader = contactList ? contactList->property("headerItem").value<QQuickItem *>() : nullptr;
             auto *selfRow = listHeader ? qobject_cast<QQuickItem *>(listHeader->findChild<QObject *>(QStringLiteral("newChatSelfRow"))) : nullptr;
             require(selfRow && selfRow->isVisible() && selfRow->height() == 72
-                        && selfRow->property("title").toString() == QStringLiteral("+15550000099 (You)"),
-                    QStringLiteral("New chat has no 72 px row for this account titled by its number"));
+                        && selfRow->property("title").toString() == QStringLiteral("+1 555-000-0099 (You)"),
+                    QStringLiteral("New chat has no 72 px row for this account titled by its number as WhatsApp writes it"));
+            // It opens at the top, New group whole under the search box,
+            // though the self row arrived after it opened.
+            require(contactList && qAbs(contactList->property("contentY").toReal() - contactList->property("originY").toReal()) < 0.5,
+                    QStringLiteral("New chat opens scrolled %1 px down")
+                        .arg(contactList ? contactList->property("contentY").toReal() - contactList->property("originY").toReal() : -1));
             QStringList shown;
             if (contactList) {
                 QMetaObject::invokeMethod(contactList, "forceLayout");
@@ -7765,6 +7807,14 @@ QtObject {
                     QStringLiteral("New chat shows %1, not the address book under its letters").arg(shown.join(QLatin1Char(' '))));
             nothingCutOff(QStringLiteral("New chat"));
             snap(QStringLiteral("new-chat"));
+            // The dial pad opens the number entry, ready for typing.
+            auto *dialPad = item("newChatDialPadButton");
+            auto *phoneEntry = listHeader ? qobject_cast<QQuickItem *>(listHeader->findChild<QObject *>(QStringLiteral("newChatPhoneField"))) : nullptr;
+            require(dialPad && phoneEntry && QMetaObject::invokeMethod(dialPad, "clicked"),
+                    QStringLiteral("New chat has no dial pad that opens a number entry"));
+            settle(200);
+            require(phoneEntry && phoneEntry->isVisible() && phoneEntry->hasActiveFocus(),
+                    QStringLiteral("the dial pad did not open the number entry with the cursor in it"));
             mainRoot->setProperty("newChatOpen", false);
             settle(200);
         }

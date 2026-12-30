@@ -2,7 +2,18 @@ package whatsapp
 
 import (
 	"github.com/nyaruka/phonenumbers/v2"
+	"go.mau.fi/whatsmeow/types"
 )
+
+// ownPhone writes this account's number as WhatsApp does, from its address
+// ("573112522689:3@s.whatsapp.net" gives "+57 311 2522689").
+func ownPhone(userJID string) string {
+	jid, err := types.ParseJID(userJID)
+	if err != nil || jid.Server != types.DefaultUserServer {
+		return ""
+	}
+	return displayPhone(jid.User)
+}
 
 // displayPhone writes a phone number the way WhatsApp does, in the
 // international format of the number's own country: "+57 310 8863302" for

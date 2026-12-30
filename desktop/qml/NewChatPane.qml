@@ -11,8 +11,24 @@ Rectangle {
     // that cannot read it, the chats are offered instead.
     property var contacts: []
     property string ownJid: ""
+    // This account's number as WhatsApp writes it ("+57 311 2522689").
+    property string ownPhone: ""
+    // Pictures fetched while the pane is open, by address: the list itself
+    // is not replaced for each one, which would scroll it back to the top.
+    property var fetchedAvatars: ({})
+    function noteAvatar(jid, path) {
+        if (!jid || !path || root.fetchedAvatars[jid] === path)
+            return
+        const next = Object.assign({}, root.fetchedAvatars)
+        next[jid] = path
+        root.fetchedAvatars = next
+    }
     readonly property bool addressBookMode: contacts.length > 0
+    // The phone-number entry, opened by the dial pad or by New contact.
+    property bool phoneEntryOpen: false
     readonly property string ownNumber: {
+        if (root.ownPhone)
+            return root.ownPhone
         const user = String(root.ownJid || "").split(/[:@]/)[0]
         return user ? "+" + user : ""
     }
@@ -23,6 +39,8 @@ Rectangle {
     signal joinRequested()
     signal communityRequested()
     signal unavailableRequested(string feature)
+    // A contact's picture is fetched once its row is shown without one.
+    signal avatarRequested(string jid)
 
     readonly property var filteredChats: {
         const source = root.addressBookMode ? root.contacts : root.chats
@@ -62,8 +80,11 @@ Rectangle {
     // Web focuses the search as the pane opens and starts it empty.
     onVisibleChanged: if (visible) {
         searchField.text = ""
+        root.phoneEntryOpen = false
         searchField.forceActiveFocus()
+        Qt.callLater(contactsList.positionViewAtBeginning)
     }
+
 
     color: Theme.surface
     border.color: Theme.border
@@ -104,6 +125,28 @@ Rectangle {
                     color: Theme.text
                     font.pixelSize: 16
                     font.weight: Font.Medium
+                }
+
+                // Web's dial pad: a chat with a number nobody saved.
+                ThemedToolButton {
+                    objectName: "newChatDialPadButton"
+                    Layout.preferredWidth: 40
+                    Layout.preferredHeight: 40
+                    iconSource: "dialpad.svg"
+                    iconSize: 24
+                    Accessible.name: qsTr("Phone number")
+                    ToolTip.visible: hovered
+                    ToolTip.text: Accessible.name
+                    onClicked: {
+                        root.phoneEntryOpen = true
+                        contactsList.positionViewAtBeginning()
+                    }
+                    background: Rectangle {
+                        radius: width / 2
+                        color: parent.down ? Theme.pressedRow : parent.hovered || parent.activeFocus ? Theme.hoverRow : "transparent"
+                        border.width: parent.activeFocus ? 2 : 0
+                        border.color: Theme.primary
+                    }
                 }
             }
 
@@ -171,6 +214,16 @@ Rectangle {
 
             header: Column {
                 width: contactsList.width
+                // A ListView keeps its first contact in place when the header
+                // grows, as it does when the address book adds the self row
+                // after the pane opened: that half hid New group.
+                onHeightChanged: if (root.visible && !contactsList.moving) Qt.callLater(contactsList.positionViewAtBeginning)
+
+                // Web leaves a gap under the search box.
+                Item {
+                    width: parent.width
+                    height: 26
+                }
 
                 Repeater {
                     model: [
@@ -219,8 +272,7 @@ Rectangle {
                         Accessible.name: modelData.title
                         onClicked: {
                             if (modelData.action === "contact") {
-                                phoneEditor.visible = true
-                                phoneField.forceActiveFocus()
+                                root.phoneEntryOpen = true
                             } else if (modelData.action === "group") {
                                 root.groupRequested()
                             } else if (modelData.action === "join") {
@@ -239,7 +291,8 @@ Rectangle {
                     id: phoneEditor
                     width: parent.width
                     height: visible ? 74 : 0
-                    visible: false
+                    visible: root.phoneEntryOpen
+                    onVisibleChanged: if (visible) phoneField.forceActiveFocus()
                     color: Theme.surface
                     clip: true
                     RowLayout {
@@ -256,6 +309,7 @@ Rectangle {
                             border.color: phoneField.activeFocus ? Theme.primary : Theme.border
                             TextField {
                                 id: phoneField
+                                objectName: "newChatPhoneField"
                                 anchors.fill: parent
                                 leftPadding: 16
                                 rightPadding: 16
@@ -365,6 +419,14 @@ Rectangle {
                     && (index === 0 || root.sectionLetter(root.filteredChats[index - 1]) !== letter)
                 width: contactsList.width
 
+                function requestAvatar() {
+                    const jid = String(contactRow.modelData.jid || "")
+                    if (root.addressBookMode && jid && !contactRow.modelData.avatar_path && !root.fetchedAvatars[jid])
+                        root.avatarRequested(jid)
+                }
+                Component.onCompleted: Qt.callLater(contactRow.requestAvatar)
+                onModelDataChanged: Qt.callLater(contactRow.requestAvatar)
+
                 Label {
                     objectName: "newChatSectionLetter"
                     visible: contactRow.firstOfLetter
@@ -401,7 +463,7 @@ Rectangle {
                             title: root.displayTitle(contactRow.modelData)
                             fallbackIdentity: root.addressBookMode
                             jid: String(contactRow.modelData.jid || "")
-                            source: Theme.fileUrl(contactRow.modelData.avatar_path)
+                            source: Theme.fileUrl(root.fetchedAvatars[String(contactRow.modelData.jid || "")] || contactRow.modelData.avatar_path)
                         }
                         ColumnLayout {
                             Layout.fillWidth: true

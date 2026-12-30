@@ -43,6 +43,7 @@ Use the supplied light/dark artwork without recoloring it.
 | contact | contact-round |
 | copy | copy |
 | delete | trash |
+| dialpad | grip |
 | disappearing | timer |
 | document | file-text |
 | download | download |
