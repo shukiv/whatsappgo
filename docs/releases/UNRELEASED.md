@@ -6,7 +6,10 @@ use them; a rebuild does not replace an already running process.
 
 ## Fixed
 
-- Nothing yet.
+- On Android, the first voice message asks for the microphone. Before, the
+  app never asked, so nothing could be recorded until the microphone was
+  allowed by hand in Android's settings; refused, it now says where to allow
+  it.
 
 ## Changed
 
