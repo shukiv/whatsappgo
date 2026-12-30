@@ -1,8 +1,12 @@
 package whatsapp
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"image"
+	"image/png"
+	"os"
 	"testing"
 	"time"
 
@@ -30,8 +34,8 @@ func post(id, text string, at time.Time) *types.NewsletterMessage {
 	}
 }
 
-// A followed channel used to open onto nothing: its posts are never delivered
-// to a linked device, so until they are asked for there is nothing to show.
+// A followed channel used to open onto nothing: only posts made after linking
+// arrive unasked, so the earlier ones have to be asked for.
 func TestAFollowedChannelOpensOntoItsPosts(t *testing.T) {
 	c := newConflictClient(t)
 	jid := channelJID(t)
@@ -299,5 +303,124 @@ func TestPostingRefusesAnythingButAChannel(t *testing.T) {
 	}
 	if _, err := c.PostToChannel(context.Background(), channelJID(t).String(), "  "); err == nil {
 		t.Fatal("posted an empty update")
+	}
+}
+
+// A channel's picture is fetched by the path its listing names, kept, and
+// fetched again only when WhatsApp names a different picture.
+func TestAChannelsPictureIsKeptUntilItChanges(t *testing.T) {
+	c := newConflictClient(t)
+	c.mediaDir = t.TempDir()
+	var picture bytes.Buffer
+	if err := png.Encode(&picture, image.NewRGBA(image.Rect(0, 0, 96, 96))); err != nil {
+		t.Fatal(err)
+	}
+	var asked []string
+	c.downloadPath = func(_ context.Context, path string) ([]byte, error) {
+		asked = append(asked, path)
+		return picture.Bytes(), nil
+	}
+	jid := channelJID(t)
+	first := c.channelPicture(context.Background(), jid, types.ProfilePictureInfo{ID: "1", DirectPath: "/v/one"})
+	if first == "" {
+		t.Fatal("no picture was kept")
+	}
+	if info, err := os.Stat(first); err != nil || info.Size() == 0 {
+		t.Fatalf("the kept picture %q cannot be read: %v", first, err)
+	}
+	if again := c.channelPicture(context.Background(), jid, types.ProfilePictureInfo{ID: "1", DirectPath: "/v/one"}); again != first {
+		t.Fatalf("the same picture came back as %q, not %q", again, first)
+	}
+	if len(asked) != 1 {
+		t.Fatalf("an unchanged picture was fetched %d times", len(asked))
+	}
+	if changed := c.channelPicture(context.Background(), jid, types.ProfilePictureInfo{ID: "2", DirectPath: "/v/two"}); changed == "" || len(asked) != 2 || asked[1] != "/v/two" {
+		t.Fatalf("a new picture was not fetched: %q after %v", changed, asked)
+	}
+	// No path, or one that is not WhatsApp's, is not asked for.
+	for _, path := range []string{"", "https://example.invalid/p.jpg"} {
+		if got := c.channelPicture(context.Background(), jid, types.ProfilePictureInfo{ID: "3", DirectPath: path}); got != "" {
+			t.Fatalf("path %q gave %q", path, got)
+		}
+	}
+	if len(asked) != 2 {
+		t.Fatalf("a bad path was fetched: %v", asked)
+	}
+	// What is not a picture, or is too big to open, is not kept.
+	var huge bytes.Buffer
+	if err := png.Encode(&huge, image.NewGray(image.Rect(0, 0, 2100, 2100))); err != nil {
+		t.Fatal(err)
+	}
+	for _, data := range [][]byte{[]byte("not a picture"), huge.Bytes()} {
+		c.downloadPath = func(context.Context, string) ([]byte, error) { return data, nil }
+		if got := c.channelPicture(context.Background(), jid, types.ProfilePictureInfo{ID: "4", DirectPath: "/v/four"}); got != "" {
+			t.Fatalf("a picture of %d bytes that cannot be shown was kept as %q", len(data), got)
+		}
+	}
+}
+
+// A person's About comes from their profile, under whichever of their
+// addresses WhatsApp files the answer. Only a person is asked about.
+func TestAPersonsAboutIsRead(t *testing.T) {
+	c := newConflictClient(t)
+	var asked []types.JID
+	c.userInfo = func(_ context.Context, jids []types.JID) (map[types.JID]types.UserInfo, error) {
+		asked = append(asked, jids...)
+		filed := jids[0]
+		if filed.Server == types.HiddenUserServer {
+			filed = types.NewJID("573108863302", types.DefaultUserServer)
+		}
+		return map[types.JID]types.UserInfo{filed: {Status: "Out walking the dog"}}, nil
+	}
+	for _, address := range []string{"573108863302@s.whatsapp.net", "114916346343611:17@lid"} {
+		about, err := c.ContactAbout(context.Background(), address)
+		if err != nil || about != "Out walking the dog" {
+			t.Fatalf("%s: About %q, %v", address, about, err)
+		}
+	}
+	if asked[1].Device != 0 {
+		t.Fatalf("a device was asked about: %v", asked[1])
+	}
+	for _, address := range []string{"120363000000000000@g.us", "120363421242390117@newsletter", "status@broadcast", "nonsense"} {
+		if _, err := c.ContactAbout(context.Background(), address); err == nil {
+			t.Fatalf("%s was asked about", address)
+		}
+	}
+	if len(asked) != 2 {
+		t.Fatalf("asked about %v", asked)
+	}
+}
+
+// New chat lists the address book A to Z: saved names only, each person
+// once and under their number when it is known, never this account itself.
+func TestTheAddressBookListsSavedPeopleOnce(t *testing.T) {
+	c := newConflictClient(t)
+	ana := types.NewJID("573001111111", types.DefaultUserServer)
+	anaLID := types.NewJID("100000000000001", types.HiddenUserServer)
+	bruno := types.NewJID("200000000000002", types.HiddenUserServer)
+	stranger := types.NewJID("573002222222", types.DefaultUserServer)
+	group := types.NewJID("120363000000000000", types.GroupServer)
+	c.allContacts = func(context.Context) (map[types.JID]types.ContactInfo, error) {
+		return map[types.JID]types.ContactInfo{
+			ana:      {Found: true, FullName: "ana Ruiz"},
+			anaLID:   {Found: true, FullName: "Ana Ruiz"},
+			bruno:    {Found: true, FirstName: "Bruno"},
+			stranger: {Found: true, PushName: "Someone I never saved"},
+			group:    {Found: true, FullName: "Not a person"},
+		}, nil
+	}
+	c.lookupIdentity = func(_ context.Context, jid types.JID) types.JID {
+		if jid == anaLID {
+			return ana
+		}
+		return types.EmptyJID
+	}
+	book, err := c.AddressBook(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(book) != 2 || book[0].Name != "ana Ruiz" || book[0].JID != ana.String() || book[0].Phone != "573001111111" ||
+		book[1].Name != "Bruno" || book[1].JID != bruno.String() || book[1].Phone != "" {
+		t.Fatalf("the address book is %+v", book)
 	}
 }

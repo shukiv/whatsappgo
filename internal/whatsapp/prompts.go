@@ -40,8 +40,89 @@ func promptFromMessage(msg *waE2E.Message) (text string, prompt *model.MessagePr
 		return listMessagePrompt(msg.GetListMessage())
 	case hydratedTemplate(msg.GetTemplateMessage()) != nil:
 		return templatePrompt(hydratedTemplate(msg.GetTemplateMessage()))
+	case msg.GetTemplateMessage().GetInteractiveMessageTemplate() != nil:
+		return interactivePrompt(msg.GetTemplateMessage().GetInteractiveMessageTemplate())
 	}
 	return "", nil, false
+}
+
+// interactiveOf is the interactive message wherever one is carried: on its
+// own, or as the body of a template.
+func interactiveOf(msg *waE2E.Message) *waE2E.InteractiveMessage {
+	if v := msg.GetInteractiveMessage(); v != nil {
+		return v
+	}
+	return msg.GetTemplateMessage().GetInteractiveMessageTemplate()
+}
+
+// businessText is what a business message says when it asks nothing.
+// Businesses send announcements in the same four shapes as questions - a
+// template above all - just without buttons, and a message with no buttons is
+// not a question. Those used to come out of messageFromEvent with no kind and
+// were dropped before the store, so a message the phone and WhatsApp Web
+// showed was missing here.
+func businessText(msg *waE2E.Message) string {
+	var parts []string
+	switch {
+	case hydratedTemplate(msg.GetTemplateMessage()) != nil:
+		v := hydratedTemplate(msg.GetTemplateMessage())
+		parts = []string{v.GetHydratedTitleText(), v.GetHydratedContentText(), v.GetHydratedFooterText()}
+	case interactiveOf(msg) != nil:
+		v := interactiveOf(msg)
+		parts = []string{v.GetHeader().GetTitle(), v.GetBody().GetText(), v.GetFooter().GetText()}
+	case msg.GetButtonsMessage() != nil:
+		v := msg.GetButtonsMessage()
+		parts = []string{v.GetText(), v.GetContentText(), v.GetFooterText()}
+	case msg.GetListMessage() != nil:
+		v := msg.GetListMessage()
+		parts = []string{v.GetTitle(), v.GetDescription(), v.GetFooterText()}
+	}
+	kept := parts[:0]
+	for _, part := range parts {
+		if part = strings.TrimSpace(part); part != "" {
+			kept = append(kept, part)
+		}
+	}
+	return strings.Join(kept, "\n")
+}
+
+// mediaHeader is the part of a business message that can carry a picture, a
+// video or a document above its text.
+type mediaHeader interface {
+	GetImageMessage() *waE2E.ImageMessage
+	GetVideoMessage() *waE2E.VideoMessage
+	GetDocumentMessage() *waE2E.DocumentMessage
+}
+
+// liftHeaderMedia copies the attachment in a business message's header up to
+// where every other attachment lives. Nothing read the header, so a template
+// with a picture above it - a shop's opening hours, say - arrived without the
+// picture. It is copied rather than moved, so the question reader still finds
+// the shape it knows, and the message is changed in place, so the stored
+// payload, the thumbnail and later downloads all see the attachment too.
+func liftHeaderMedia(msg *waE2E.Message) {
+	if msg == nil || downloadableFromMessage(msg) != nil {
+		return
+	}
+	var header mediaHeader
+	switch {
+	case hydratedTemplate(msg.GetTemplateMessage()) != nil:
+		header = hydratedTemplate(msg.GetTemplateMessage())
+	case interactiveOf(msg).GetHeader() != nil:
+		header = interactiveOf(msg).GetHeader()
+	case msg.GetButtonsMessage() != nil:
+		header = msg.GetButtonsMessage()
+	default:
+		return
+	}
+	switch {
+	case header.GetImageMessage() != nil:
+		msg.ImageMessage = header.GetImageMessage()
+	case header.GetVideoMessage() != nil:
+		msg.VideoMessage = header.GetVideoMessage()
+	case header.GetDocumentMessage() != nil:
+		msg.DocumentMessage = header.GetDocumentMessage()
+	}
 }
 
 // hydratedTemplate finds the filled-in template wherever this one carries it.

@@ -24,6 +24,7 @@ ItemDelegate {
             Layout.leftMargin: 12
             diameter: 48
             title: root.member.name || ""
+            jid: String(root.member.jid || "")
             source: Theme.fileUrl(root.member.avatar_path || "")
             fallbackIdentity: !root.member.avatar_path
         }

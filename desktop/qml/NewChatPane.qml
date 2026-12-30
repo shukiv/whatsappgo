@@ -7,21 +7,32 @@ Rectangle {
     id: root
 
     property var chats: []
+    // The phone's address book, A to Z. Until it arrives, or with a daemon
+    // that cannot read it, the chats are offered instead.
+    property var contacts: []
+    property string ownJid: ""
+    readonly property bool addressBookMode: contacts.length > 0
+    readonly property string ownNumber: {
+        const user = String(root.ownJid || "").split(/[:@]/)[0]
+        return user ? "+" + user : ""
+    }
     signal closeRequested()
     signal chatSelected(string jid, string title)
     signal phoneRequested(string phone)
     signal groupRequested()
+    signal joinRequested()
     signal communityRequested()
     signal unavailableRequested(string feature)
 
     readonly property var filteredChats: {
+        const source = root.addressBookMode ? root.contacts : root.chats
         const needle = searchField.text.trim().toLowerCase()
         if (!needle)
-            return root.chats
+            return source
         const result = []
-        for (let i = 0; i < root.chats.length; ++i) {
-            const chat = root.chats[i]
-            const haystack = (String(chat.title || "") + " " + String(chat.jid || "")).toLowerCase()
+        for (let i = 0; i < source.length; ++i) {
+            const chat = source[i]
+            const haystack = [chat.name, chat.title, chat.phone, chat.jid].map(part => String(part || "")).join(" ").toLowerCase()
             if (haystack.indexOf(needle) >= 0)
                 result.push(chat)
         }
@@ -29,6 +40,8 @@ Rectangle {
     }
 
     function displayTitle(chat) {
+        if (chat.name)
+            return String(chat.name)
         const jid = String(chat.jid || "")
         const local = jid.indexOf("@") >= 0 ? jid.slice(0, jid.indexOf("@")) : jid
         const title = String(chat.title || "")
@@ -37,6 +50,19 @@ Rectangle {
         if (jid.endsWith("@s.whatsapp.net"))
             return "+" + local
         return jid.endsWith("@g.us") ? qsTr("Group") : qsTr("Contact · %1").arg(local.slice(-4))
+    }
+
+    // The first letter a contact is filed under; "#" for a digit or a sign.
+    function sectionLetter(chat) {
+        const first = Array.from(String(chat && chat.name || "").trim())[0] || ""
+        const upper = first.toUpperCase()
+        return upper !== first.toLowerCase() ? upper : "#"
+    }
+
+    // Web focuses the search as the pane opens and starts it empty.
+    onVisibleChanged: if (visible) {
+        searchField.text = ""
+        searchField.forceActiveFocus()
     }
 
     color: Theme.surface
@@ -76,7 +102,7 @@ Rectangle {
                     Layout.fillWidth: true
                     text: qsTr("New chat")
                     color: Theme.text
-                    font.pixelSize: 21
+                    font.pixelSize: 16
                     font.weight: Font.Medium
                 }
             }
@@ -118,10 +144,11 @@ Rectangle {
 
                 TextField {
                     id: searchField
+                    objectName: "newChatSearchField"
                     anchors.fill: parent
                     leftPadding: 48
                     rightPadding: 14
-                    placeholderText: qsTr("Search name or number")
+                    placeholderText: qsTr("Search name, number or username")
                     color: Theme.text
                     font.pixelSize: 14
                     Accessible.name: qsTr("Search contacts")
@@ -133,6 +160,7 @@ Rectangle {
 
         ListView {
             id: contactsList
+            objectName: "newChatContactList"
             Layout.fillWidth: true
             Layout.fillHeight: true
             model: root.filteredChats
@@ -148,14 +176,15 @@ Rectangle {
                     model: [
                         { title: qsTr("New group"), icon: "group-add.svg", action: "group" },
                         { title: qsTr("New contact"), icon: "user-add.svg", action: "contact" },
-                        { title: qsTr("New community"), icon: "communities.svg", action: "community" }
+                        { title: qsTr("New community"), icon: "communities.svg", action: "community" },
+                        { title: qsTr("Join group with link"), icon: "link.svg", action: "join" }
                     ]
 
                     ItemDelegate {
                         required property var modelData
                         objectName: "newChatAction_" + modelData.action
                         width: contactsList.width
-                        height: 72
+                        height: 64
                         leftPadding: 16
                         rightPadding: 16
                         hoverEnabled: true
@@ -164,17 +193,18 @@ Rectangle {
                             border.width: parent.activeFocus ? 2 : 0
                             border.color: Theme.primary
                         }
+                        // Web: a 49 px green circle, its text at x+87.
                         contentItem: RowLayout {
-                            spacing: 16
+                            spacing: 22
                             Rectangle {
-                                Layout.preferredWidth: 48
-                                Layout.preferredHeight: 48
-                                radius: 24
+                                Layout.preferredWidth: 49
+                                Layout.preferredHeight: 49
+                                radius: width / 2
                                 color: Theme.primary
                                 TintedIcon {
                                     anchors.centerIn: parent
-                                    width: 24
-                                    height: 24
+                                    width: 29
+                                    height: 29
                                     source: modelData.icon
                                     tint: Theme.primaryText
                                 }
@@ -193,6 +223,8 @@ Rectangle {
                                 phoneField.forceActiveFocus()
                             } else if (modelData.action === "group") {
                                 root.groupRequested()
+                            } else if (modelData.action === "join") {
+                                root.joinRequested()
                             } else if (modelData.action === "community") {
                                 forceActiveFocus(Qt.MouseFocusReason)
                                 root.communityRequested()
@@ -258,9 +290,63 @@ Rectangle {
                     }
                 }
 
+                ItemDelegate {
+                    id: selfRow
+                    objectName: "newChatSelfRow"
+                    readonly property string title: qsTr("%1 (You)").arg(root.ownNumber)
+                    width: contactsList.width
+                    height: visible ? 72 : 0
+                    visible: root.addressBookMode && root.ownNumber !== ""
+                        && (!searchField.text.trim() || title.toLowerCase().indexOf(searchField.text.trim().toLowerCase()) >= 0)
+                    leftPadding: 16
+                    rightPadding: 16
+                    hoverEnabled: true
+                    background: Rectangle {
+                        color: parent.down ? Theme.pressedRow : parent.hovered || parent.activeFocus ? Theme.hoverRow : Theme.surface
+                        border.width: parent.activeFocus ? 2 : 0
+                        border.color: Theme.primary
+                    }
+                    contentItem: RowLayout {
+                        spacing: 22
+                        Avatar {
+                            Layout.preferredWidth: 49
+                            Layout.preferredHeight: 49
+                            diameter: 49
+                            title: selfRow.title
+                            jid: root.ownJid
+                            fallbackIdentity: true
+                        }
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            spacing: 2
+                            Label {
+                                Layout.fillWidth: true
+                                horizontalAlignment: Text.AlignLeft
+                                text: selfRow.title
+                                textFormat: Text.PlainText
+                                color: Theme.text
+                                font.pixelSize: 16
+                                elide: Text.ElideRight
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                horizontalAlignment: Text.AlignLeft
+                                text: qsTr("Message yourself")
+                                color: Theme.textMuted
+                                font.pixelSize: 14
+                                elide: Text.ElideRight
+                            }
+                        }
+                    }
+                    Accessible.name: title
+                    onClicked: root.chatSelected(String(root.ownJid).replace(/:\d+@/, "@"), title)
+                }
+
                 Label {
+                    visible: !root.addressBookMode
                     width: parent.width - 32
-                    height: 42
+                    height: visible ? 42 : 0
                     leftPadding: 16
                     text: qsTr("Contacts and recent chats")
                     color: Theme.textMuted
@@ -269,50 +355,87 @@ Rectangle {
                 }
             }
 
-            delegate: ItemDelegate {
+            delegate: Column {
+                id: contactRow
                 required property var modelData
+                required property int index
+                readonly property string letter: root.addressBookMode ? root.sectionLetter(modelData) : ""
+                // A letter heads the first contact filed under it.
+                readonly property bool firstOfLetter: letter !== ""
+                    && (index === 0 || root.sectionLetter(root.filteredChats[index - 1]) !== letter)
                 width: contactsList.width
-                height: 80
-                leftPadding: 16
-                rightPadding: 16
-                hoverEnabled: true
-                background: Rectangle {
-                    color: parent.down ? Theme.pressedRow : parent.hovered || parent.activeFocus ? Theme.hoverRow : Theme.surface
-                    border.width: parent.activeFocus ? 2 : 0
-                    border.color: Theme.primary
+
+                Label {
+                    objectName: "newChatSectionLetter"
+                    visible: contactRow.firstOfLetter
+                    width: parent.width
+                    height: visible ? 72 : 0
+                    leftPadding: 30
+                    text: contactRow.letter
+                    textFormat: Text.PlainText
+                    color: Theme.textMuted
+                    font.pixelSize: 14
+                    verticalAlignment: Text.AlignVCenter
                 }
-                contentItem: RowLayout {
-                    spacing: 14
-                    Avatar {
-                        Layout.preferredWidth: 52
-                        Layout.preferredHeight: 52
-                        diameter: 52
-                        title: root.displayTitle(modelData)
-                        source: Theme.fileUrl(modelData.avatar_path)
+
+                ItemDelegate {
+                    objectName: "newChatContactRow"
+                    width: parent.width
+                    height: 72
+                    leftPadding: 16
+                    rightPadding: 16
+                    hoverEnabled: true
+                    background: Rectangle {
+                        color: parent.down ? Theme.pressedRow : parent.hovered || parent.activeFocus ? Theme.hoverRow : Theme.surface
+                        border.width: parent.activeFocus ? 2 : 0
+                        border.color: Theme.primary
                     }
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        Layout.minimumWidth: 0
-                        spacing: 3
-                        Label {
-                            Layout.fillWidth: true
-                            text: root.displayTitle(modelData)
-                            color: Theme.text
-                            font.pixelSize: 16
-                            font.weight: Font.Medium
-                            elide: Text.ElideRight
+                    contentItem: RowLayout {
+                        spacing: 22
+                        // Web: the photo, or the default avatar with the
+                        // person icon, never a letter.
+                        Avatar {
+                            Layout.preferredWidth: 49
+                            Layout.preferredHeight: 49
+                            diameter: 49
+                            title: root.displayTitle(contactRow.modelData)
+                            fallbackIdentity: root.addressBookMode
+                            jid: String(contactRow.modelData.jid || "")
+                            source: Theme.fileUrl(contactRow.modelData.avatar_path)
                         }
-                        Label {
+                        ColumnLayout {
                             Layout.fillWidth: true
-                            text: modelData.is_group ? qsTr("Group") : (modelData.last_message || qsTr("WhatsApp contact"))
-                            color: Theme.textMuted
-                            font.pixelSize: 13
-                            elide: Text.ElideRight
+                            Layout.minimumWidth: 0
+                            spacing: 2
+                            // Left to right like the row, whatever the script.
+                            Label {
+                                objectName: "newChatContactName"
+                                Layout.fillWidth: true
+                                horizontalAlignment: Text.AlignLeft
+                                text: root.displayTitle(contactRow.modelData)
+                                textFormat: Text.PlainText
+                                color: Theme.text
+                                font.pixelSize: 16
+                                elide: Text.ElideRight
+                            }
+                            // Web shows the About here; reading it is a
+                            // request per person, so the address book shows
+                            // the name alone.
+                            Label {
+                                visible: !root.addressBookMode
+                                Layout.fillWidth: true
+                                horizontalAlignment: Text.AlignLeft
+                                text: contactRow.modelData.is_group ? qsTr("Group") : (contactRow.modelData.last_message || qsTr("WhatsApp contact"))
+                                textFormat: Text.PlainText
+                                color: Theme.textMuted
+                                font.pixelSize: 14
+                                elide: Text.ElideRight
+                            }
                         }
                     }
+                    Accessible.name: root.displayTitle(contactRow.modelData)
+                    onClicked: root.chatSelected(contactRow.modelData.jid, root.displayTitle(contactRow.modelData))
                 }
-                Accessible.name: root.displayTitle(modelData)
-                onClicked: root.chatSelected(modelData.jid, root.displayTitle(modelData))
             }
 
             Label {

@@ -155,6 +155,41 @@ func (c *Client) SetAbout(ctx context.Context, text string) error {
 	return nil
 }
 
+// ContactAbout answers with the About text a person shows on their profile:
+// empty when they have none, or keep it from this account.
+func (c *Client) ContactAbout(ctx context.Context, jidString string) (string, error) {
+	jid, err := types.ParseJID(strings.TrimSpace(jidString))
+	if err != nil {
+		return "", err
+	}
+	if jid.Server != types.DefaultUserServer && jid.Server != types.HiddenUserServer {
+		return "", errors.New("only a person has an About")
+	}
+	jid = jid.ToNonAD()
+	lookup := c.userInfo
+	if lookup == nil {
+		if c.wa == nil || !c.wa.IsConnected() {
+			return "", errors.New("not connected")
+		}
+		lookup = c.wa.GetUserInfo
+	}
+	info, err := lookup(ctx, []types.JID{jid})
+	if err != nil {
+		return "", err
+	}
+	if user, found := info[jid]; found {
+		return user.Status, nil
+	}
+	// One person was asked about; an answer filed under their other address
+	// is still theirs.
+	if len(info) == 1 {
+		for _, user := range info {
+			return user.Status, nil
+		}
+	}
+	return "", nil
+}
+
 func (c *Client) OwnProfile(ctx context.Context) (model.OwnProfile, error) {
 	if c.wa == nil || !c.wa.IsConnected() {
 		return model.OwnProfile{}, errors.New("not connected")

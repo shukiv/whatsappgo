@@ -69,6 +69,13 @@
 #include <unistd.h>
 #endif
 
+#ifdef Q_OS_ANDROID
+#include <QInputMethod>
+#include <QJniObject>
+#include <sys/system_properties.h>
+#include <QtCore/qcoreapplication_platform.h>
+#endif
+
 // QtTest's wheel helper enters through this QtGui window-system seam. Calling
 // it here keeps the production target free of a QtTest dependency while the
 // embedded headless regression still receives a genuine spontaneous event.
@@ -133,6 +140,189 @@ void installResizeRepaintGuard(QQuickWindow *window)
     });
 }
 
+// Closes the topmost open modal popup that closes on Escape, as Back would
+// close it if it had the focus. Popups are found by class name: Qt Quick
+// Controls' C++ types are private.
+bool closeTopModalPopup(QObject *root)
+{
+    constexpr int closeOnEscape = 0x10; // QQuickPopup::CloseOnEscape
+    QObject *top = nullptr;
+    qreal topZ = 0;
+    for (auto *object : root->findChildren<QObject *>()) {
+        if (!object->inherits("QQuickPopup") || !object->property("visible").toBool()
+            || !object->property("modal").toBool()
+            || !(object->property("closePolicy").toInt() & closeOnEscape))
+            continue;
+        const auto z = object->property("z").toReal();
+        if (top == nullptr || z >= topZ) {
+            top = object;
+            topZ = z;
+        }
+    }
+    return top != nullptr && QMetaObject::invokeMethod(top, "close");
+}
+
+#ifdef Q_OS_ANDROID
+// Qt 6.9 closes the window when nothing handles Android's Back, and closing
+// the last window quits the app, daemon and all. An Android app goes to the
+// background instead and comes back where it was, as Qt does from 6.12. Main.qml
+// handles Back while there is somewhere to go back to inside the app.
+//
+// The keyboard takes the Back press that hides it, so Qt sees only the
+// release, finds it unhandled and closes the window: Back while typing left
+// the app. A close while the keyboard is up, or just after it went down, is
+// that release, and is dropped.
+class AndroidCloseToBackground : public QObject
+{
+public:
+    explicit AndroidCloseToBackground(QObject *parent)
+        : QObject(parent)
+    {
+        sinceKeyboardHidden.start();
+        connect(QGuiApplication::inputMethod(), &QInputMethod::visibleChanged, this, [this] {
+            if (!QGuiApplication::inputMethod()->isVisible())
+                sinceKeyboardHidden.restart();
+        });
+    }
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override
+    {
+        if (event->type() != QEvent::Close)
+            return QObject::eventFilter(watched, event);
+        event->ignore();
+        if (QGuiApplication::inputMethod()->isVisible() || sinceKeyboardHidden.elapsed() < 600)
+            return true;
+        // A dialog without the focus does not see Back, which then arrives here.
+        // Leaving the app with it open kept it waiting for the next launch.
+        if (closeTopModalPopup(watched))
+            return true;
+        QNativeInterface::QAndroidApplication::runOnAndroidMainThread([] {
+            QJniObject activity = QNativeInterface::QAndroidApplication::context();
+            activity.callMethod<jboolean>("moveTaskToBack", "(Z)Z", jboolean(true));
+            return QVariant();
+        });
+        return true;
+    }
+
+private:
+    QElapsedTimer sinceKeyboardHidden;
+};
+
+// Qt 6.9 shows the keyboard by asking Android for control of the keyboard's
+// animation, then asking for the keyboard, and does nothing with the control
+// once it arrives (QtInputDelegate.showKeyboard). When the control lands after
+// the keyboard started to come up, the keyboard counts as shown but is held
+// below the screen: on a Pixel the bottom of the window went black and nothing
+// could be typed. Asking again cancels that control, and Android brings the
+// keyboard up itself.
+void reshowAndroidKeyboard()
+{
+    // shortcut: WindowInsetsController is API 30+; Android 9 and 10 keep Qt's behaviour.
+    if (QNativeInterface::QAndroidApplication::sdkVersion() < 30)
+        return;
+    QObject::connect(QGuiApplication::inputMethod(), &QInputMethod::visibleChanged, qApp, [] {
+        if (!QGuiApplication::inputMethod()->isVisible())
+            return;
+        QTimer::singleShot(250, qApp, [] {
+            if (!QGuiApplication::inputMethod()->isVisible())
+                return;
+            qInfo("Asking Android again to show the keyboard");
+            QNativeInterface::QAndroidApplication::runOnAndroidMainThread([] {
+                QJniObject activity = QNativeInterface::QAndroidApplication::context();
+                QJniObject controller = activity.callObjectMethod("getWindow", "()Landroid/view/Window;")
+                    .callObjectMethod("getInsetsController", "()Landroid/view/WindowInsetsController;");
+                const jint ime = QJniObject::callStaticMethod<jint>("android/view/WindowInsets$Type", "ime", "()I");
+                if (controller.isValid())
+                    controller.callMethod<void>("show", "(I)V", ime);
+                return QVariant();
+            });
+        });
+    });
+}
+
+// Android draws the status and navigation bar icons white unless told the
+// bars are light. With the app's light theme behind them they were white on
+// white. The icons follow the app's theme, not the phone's.
+void followThemeWithSystemBars(QQuickWindow *window)
+{
+    // shortcut: WindowInsetsController is API 30+; Android 9 and 10 keep the phone's icons.
+    if (QNativeInterface::QAndroidApplication::sdkVersion() < 30)
+        return;
+    auto *dark = new QQmlExpression(qmlContext(window), window, QStringLiteral("Theme.dark"), window);
+    dark->setNotifyOnValueChanged(true);
+    const auto apply = [dark] {
+        const bool light = !dark->evaluate().toBool();
+        QNativeInterface::QAndroidApplication::runOnAndroidMainThread([light] {
+            constexpr jint lightStatusBars = 8;      // APPEARANCE_LIGHT_STATUS_BARS
+            constexpr jint lightNavigationBars = 16; // APPEARANCE_LIGHT_NAVIGATION_BARS
+            constexpr jint both = lightStatusBars | lightNavigationBars;
+            QJniObject activity = QNativeInterface::QAndroidApplication::context();
+            QJniObject controller = activity.callObjectMethod("getWindow", "()Landroid/view/Window;")
+                .callObjectMethod("getInsetsController", "()Landroid/view/WindowInsetsController;");
+            if (controller.isValid())
+                controller.callMethod<void>("setSystemBarsAppearance", "(II)V", light ? both : 0, both);
+            return QVariant();
+        });
+    };
+    QObject::connect(dark, &QQmlExpression::valueChanged, window, apply);
+    // Qt sets the status bar icons itself when the phone's theme changes.
+    QObject::connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, window, apply);
+    apply();
+}
+
+extern "C" void WhatsAppGoSetNotificationHandler(void *handler);
+
+// The daemon's notifications, posted as Android's (Notifications.java). It is
+// called on one of the daemon's threads, mostly while the app is in the
+// background and Qt's event loop is stopped, so it goes straight to Java.
+static void postAndroidNotification(const char *chat, const char *title, const char *body, const char *icon,
+                                    int silent)
+{
+    const QJniObject context = QNativeInterface::QAndroidApplication::context();
+    QJniObject::callStaticMethod<void>(
+        "org/whatsappgo/app/Notifications", "post",
+        "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Z)V",
+        context.object(), QJniObject::fromString(QString::fromUtf8(chat)).object<jstring>(),
+        QJniObject::fromString(QString::fromUtf8(title)).object<jstring>(),
+        QJniObject::fromString(QString::fromUtf8(body)).object<jstring>(),
+        QJniObject::fromString(QString::fromUtf8(icon)).object<jstring>(), jboolean(silent != 0));
+}
+
+// The chat a tapped notification opened the app for, once; otherwise empty.
+static QString takeNotifiedChat()
+{
+    const QJniObject context = QNativeInterface::QAndroidApplication::context();
+    return QJniObject::callStaticObjectMethod("org/whatsappgo/app/Notifications", "takeChat",
+                                              "(Landroid/content/Context;)Ljava/lang/String;", context.object())
+        .toString();
+}
+#endif
+
+
+// Java's date pattern letters (ICU's) in Qt's. They agree on d, M and quoted
+// text; a lone y is the full year in Java but not a Qt field, and L is a
+// stand-alone month. Anything without a day, month and year is refused.
+QString qtDateFormatFromJava(const QString &pattern)
+{
+    static const QRegularExpression loneYear(QStringLiteral("(?<!y)y(?!y)"));
+    auto format = pattern;
+    format.replace(QLatin1Char('L'), QLatin1Char('M'));
+    format.replace(loneYear, QStringLiteral("yyyy"));
+    if (!format.contains(QLatin1Char('d')) || !format.contains(QLatin1Char('M')) || !format.contains(QLatin1Char('y')))
+        return {};
+    return format;
+}
+
+// Hands the phone's date pattern to RowTime. False when either is missing.
+bool applyShortDateFormat(QQmlEngine &engine, const QString &javaPattern)
+{
+    const auto format = qtDateFormatFromJava(javaPattern);
+    auto *rowTime = engine.singletonInstance<QObject *>(QStringLiteral("org.whatsappgo"), QStringLiteral("RowTime"));
+    if (format.isEmpty() || rowTime == nullptr)
+        return false;
+    return rowTime->setProperty("shortDateFormat", format);
+}
 
 // A Qt Quick Controls style is a QML module. Naming one that is not installed
 // does not fall back to anything: the style's own imports fail and the
@@ -262,6 +452,13 @@ static int runTerminalClient(int argc, char *argv[])
 
 int main(int argc, char *argv[])
 {
+#ifdef Q_OS_ANDROID
+    // Qt passes the "applicationArguments" extra of the intent that started
+    // the app as arguments, and any other app can start it with one. None of
+    // the options below is for a phone, and some remove an account or run a
+    // test, so none is read.
+    argc = qMin(argc, 1);
+#endif
 #ifdef Q_OS_UNIX
     for (int at = 1; at < argc; ++at) {
         if (qstrcmp(argv[at], "--tui") == 0)
@@ -280,14 +477,74 @@ int main(int argc, char *argv[])
     // avoids fragile GLX/EGL setup on hybrid-GPU Linux systems and does not
     // create a persistent GPU context. Set QT_QUICK_BACKEND=rhi to opt back
     // into the hardware renderer on systems with a working graphics stack.
+    //
+    // Not on Android: there a software window still reaches the screen through
+    // a GLES context, made for a raster surface, which phone and emulator
+    // drivers refuse (EGL_BAD_MATCH, "Failed to create QRhi for
+    // QBackingStoreRhiSupport"), so the window stayed blank.
+#ifndef Q_OS_ANDROID
     if (qEnvironmentVariableIsEmpty("QT_QUICK_BACKEND"))
         qputenv("QT_QUICK_BACKEND", QByteArrayLiteral("software"));
+#else
+    // Qt's threaded render loop kept drawing into a surface Android had taken
+    // away when the app went to the background: on a Pixel, about 150 errors
+    // ("A surface is no longer available", "BufferQueue has been abandoned",
+    // "eglSwapBuffers failed: 300d") each time. The basic loop draws on the
+    // main thread, which handles the surface going away before it draws again.
+    if (qEnvironmentVariableIsEmpty("QSG_RENDER_LOOP"))
+        qputenv("QSG_RENDER_LOOP", QByteArrayLiteral("basic"));
+    // Rendering is chased on phones we cannot run here. Only adb can set a
+    // debug. property, so this is for whoever holds the phone:
+    //   adb shell setprop debug.whatsappgo.render vulkan,nodf,threaded,info
+    // vulkan: Qt Quick on Vulkan instead of OpenGL ES; nodf: glyphs drawn as
+    // bitmaps, not distance fields; threaded: Qt's threaded render loop;
+    // info: the scene graph and RHI log to logcat.
+    {
+        char value[PROP_VALUE_MAX] = {};
+        const auto options = QByteArray(value, __system_property_get("debug.whatsappgo.render", value)).split(',');
+        if (options.contains("vulkan"))
+            qputenv("QSG_RHI_BACKEND", QByteArrayLiteral("vulkan"));
+        if (options.contains("nodf"))
+            qputenv("QML_DISABLE_DISTANCE_FIELD", QByteArrayLiteral("1"));
+        if (options.contains("threaded"))
+            qputenv("QSG_RENDER_LOOP", QByteArrayLiteral("threaded"));
+        if (options.contains("info")) {
+            qputenv("QSG_INFO", QByteArrayLiteral("1"));
+            qputenv("QT_LOGGING_RULES", QByteArrayLiteral("qt.scenegraph.*=true;qt.rhi.*=true"));
+        }
+        // rows: each chat row logs how its parts were laid out (see
+        // ChatListDelegate.qml); lengths and kinds only, no names or text.
+        if (options.contains("rows"))
+            qputenv("WHATSAPPGO_DEBUG_ROWS", QByteArrayLiteral("1"));
+    }
+#endif
 
     QApplication app(argc, argv);
     QApplication::setOrganizationName(QStringLiteral("WhatsAppGo"));
     QApplication::setOrganizationDomain(QStringLiteral("whatsappgo.org"));
     QApplication::setApplicationName(QStringLiteral("WhatsAppGo"));
     QApplication::setDesktopFileName(QStringLiteral("org.whatsappgo.Desktop"));
+#ifdef Q_OS_ANDROID
+    // Android has no XDG directories, and the window and the daemon find every
+    // account's files through these variables, so they name the app's own
+    // storage. RpcClient hands the same ones to the daemon library.
+    {
+        const QDir files(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation));
+        const std::pair<const char *, QString> directories[] = {
+            {"XDG_DATA_HOME", files.filePath(QStringLiteral("data"))},
+            {"XDG_CONFIG_HOME", files.filePath(QStringLiteral("config"))},
+            {"XDG_RUNTIME_DIR", files.filePath(QStringLiteral("run"))},
+            {"XDG_CACHE_HOME", QStandardPaths::writableLocation(QStandardPaths::CacheLocation)},
+        };
+        for (const auto &[name, path] : directories) {
+            QDir().mkpath(path);
+            qputenv(name, QFile::encodeName(path));
+        }
+        // The socket's access control rests on its directory being private.
+        QFile::setPermissions(files.filePath(QStringLiteral("run")),
+                              QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+    }
+#endif
 #ifndef Q_OS_LINUX
     // On Linux QSettings already writes an INI file under XDG_CONFIG_HOME,
     // beside everything else the application keeps per account. Windows stores
@@ -337,6 +594,20 @@ int main(int argc, char *argv[])
         // against, and every other bundled family is only a script fallback.
         bundledFamilies.removeAll(QStringLiteral("Roboto"));
         bundledFamilies.prepend(QStringLiteral("Roboto"));
+#if defined(Q_OS_LINUX)
+        // Android and Linux bundle this face (see fonts/README.md). Android's
+        // own emoji font is an sbix bitmap font that Qt lays out with a line
+        // several hundred pixels tall, which pushed a chat row's text out of
+        // the row; a Linux machine may have no emoji font at all, and then
+        // every emoji was a box. Registering ours as the emoji font makes
+        // every emoji draw from it. It is not a text face - it has digits for
+        // keycaps - so it stays out of the list below on every Qt.
+        if (bundledFamilies.removeAll(QStringLiteral("WhatsAppGo Emoji")) > 0) {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+            QFontDatabase::addApplicationEmojiFontFamily(QStringLiteral("WhatsAppGo Emoji"));
+#endif
+        }
+#endif
 
         QFont interfaceFont = QGuiApplication::font();
         interfaceFont.setFamilies(bundledFamilies + QStringList{
@@ -352,6 +623,15 @@ int main(int argc, char *argv[])
         interfaceFont.setPixelSize(14);
         QGuiApplication::setFont(interfaceFont);
     }
+#ifdef Q_OS_ANDROID
+    // Qt for Android keeps its own 800 ms for a press and hold, twice
+    // Android's, so the long press that opens a chat row's menu in other apps
+    // opened the chat here. The phone's own timeout, accessibility setting
+    // included, is asked for instead.
+    if (const jint hold = QJniObject::callStaticMethod<jint>("android/view/ViewConfiguration", "getLongPressTimeout");
+        hold >= 100 && hold <= 3000)
+        QGuiApplication::styleHints()->setMousePressAndHoldInterval(hold);
+#endif
     // org.kde.desktop draws Qt Quick Controls with the platform's own widget
     // theme, which is what makes the application look native on a Linux
     // desktop; it does not require running the Plasma shell. It ships with
@@ -843,7 +1123,8 @@ int main(int argc, char *argv[])
     int channelMessageSends = 0;
     int channelTypingReports = 0;
     if (searchResultsTest || composerDraftTest || messageScrollTest || bugReportTest
-            || channelPostsTest || channelRowTest || archivedListTest || videoDownloadTest || narrowLayoutTest) {
+            || channelPostsTest || channelRowTest || archivedListTest || videoDownloadTest || narrowLayoutTest
+            || menuPlacementTest) {
         const auto stubPath = RpcClient::socketPathForProfile(initialProfile);
 #ifndef Q_OS_WIN
         QDir().mkpath(QFileInfo(stubPath).absolutePath());
@@ -875,6 +1156,10 @@ int main(int argc, char *argv[])
                             {QStringLiteral("description"), QStringLiteral("\u05D1\u05E8\u05D5\u05DB\u05D9\u05DD \u05D4\u05D1\u05D0\u05D9\u05DD \u05DC\u05E2\u05E8\u05D5\u05E5 \u05D7\u05D5\u05D1\u05D1\u05D9 \u05D4\u05D8\u05DB\u05E0\u05D5\u05DC\u05D5\u05D2\u05D9\u05D4 \u05D4\u05D2\u05D3\u05D5\u05DC \u05D1\u05D9\u05E9\u05E8\u05D0\u05DC \u05E2\u05DD \u05DB\u05DC \u05D4\u05D7\u05D3\u05E9\u05D5\u05EA")},
                             {QStringLiteral("subscriber_count"), 1200},
                             {QStringLiteral("muted"), false},
+                            // Its newest post, as long as the description.
+                            {QStringLiteral("last_message_preview"), QStringLiteral("\u05D4\u05D7\u05D3\u05E9\u05D5\u05EA \u05E9\u05DC \u05D4\u05E9\u05D1\u05D5\u05E2 \u05D1\u05E2\u05D5\u05DC\u05DD \u05D4\u05D8\u05DB\u05E0\u05D5\u05DC\u05D5\u05D2\u05D9\u05D4 \u05D5\u05D4\u05DE\u05D7\u05E9\u05D1\u05D9\u05DD \u05D4\u05E0\u05D9\u05D9\u05D3\u05D9\u05DD")},
+                            {QStringLiteral("last_message_at"), QDateTime::currentMSecsSinceEpoch()},
+                            {QStringLiteral("unread_count"), 3},
                         };
                         const QJsonObject response{{QStringLiteral("version"), 1},
                                                    {QStringLiteral("id"), request.value(QStringLiteral("id"))},
@@ -885,6 +1170,22 @@ int main(int argc, char *argv[])
                     if (request.value(QStringLiteral("method")).toString() == QStringLiteral("status.get")) {
                         result = QJsonObject{{QStringLiteral("logged_in"), true},
                                              {QStringLiteral("state"), QStringLiteral("connected")}};
+                    }
+                    if (narrowLayoutTest && method == QStringLiteral("contact.about"))
+                        result = QJsonObject{{QStringLiteral("about"), QStringLiteral("Out walking the dog")}};
+                    if (narrowLayoutTest && method == QStringLiteral("status.get"))
+                        result = QJsonObject{{QStringLiteral("logged_in"), true},
+                                             {QStringLiteral("state"), QStringLiteral("connected")},
+                                             {QStringLiteral("user_jid"), QStringLiteral("15550000099:3@s.whatsapp.net")}};
+                    // The address book, A to Z as the daemon sends it.
+                    if (narrowLayoutTest && method == QStringLiteral("contacts.all")) {
+                        QJsonArray contacts;
+                        for (const auto &[jid, name] : {std::pair{"15550000001", "Alice"}, std::pair{"15550000003", "Bob"},
+                                                        std::pair{"15550000004", "Bruno"}})
+                            contacts.append(QJsonObject{{QStringLiteral("jid"), QString::fromLatin1(jid) + QStringLiteral("@s.whatsapp.net")},
+                                                        {QStringLiteral("name"), QString::fromLatin1(name)},
+                                                        {QStringLiteral("phone"), QString::fromLatin1(jid)}});
+                        result = contacts;
                     }
                     // Two chats, one named far wider than a phone, and a
                     // conversation with a message long enough to be cut short
@@ -903,6 +1204,14 @@ int main(int argc, char *argv[])
                                                      {QStringLiteral("is_group"), true},
                                                      {QStringLiteral("last_message_preview"), QStringLiteral("Who is bringing the long folding table")},
                                                      {QStringLiteral("last_message_at"), 1789999990000LL}});
+                            // Someone the phone has not saved, as the daemon
+                            // describes them.
+                            chats.append(QJsonObject{{QStringLiteral("jid"), QStringLiteral("201850896818405@lid")},
+                                                     {QStringLiteral("title"), QStringLiteral("MADASEAL")},
+                                                     {QStringLiteral("unsaved_number"), QStringLiteral("+57 310 8863302")},
+                                                     {QStringLiteral("push_name"), QStringLiteral("MADASEAL")},
+                                                     {QStringLiteral("last_message_preview"), QStringLiteral("Buenos días")},
+                                                     {QStringLiteral("last_message_at"), 1789999980000LL}});
                         }
                         result = chats;
                     }
@@ -1021,7 +1330,16 @@ int main(int argc, char *argv[])
         });
     }
 
-    RpcClient backend(initialProfile, parser.value(chatOption));
+#ifdef Q_OS_ANDROID
+    // Registered before any daemon starts, so none of its notifications is
+    // left to a window that cannot show them. A tap on one may be what
+    // started the app.
+    WhatsAppGoSetNotificationHandler(reinterpret_cast<void *>(&postAndroidNotification));
+    const auto startChat = takeNotifiedChat();
+#else
+    const auto startChat = parser.value(chatOption);
+#endif
+    RpcClient backend(initialProfile, startChat);
     // Destroyed immediately after the engine, which is the only moment the rows
     // the chat list leaves behind can be got rid of safely.
     //
@@ -1062,6 +1380,7 @@ int main(int argc, char *argv[])
     QQmlApplicationEngine engine;
     engine.addImageProvider(QStringLiteral("lucide"), new LucideProvider);
     engine.rootContext()->setContextProperty(QStringLiteral("backend"), &backend);
+    engine.rootContext()->setContextProperty(QStringLiteral("debugRows"), qEnvironmentVariableIsSet("WHATSAPPGO_DEBUG_ROWS"));
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app,
                      [] { QCoreApplication::exit(EXIT_FAILURE); }, Qt::QueuedConnection);
     engine.loadFromModule(QStringLiteral("org.whatsappgo"), QStringLiteral("Main"));
@@ -1070,6 +1389,32 @@ int main(int argc, char *argv[])
         : qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst());
     if (applicationWindow != nullptr)
         installResizeRepaintGuard(applicationWindow);
+#ifdef Q_OS_ANDROID
+    if (applicationWindow != nullptr) {
+        applicationWindow->installEventFilter(new AndroidCloseToBackground(applicationWindow));
+        followThemeWithSystemBars(applicationWindow);
+    }
+    // A tap on a notification while the app ran in the background.
+    QObject::connect(&app, &QGuiApplication::applicationStateChanged, &backend,
+                     [&backend](Qt::ApplicationState state) {
+                         if (state != Qt::ApplicationActive)
+                             return;
+                         if (const auto chat = takeNotifiedChat(); !chat.isEmpty())
+                             backend.openChat(chat, chat);
+                     });
+    // Dates as the phone writes them, region preferences included.
+    {
+        const QJniObject format = QJniObject::callStaticObjectMethod(
+            "java/text/DateFormat", "getDateInstance", "(I)Ljava/text/DateFormat;", jint(3) /* SHORT */);
+        const auto pattern = format.isValid()
+            ? format.callObjectMethod("toPattern", "()Ljava/lang/String;").toString()
+            : QString();
+        const bool applied = applyShortDateFormat(engine, pattern);
+        qInfo().noquote() << QStringLiteral("Short dates follow the phone: \"%1\" %2")
+                                 .arg(pattern, applied ? QStringLiteral("applied") : QStringLiteral("NOT applied"));
+    }
+    reshowAndroidKeyboard();
+#endif
     // The first size is a laptop's; a phone or a small screen gets a window
     // that fits it. Test runs keep the fixed size their layouts expect, which
     // the offscreen platform's small screen would otherwise cut down.
@@ -2019,9 +2364,16 @@ int main(int argc, char *argv[])
         // post with a picture or a link already draws correctly.
         if (backend.selectedChat().value(QStringLiteral("jid")).toString() != fixtureChannel)
             return WHATSAPPGO_TEST_FAILURE();
+        // A followed channel is left from its own menu, as on Web.
+        auto *unfollow = applicationWindow->findChild<QObject *>(QStringLiteral("conversationUnfollowItem"));
+        if (unfollow == nullptr || !unfollow->property("offered").toBool()) {
+            qWarning("a followed channel's menu offers no Unfollow");
+            return WHATSAPPGO_TEST_FAILURE();
+        }
         if (applicationWindow->property("activeSection").toString() != QStringLiteral("chats"))
             return WHATSAPPGO_TEST_FAILURE();
-        // Posts are never delivered unasked. Opening the channel has to ask.
+        // Posts from before linking never arrive unasked. Opening the channel
+        // has to ask.
         if (channelPostRequests < 1)
             return WHATSAPPGO_TEST_FAILURE();
         auto *messages = applicationWindow->findChild<QObject *>(QStringLiteral("messageList"));
@@ -2046,6 +2398,10 @@ int main(int argc, char *argv[])
         settle(500);
         if (!composerBar->property("visible").toBool() || readOnlyBar->property("visible").toBool()) {
             qWarning("an owned channel has no composer");
+            return WHATSAPPGO_TEST_FAILURE();
+        }
+        if (unfollow->property("offered").toBool()) {
+            qWarning("an owned channel's menu offers Unfollow");
             return WHATSAPPGO_TEST_FAILURE();
         }
         auto *attach = applicationWindow->findChild<QObject *>(QStringLiteral("attachmentButton"));
@@ -2274,10 +2630,11 @@ int main(int argc, char *argv[])
             };
         auto *title = findVisual(panelItem, QStringLiteral("featureRowTitle"));
         auto *subtitle = findVisual(panelItem, QStringLiteral("featureRowSubtitle"));
-        auto *leaveButton = findVisual(panelItem, QStringLiteral("channelLeaveButton"));
-        if (title == nullptr || subtitle == nullptr || leaveButton == nullptr) {
+        auto *rowTime = findVisual(panelItem, QStringLiteral("channelRowTime"));
+        auto *unreadBadge = findVisual(panelItem, QStringLiteral("channelUnreadBadge"));
+        if (title == nullptr || subtitle == nullptr || rowTime == nullptr || unreadBadge == nullptr) {
             qWarning() << "channel row was not built: title" << title
-                       << "subtitle" << subtitle << "leave" << leaveButton;
+                       << "subtitle" << subtitle << "time" << rowTime << "badge" << unreadBadge;
             return WHATSAPPGO_TEST_FAILURE();
         }
         const auto edgeOf = [panelItem](QQuickItem *item) {
@@ -2293,19 +2650,60 @@ int main(int argc, char *argv[])
                 qInfo().noquote() << QStringLiteral("FAIL: ") + description;
             }
         };
-        qInfo().noquote() << QStringLiteral("channel row: panel=%1 title=[%2,%3] subtitle=[%4,%5] leave ends at %6")
+        // Call rows say which day, not only a time, and which way the call
+        // went. Asserted on the return value: invokeMethod also "succeeds"
+        // for a function the QML no longer has.
+        const auto callText = [&panel](const char *function, const QVariant &argument) {
+            QVariant result;
+            if (!QMetaObject::invokeMethod(panel.get(), function, Q_RETURN_ARG(QVariant, result), Q_ARG(QVariant, argument)))
+                return QStringLiteral("<no %1>").arg(QLatin1String(function));
+            return result.toString();
+        };
+        const QVariantMap missedCall{{QStringLiteral("incoming"), true}, {QStringLiteral("result"), QStringLiteral("missed")},
+                                     {QStringLiteral("video"), false}};
+        const QVariantMap outgoingCall{{QStringLiteral("incoming"), false}, {QStringLiteral("result"), QStringLiteral("connected")},
+                                       {QStringLiteral("video"), true}};
+        const auto missedSummary = callText("callSummary", missedCall);
+        const auto outgoingSummary = callText("callSummary", outgoingCall);
+        require(missedSummary == QString(QChar(0x2199)) + QStringLiteral(" Missed voice call"),
+                QStringLiteral("a missed call reads ") + missedSummary);
+        require(outgoingSummary == QString(QChar(0x2197)) + QStringLiteral(" Outgoing video call"),
+                QStringLiteral("an outgoing call reads ") + outgoingSummary);
+        const auto olderCall = callText("callTime",
+            QVariant::fromValue<double>(QDateTime::currentDateTime().addDays(-10).toMSecsSinceEpoch()));
+        const auto todaysCall = callText("callTime", QVariant::fromValue<double>(QDateTime::currentMSecsSinceEpoch()));
+        require(!olderCall.isEmpty() && !olderCall.contains(QLatin1Char(':')),
+                QStringLiteral("a call from ten days ago shows a time instead of its date: ") + olderCall);
+        require(todaysCall.contains(QLatin1Char(':')), QStringLiteral("a call from today shows no time: ") + todaysCall);
+        qInfo().noquote() << QStringLiteral("channel row: panel=%1 title=[%2,%3] subtitle=[%4,%5] time at %6")
                              .arg(panelItem->width()).arg(startOf(title)).arg(edgeOf(title))
-                             .arg(startOf(subtitle)).arg(edgeOf(subtitle)).arg(edgeOf(leaveButton));
+                             .arg(startOf(subtitle)).arg(edgeOf(subtitle)).arg(startOf(rowTime));
         require(startOf(title) >= 0.0 && edgeOf(title) <= panelItem->width(),
                 QStringLiteral("the channel name leaves the panel"));
         require(startOf(subtitle) >= 0.0 && edgeOf(subtitle) <= panelItem->width(),
                 QStringLiteral("the channel description leaves the panel"));
-        // The text column stops before the actions rather than running under
-        // them, and the Leave button itself stays inside the panel.
-        require(edgeOf(title) <= startOf(leaveButton) && edgeOf(subtitle) <= startOf(leaveButton),
-                QStringLiteral("the channel text runs under the row's actions"));
-        require(edgeOf(leaveButton) <= panelItem->width(),
-                QStringLiteral("the Leave button leaves the panel"));
+        // The text column stops before the time and the unread count rather
+        // than running under them, and those stay inside the panel. As on
+        // Web the row has no buttons of its own: Mute and Unfollow are in the
+        // channel's menu.
+        require(edgeOf(title) <= startOf(rowTime) && edgeOf(subtitle) <= startOf(unreadBadge),
+                QStringLiteral("the channel text runs under the time and the unread count"));
+        require(edgeOf(rowTime) <= panelItem->width() && edgeOf(unreadBadge) <= panelItem->width(),
+                QStringLiteral("the time or the unread count leaves the panel"));
+        require(!findVisual(panelItem, QStringLiteral("channelLeaveButton")) && !findVisual(panelItem, QStringLiteral("channelMuteButton")),
+                QStringLiteral("the channel row still carries its own buttons"));
+        // As in WhatsApp Web the row shows the newest post, not the
+        // description, with its time and the unread count, at a chat row's
+        // size.
+        require(subtitle->property("plain").toString().startsWith(QStringLiteral("\u05D4\u05D7\u05D3\u05E9\u05D5\u05EA")),
+                QStringLiteral("the channel row shows ") + subtitle->property("plain").toString() + QStringLiteral(", not its newest post"));
+        require(rowTime->isVisible() && rowTime->property("text").toString().contains(QLatin1Char(':')),
+                QStringLiteral("the channel row has no time for its newest post"));
+        require(unreadBadge->isVisible(), QStringLiteral("the channel row has no unread badge"));
+        auto *row = title;
+        while (row && row->parentItem() && !row->inherits("QQuickItemDelegate"))
+            row = row->parentItem();
+        require(row && qFuzzyCompare(row->height(), 72.0), QStringLiteral("the channel row is not a chat row's 72 high"));
         // The fixture has to be too long to fit, or the checks above would pass
         // on text that never needed constraining. implicitWidth is the width
         // the label would take if nothing stopped it.
@@ -2504,12 +2902,25 @@ QtObject {
             if (!QFontMetrics(probe).inFont(sample))
                 uncovered.append(script);
         }
-        qInfo().noquote() << QStringLiteral("bundled font: present=%1 resolved=%2 styles=%3 scripts=%4/%5 uncovered=%6")
+        // Linux bundles its emoji face: a machine without one drew every emoji
+        // as a box. It must draw an emoji, and it must not be one of the
+        // interface's text families - it has digits of its own for keycaps.
+        bool emojiBundled = true;
+#if defined(Q_OS_LINUX)
+        const QString emojiFamily = QStringLiteral("WhatsAppGo Emoji");
+        QFont emojiProbe(emojiFamily);
+        emojiBundled = families.contains(emojiFamily)
+            && QFontInfo(emojiProbe).family() == emojiFamily
+            && QFontMetrics(emojiProbe).inFontUcs4(0x1F600)
+            && !QGuiApplication::font().families().contains(emojiFamily);
+#endif
+        qInfo().noquote() << QStringLiteral("bundled font: present=%1 resolved=%2 styles=%3 scripts=%4/%5 uncovered=%6 emoji=%7")
                                  .arg(robotoPresent).arg(resolved).arg(styles.join(QLatin1Char(',')))
                                  .arg(scriptSamples.size() - uncovered.size()).arg(scriptSamples.size())
-                                 .arg(uncovered.isEmpty() ? QStringLiteral("none") : uncovered.join(QLatin1Char(',')));
+                                 .arg(uncovered.isEmpty() ? QStringLiteral("none") : uncovered.join(QLatin1Char(',')))
+                                 .arg(emojiBundled);
         return robotoPresent && resolved == QStringLiteral("Roboto") && styles.size() >= 3
-                && uncovered.isEmpty()
+                && uncovered.isEmpty() && emojiBundled
             ? EXIT_SUCCESS
             : EXIT_FAILURE;
     }
@@ -3181,6 +3592,30 @@ QtObject {
                 // fixed moment so the answer does not depend on when the
                 // test runs.
                 function waitLabel(sendAt, now) { return RowTime.untilLabel(sendAt, now) }
+                // A day long gone, written with the phone's pattern when there is one.
+                function oldDay(format) {
+                    RowTime.shortDateFormat = format
+                    const shown = RowTime.daySeparator(new Date(2020, 10, 29).getTime())
+                    RowTime.shortDateFormat = ""
+                    return shown
+                }
+                function currentDay() { return RowTime.daySeparator(new Date(2020, 10, 29).getTime()) }
+                function clockAt(hour, minute) { return RowTime.clock(new Date(2020, 10, 29, hour, minute)) }
+                // WhatsApp Web's default avatars: the last digit of the address
+                // picks the colour; a broadcast list stays grey.
+                Avatar { id: lidAvatar; jid: "123456789012347@lid"; title: "Maily" }
+                Avatar { id: listAvatar; jid: "123456789@broadcast"; title: "List" }
+                Avatar { id: bareAvatar; title: "" }
+                // Web's letter: a chat titled by its number takes the name the
+                // person gave themselves, and a username skips its "@".
+                Avatar { id: numberAvatar; title: "+57 324 2966276"; fallbackIdentity: true; letterName: "maily" }
+                Avatar { id: usernameAvatar; title: "@juan_mp29" }
+                Avatar { id: anonymousAvatar; title: "+57 324 2966276"; fallbackIdentity: true }
+                function avatarColours() {
+                    return [Theme.dark, String(lidAvatar.background), String(lidAvatar.foreground), lidAvatar.personIcon,
+                            String(listAvatar.background) === String(Theme.avatar), bareAvatar.personIcon,
+                            numberAvatar.letter + usernameAvatar.letter + lidAvatar.letter, anonymousAvatar.personIcon]
+                }
             }
         )QML", QUrl(QStringLiteral("qrc:/schedule-send-test.qml")));
         std::unique_ptr<QObject> harness(component.create());
@@ -3237,6 +3672,57 @@ QtObject {
                 return WHATSAPPGO_TEST_FAILURE();
             }
         }
+
+        // Dates follow the phone's own pattern on Android, where Qt's locale
+        // data has no entry for the phone's language and region.
+        for (const auto &[java, qt] : {std::pair{"d/MM/yy", "d/MM/yy"}, std::pair{"M/d/y", "M/d/yyyy"},
+                                       std::pair{"dd.MM.yyyy", "dd.MM.yyyy"}, std::pair{"d/LL/y", "d/MM/yyyy"},
+                                       std::pair{"HH:mm", ""}}) {
+            if (qtDateFormatFromJava(QString::fromLatin1(java)) != QString::fromLatin1(qt)) {
+                qWarning() << "Java date pattern" << java << "became" << qtDateFormatFromJava(QString::fromLatin1(java));
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+        }
+        // WhatsApp Web writes "7:04", never "07:04", whether the locale
+        // counts 12 hours or 24.
+        QVariant morning;
+        if (!QMetaObject::invokeMethod(harness.get(), "clockAt", Q_RETURN_ARG(QVariant, morning),
+                                       Q_ARG(QVariant, 7), Q_ARG(QVariant, 4))
+            || morning.toString().startsWith(QLatin1Char('0')) || !morning.toString().contains(QStringLiteral("7:04"))) {
+            qWarning() << "seven past four in the morning reads" << morning;
+            return WHATSAPPGO_TEST_FAILURE();
+        }
+        QVariant avatars;
+        if (!QMetaObject::invokeMethod(harness.get(), "avatarColours", Q_RETURN_ARG(QVariant, avatars))) {
+            qWarning() << "no avatarColours";
+            return WHATSAPPGO_TEST_FAILURE();
+        }
+        const auto colours = avatars.toList();
+        if (colours.size() != 8 || (!colours.at(0).toBool()
+                && (colours.at(1).toString() != QStringLiteral("#f4ded1") || colours.at(2).toString() != QStringLiteral("#855538")
+                    || colours.at(3).toBool() || !colours.at(4).toBool()))
+            || !colours.at(5).toBool() || colours.at(6).toString() != QStringLiteral("MJM") || !colours.at(7).toBool()) {
+            qWarning() << "default avatars are" << colours << "; want brown for a LID ending in 7, grey for a list,"
+                       << "the letters M, J and M, and the person icon with no name";
+            return WHATSAPPGO_TEST_FAILURE();
+        }
+        QVariant oldDay;
+        if (!QMetaObject::invokeMethod(harness.get(), "oldDay", Q_RETURN_ARG(QVariant, oldDay),
+                                       Q_ARG(QVariant, QStringLiteral("d/MM/yy")))
+            || oldDay.toString() != QStringLiteral("29/11/20")) {
+            qWarning() << "a day separator with the phone's pattern reads" << oldDay;
+            return WHATSAPPGO_TEST_FAILURE();
+        }
+        // The path Android takes: the pattern reaches the singleton from C++.
+        QVariant shownDay;
+        if (!applyShortDateFormat(engine, QStringLiteral("d/MM/y"))
+            || !QMetaObject::invokeMethod(harness.get(), "currentDay", Q_RETURN_ARG(QVariant, shownDay))
+            || shownDay.toString() != QStringLiteral("29/11/2020")) {
+            qWarning() << "the phone's pattern set from C++ did not reach RowTime:" << shownDay;
+            return WHATSAPPGO_TEST_FAILURE();
+        }
+        if (auto *rowTime = engine.singletonInstance<QObject *>(QStringLiteral("org.whatsappgo"), QStringLiteral("RowTime")))
+            rowTime->setProperty("shortDateFormat", QString());
 
         // The dialog opens on an hour from now, to the minute.
         const QDateTime expectedDefault(QDate(2026, 9, 25), QTime(22, 30, 0));
@@ -3873,6 +4359,24 @@ QtObject {
         }));
         if (!accountChip)
             return WHATSAPPGO_TEST_FAILURE();
+        {
+            // An account nobody has named reads as its WhatsApp name, not "default".
+            std::unique_ptr<QObject> unnamed(accountComponent.createWithInitialProperties({
+                {QStringLiteral("profiles"), QStringList{QStringLiteral("default"), QStringLiteral("work")}},
+                {QStringLiteral("currentProfile"), QStringLiteral("default")},
+                {QStringLiteral("currentAccountName"), QStringLiteral("Ana")},
+            }));
+            QVariant current, other;
+            if (!unnamed
+                || !QMetaObject::invokeMethod(unnamed.get(), "displayName", Q_RETURN_ARG(QVariant, current),
+                                              Q_ARG(QVariant, QStringLiteral("default")))
+                || !QMetaObject::invokeMethod(unnamed.get(), "displayName", Q_RETURN_ARG(QVariant, other),
+                                              Q_ARG(QVariant, QStringLiteral("work")))
+                || current.toString() != QStringLiteral("Ana") || other.toString() != QStringLiteral("work")) {
+                qWarning() << "unnamed account shown as" << current << "and" << other;
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+        }
         QQuickWindow accountWindow;
         accountWindow.resize(640, 480);
         if (auto *accountItem = qobject_cast<QQuickItem *>(accountChip.get()))
@@ -4320,8 +4824,8 @@ QtObject {
         if (reusedBubble == nullptr)
             return WHATSAPPGO_TEST_FAILURE();
         const auto outgoingWidth = reusedBubble->width();
-        for (int round = 0; round < 4; ++round) {
-            QVariantMap rebound{
+        const auto twoLetterMessage = [](int round) {
+            return QVariantMap{
                 {QStringLiteral("id"), QStringLiteral("reuse-%1").arg(round + 2)},
                 {QStringLiteral("kind"), QStringLiteral("text")},
                 {QStringLiteral("body"), QStringLiteral("ok")},
@@ -4329,15 +4833,33 @@ QtObject {
                 {QStringLiteral("timestamp"), 0},
                 {QStringLiteral("status"), QStringLiteral("received")},
             };
-            reused->setProperty("modelData", rebound);
+        };
+        // The same message drawn by a fresh delegate is the width to match.
+        // A fixed number would depend on the clock: "7:00 PM" is wider than
+        // "19:00", and macOS and Windows runners use a 12-hour clock. Without
+        // a window nothing polishes the meta row, so the reused one keeps the
+        // first message's ticks: allow those few pixels, not a stretch.
+        qreal freshWidth[2] = {0, 0};
+        for (int side = 0; side < 2; ++side) {
+            std::unique_ptr<QObject> fresh(component.createWithInitialProperties({
+                {QStringLiteral("width"), paneWidth},
+                {QStringLiteral("modelData"), twoLetterMessage(side)},
+            }));
             QCoreApplication::processEvents();
-            qInfo().noquote() << QStringLiteral("reuse round %1 from_me=%2 bubble=%3")
-                                     .arg(round).arg(round % 2 == 0).arg(reusedBubble->width());
-            require(reusedBubble->width() <= 120.0,
-                    QStringLiteral("after reuse the bubble is %1 px wide for a two-letter message")
-                        .arg(reusedBubble->width()));
+            auto *freshBubble = fresh ? qobject_cast<QQuickItem *>(fresh->findChild<QObject *>(QStringLiteral("messageBubble"))) : nullptr;
+            if (freshBubble == nullptr)
+                return WHATSAPPGO_TEST_FAILURE();
+            freshWidth[side] = freshBubble->width();
         }
-        Q_UNUSED(outgoingWidth);
+        for (int round = 0; round < 4; ++round) {
+            reused->setProperty("modelData", twoLetterMessage(round));
+            QCoreApplication::processEvents();
+            qInfo().noquote() << QStringLiteral("reuse round %1 from_me=%2 bubble=%3 fresh=%4")
+                                     .arg(round).arg(round % 2 == 0).arg(reusedBubble->width()).arg(freshWidth[round % 2]);
+            require(reusedBubble->width() <= qMax(freshWidth[0], freshWidth[1]) + 8.0 && freshWidth[round % 2] < outgoingWidth,
+                    QStringLiteral("after reuse the bubble is %1 px wide for a two-letter message; fresh it is %2")
+                        .arg(reusedBubble->width()).arg(freshWidth[round % 2]));
+        }
 
         // A photo that has only its inline thumbnail must still be shown,
         // rather than reduced to a download row.
@@ -5379,6 +5901,22 @@ QtObject {
         auto *composer = qobject_cast<QQuickItem *>(mainRoot->findChild<QObject *>(QStringLiteral("messageComposer")));
         if (!composer || !applicationWindow)
             return WHATSAPPGO_TEST_FAILURE();
+        // The message box is WhatsApp Web's: a 52-high pill, round at 26, with
+        // round 40-pixel buttons and 15-pixel text 6 after the emoji button.
+        auto *pill = qobject_cast<QQuickItem *>(mainRoot->findChild<QObject *>(QStringLiteral("composerPill")));
+        auto *attach = qobject_cast<QQuickItem *>(mainRoot->findChild<QObject *>(QStringLiteral("attachmentButton")));
+        auto *emoji = qobject_cast<QQuickItem *>(mainRoot->findChild<QObject *>(QStringLiteral("emojiButton")));
+        if (!pill || !attach || !emoji)
+            return WHATSAPPGO_TEST_FAILURE();
+        require(qFuzzyCompare(pill->height(), 52.0) && qFuzzyCompare(pill->property("radius").toReal(), 26.0),
+                QStringLiteral("the message box is %1 high, radius %2, not 52 and 26")
+                    .arg(pill->height()).arg(pill->property("radius").toReal()));
+        require(qFuzzyCompare(attach->width(), 40.0) && qFuzzyCompare(emoji->width(), 40.0)
+                    && qFuzzyCompare(emoji->x(), attach->x() + 40.0),
+                QStringLiteral("the attach and emoji buttons are not 40 wide and side by side"));
+        require(qvariant_cast<QFont>(composer->property("font")).pixelSize() == 15
+                    && qFuzzyCompare(composer->property("leftPadding").toReal(), 6.0),
+                QStringLiteral("the message text is not 15 px, 6 after the emoji button"));
         bool enterSent = false;
         const auto sentObservation = QObject::connect(&backend, &RpcClient::textSendFinished, &app,
             [&enterSent](const QString &, const QString &, const QString &, const QString &, bool) { enterSent = true; });
@@ -5530,6 +6068,23 @@ QtObject {
                 qWarning() << "attachment action invalid" << name << action
                            << (action ? action->isVisible() : false)
                            << (action ? action->height() : 0);
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+        }
+        // As on Web the menu starts 57 px left of the paperclip, unless the
+        // window's edge stops it 8 px in.
+        if (auto *clip = qobject_cast<QQuickItem *>(attachmentButton)) {
+            const qreal wanted = clip->mapToScene(QPointF(0, 0)).x() - 57;
+            const qreal shownAt = attachmentMenu->property("x").toReal();
+            if (wanted >= 8 ? qAbs(shownAt - wanted) > 1 : !qFuzzyCompare(shownAt, 8.0)) {
+                qWarning() << "attachment menu opens at" << shownAt << "not" << wanted;
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+        }
+        // Every label is whole; the menu widens rather than cut one short.
+        for (auto *label : attachmentMenu->findChildren<QQuickItem *>()) {
+            if (label->property("truncated").toBool()) {
+                qWarning() << "attachment label cut short:" << label->property("text");
                 return WHATSAPPGO_TEST_FAILURE();
             }
         }
@@ -5918,7 +6473,20 @@ QtObject {
         bar->setProperty("selectedFilter", QStringLiteral("groups"));
         const bool groupAccepted = accepts({{QStringLiteral("is_group"), true}})
             && !accepts({{QStringLiteral("is_group"), false}});
-        return all->property("text").toString() == QStringLiteral("All")
+        // The chevron's menu holds what the narrow row folded away, not the
+        // Unread and Favorites chips that are still on show.
+        bool menuRepeatsChips = false;
+        auto *filterMenu = bar->findChild<QObject *>(QStringLiteral("filterMenu"));
+        for (auto *object : filterMenu ? filterMenu->findChildren<QObject *>() : QList<QObject *>{}) {
+            const auto text = object->property("text").toString();
+            if (text.startsWith(QStringLiteral("Unread")) || text.startsWith(QStringLiteral("Favorite")))
+                menuRepeatsChips = true;
+        }
+        const bool menuHasGroups = bar->findChild<QObject *>(QStringLiteral("filterMenuGroups")) != nullptr;
+        if (menuRepeatsChips || !menuHasGroups)
+            qWarning("chat filter menu: repeats visible chips=%d, has Groups=%d", menuRepeatsChips, menuHasGroups);
+        return !menuRepeatsChips && menuHasGroups
+            && all->property("text").toString() == QStringLiteral("All")
                 && unread->property("text").toString() == QStringLiteral("Unread")
                 && favorites->property("text").toString() == QStringLiteral("Favorites")
                 && groups->property("text").toString() == QStringLiteral("Groups")
@@ -6584,9 +7152,11 @@ QtObject {
         if (engine.rootObjects().isEmpty())
             return WHATSAPPGO_TEST_FAILURE();
         auto *root = engine.rootObjects().constFirst();
-        auto *button = qobject_cast<QQuickItem *>(root->findChild<QObject *>(QStringLiteral("bugReportButton")));
+        // Reporting a problem lives in Settings > Help, as on WhatsApp Web;
+        // the header no longer carries a button for it.
+        auto *button = root->findChild<QObject *>(QStringLiteral("settingsRow_reportProblem"));
         auto *settings = root->findChild<QObject *>(QStringLiteral("settingsPane"));
-        if (!button || !settings || button->width() < 36 || button->height() < 36)
+        if (!button || !settings || root->findChild<QObject *>(QStringLiteral("bugReportButton")))
             return WHATSAPPGO_TEST_FAILURE();
         const auto expectedUrl = QStringLiteral("https://github.com/shukiv/whatsappgo/issues");
         if (root->property("bugReportUrl").toString() != expectedUrl
@@ -6799,6 +7369,26 @@ QtObject {
                 qInfo().noquote() << QStringLiteral("FAIL: ") + description;
             }
         };
+        // Someone the phone has not saved is titled by the number, as on Web,
+        // and the chat is still found by their own name and by its digits.
+        {
+            QString unsavedTitle;
+            for (const auto &entry : backend.chats()) {
+                const auto chat = entry.toMap();
+                if (chat.value(QStringLiteral("jid")).toString() == QStringLiteral("201850896818405@lid"))
+                    unsavedTitle = chat.value(QStringLiteral("title")).toString();
+            }
+            require(unsavedTitle == QStringLiteral("+57 310 8863302"),
+                    QStringLiteral("an unsaved contact's chat is titled \"%1\"").arg(unsavedTitle));
+            for (const auto &query : {QStringLiteral("madaseal"), QStringLiteral("3108863302")}) {
+                backend.searchChats(query);
+                bool found = false;
+                for (const auto &entry : backend.chatSearchHits())
+                    found = found || entry.toMap().value(QStringLiteral("jid")).toString() == QStringLiteral("201850896818405@lid");
+                require(found, QStringLiteral("searching \"%1\" does not find the unsaved contact").arg(query));
+            }
+            backend.searchChats(QString());
+        }
         const auto item = [mainRoot](const char *name) {
             return qobject_cast<QQuickItem *>(mainRoot->findChild<QObject *>(QLatin1String(name)));
         };
@@ -6872,11 +7462,18 @@ QtObject {
         const int held = qRound(QGuiApplication::styleHints()->mousePressAndHoldInterval() * 1.5);
 
         require(mainRoot->property("narrow").toBool(), QStringLiteral("a window 360 pixels wide is not narrow"));
-        require(sidebar->isVisible() && rail->isVisible() && !pane->isVisible(),
-                QStringLiteral("the narrow window does not show the chat list on its own"));
-        require(qAbs(rail->width() + sidebar->width() - mainWindow->width()) <= 1.0,
-                QStringLiteral("the chat list is %1 wide beside a %2 rail in a %3 window")
-                    .arg(sidebar->width()).arg(rail->width()).arg(mainWindow->width()));
+        // The sections are tabs along the bottom, not a rail beside the list.
+        auto *tabs = item("bottomTabBar");
+        require(tabs && tabs->isVisible() && !rail->isVisible() && sidebar->isVisible() && !pane->isVisible(),
+                QStringLiteral("the narrow window does not show the chat list on its own above the tabs"));
+        if (tabs) {
+            require(qAbs(sidebar->width() - mainWindow->width()) <= 1.0,
+                    QStringLiteral("the chat list is %1 wide in a %2 window").arg(sidebar->width()).arg(mainWindow->width()));
+            const auto tabsTop = tabs->mapToScene(QPointF(0, 0)).y();
+            require(qAbs(tabsTop + tabs->height() - mainWindow->height()) <= 1.0
+                        && sidebar->mapToScene(QPointF(0, sidebar->height())).y() <= tabsTop + 1.0,
+                    QStringLiteral("the tabs are not along the bottom, below the chat list"));
+        }
         nothingCutOff(QStringLiteral("chat list"));
         snap(QStringLiteral("list"));
 
@@ -6898,7 +7495,7 @@ QtObject {
         require(selectedJid() == alice, QStringLiteral("tapping a chat row did not open it"));
         settle(400);
 
-        require(pane->isVisible() && !sidebar->isVisible() && !rail->isVisible(),
+        require(pane->isVisible() && !sidebar->isVisible() && !rail->isVisible() && !(tabs && tabs->isVisible()),
                 QStringLiteral("an open chat does not have the narrow window to itself"));
         require(qAbs(pane->width() - mainWindow->width()) <= 1.0,
                 QStringLiteral("the conversation is %1 wide in a %2 window").arg(pane->width()).arg(mainWindow->width()));
@@ -6916,6 +7513,39 @@ QtObject {
             require(contactInfo->isVisible() && qAbs(contactInfo->width() - mainWindow->width()) <= 1.0,
                     QStringLiteral("contact information is %1 wide in a %2 window").arg(contactInfo->width()).arg(mainWindow->width()));
             nothingCutOff(QStringLiteral("contact information"));
+            // The person's About, read from their profile, under the photo.
+            auto *about = item("contactInfoAboutText");
+            require(about && about->isVisible() && about->property("text").toString() == QStringLiteral("Out walking the dog"),
+                    QStringLiteral("contact information does not show the person's About"));
+            // Every row's label starts at the same place.
+            auto *disappearing = item("drawerDisappearingLabel");
+            auto *starred = item("drawerStarredLabel");
+            require(disappearing && starred
+                        && qAbs(disappearing->mapToScene(QPointF(0, 0)).x() - starred->mapToScene(QPointF(0, 0)).x()) <= 1.0,
+                    QStringLiteral("the Disappearing messages label does not line up with the others"));
+            // WhatsApp Web's measurements: row text 84 in from the panel's
+            // edge, and the Call/Video/Search tiles 60 x 48 pills.
+            if (starred) {
+                const auto textAt = starred->mapToItem(contactInfo, QPointF(0, 0)).x();
+                require(qAbs(textAt - 84) <= 1.0, QStringLiteral("contact info row text starts at %1, not 84").arg(textAt));
+            }
+            // A Repeater's tiles are not QObject children, so they are found
+            // through the row that holds them.
+            QQuickItem *tile = nullptr;
+            if (auto *actionRow = item("contactInfoActionRow")) {
+                for (auto *column : actionRow->childItems()) {
+                    for (auto *child : column->childItems()) {
+                        if (!tile && child->objectName() == QStringLiteral("contactInfoActionTile"))
+                            tile = child;
+                    }
+                }
+            }
+            auto *tileBackground = tile ? qvariant_cast<QQuickItem *>(tile->property("background")) : nullptr;
+            require(tile && qFuzzyCompare(tile->width(), 60.0) && qFuzzyCompare(tile->height(), 48.0)
+                        && tileBackground && qFuzzyCompare(tileBackground->property("radius").toReal(), 24.0),
+                    QStringLiteral("the contact info action tiles are not 60 x 48 pills: %1 %2x%3 radius %4")
+                        .arg(tile != nullptr).arg(tile ? tile->width() : 0).arg(tile ? tile->height() : 0)
+                        .arg(tileBackground ? tileBackground->property("radius").toReal() : -1));
             snap(QStringLiteral("contact-info"));
             QMetaObject::invokeMethod(mainRoot, "navigateBack");
             settle(200);
@@ -6977,10 +7607,17 @@ QtObject {
         require(composer->property("text").toString() == QStringLiteral("half a thought"),
                 QStringLiteral("going back to the list lost the message being typed"));
         composer->setProperty("text", QString());
-        QMetaObject::invokeMethod(mainRoot, "navigateBack");
+        QVariant wentBack;
+        require(QMetaObject::invokeMethod(mainRoot, "navigateBack", Q_RETURN_ARG(QVariant, wentBack)),
+                QStringLiteral("navigateBack could not be called"));
         settle(150);
-        require(selectedJid().isEmpty() && sidebar->isVisible(),
+        require(wentBack.toBool() && selectedJid().isEmpty() && sidebar->isVisible(),
                 QStringLiteral("Escape did not return from the narrow conversation to the list"));
+        // At the list there is nowhere left to go, which is when Android's
+        // Back leaves the app instead of staying put.
+        require(QMetaObject::invokeMethod(mainRoot, "navigateBack", Q_RETURN_ARG(QVariant, wentBack))
+                    && !wentBack.toBool(),
+                QStringLiteral("Back at the chat list said it went somewhere, so Android's Back would never leave the app"));
 
         // Every other section is one pane too, and nothing in it is cut off.
         for (const auto *section : {"calls", "status", "channels", "communities", "media", "profile"}) {
@@ -6991,6 +7628,146 @@ QtObject {
         }
         QMetaObject::invokeMethod(mainRoot, "showSection", Q_ARG(QVariant, QStringLiteral("chats")));
         settle(150);
+
+        // A tap on a tab goes to its section; Updates holds status and channels.
+        for (const auto &[tab, section] : {std::pair{"bottomTab-calls", "calls"}, std::pair{"bottomTab-status", "status"},
+                                           std::pair{"updatesChannelsChip", "channels"}, std::pair{"bottomTab-profile", "profile"},
+                                           std::pair{"bottomTab-chats", "chats"}}) {
+            // A Repeater's tabs are children of the scene, not of the window
+            // object, so the visible one is found by walking the items.
+            std::function<QQuickItem *(QQuickItem *)> find = [&find, tab](QQuickItem *at) -> QQuickItem * {
+                if (at->isVisible() && at->objectName() == QLatin1String(tab))
+                    return at;
+                for (auto *child : at->childItems()) {
+                    if (auto *found = find(child))
+                        return found;
+                }
+                return nullptr;
+            };
+            QQuickItem *target = find(mainWindow->contentItem());
+            require(target != nullptr, QStringLiteral("%1 is not on screen").arg(QString::fromLatin1(tab)));
+            if (target)
+                press(target, 40);
+            require(mainRoot->property("activeSection").toString() == QString::fromLatin1(section),
+                    QStringLiteral("tapping %1 did not go to %2").arg(QString::fromLatin1(tab), QString::fromLatin1(section)));
+            if (QLatin1String(section) == QLatin1String("profile")) {
+                // A tab is where Back starts from, not a page to go back from.
+                auto *settingsBack = mainRoot->findChild<QQuickItem *>(QStringLiteral("settingsBackButton"));
+                auto *settingsTitle = mainRoot->findChild<QQuickItem *>(QStringLiteral("settingsTitle"));
+                require(settingsBack && !settingsBack->isVisible(),
+                        QStringLiteral("the You tab shows a back arrow"));
+                require(settingsTitle && settingsTitle->property("text").toString() == QStringLiteral("You"),
+                        QStringLiteral("the You tab is not titled You"));
+            }
+        }
+        // The tabs are roots, as on a phone: Back from any of them goes to
+        // Chats, not to the tab before, and Back at Chats then leaves the app.
+        for (const auto *section : {"status", "channels", "profile"})
+            QMetaObject::invokeMethod(mainRoot, "showSection", Q_ARG(QVariant, QString::fromLatin1(section)));
+        settle(150);
+        QVariant tabBack;
+        require(QMetaObject::invokeMethod(mainRoot, "navigateBack", Q_RETURN_ARG(QVariant, tabBack))
+                    && tabBack.toBool() && mainRoot->property("activeSection").toString() == QStringLiteral("chats"),
+                QStringLiteral("Back from the You tab went to %1, not to Chats")
+                    .arg(mainRoot->property("activeSection").toString()));
+        require(QMetaObject::invokeMethod(mainRoot, "navigateBack", Q_RETURN_ARG(QVariant, tabBack))
+                    && !tabBack.toBool(),
+                QStringLiteral("Back at Chats after visiting tabs did not leave the app"));
+        // New chat covers the list the way a conversation does, and the phone
+        // app hides its tabs there too.
+        mainRoot->setProperty("newChatOpen", true);
+        settle(100);
+        require(tabs && !tabs->isVisible(), QStringLiteral("the tab bar stays on screen in New chat"));
+        mainRoot->setProperty("newChatOpen", false);
+        settle(100);
+        require(tabs && tabs->isVisible(), QStringLiteral("the tab bar did not come back after New chat"));
+        // Android's Back that no popup took closes the window; with a dialog
+        // open it closes the dialog instead of leaving the app.
+        {
+            auto *dialog = mainRoot->findChild<QObject *>(QStringLiteral("logoutDialog"));
+            require(dialog && QMetaObject::invokeMethod(dialog, "open"), QStringLiteral("the unlink dialog did not open"));
+            settle(200);
+            require(dialog && dialog->property("visible").toBool(), QStringLiteral("the unlink dialog is not on screen"));
+            require(closeTopModalPopup(mainWindow) , QStringLiteral("Back found no open dialog to close"));
+            settle(300);
+            require(dialog && !dialog->property("visible").toBool(), QStringLiteral("Back left the unlink dialog open"));
+            require(!closeTopModalPopup(mainWindow), QStringLiteral("Back closed a dialog when none was open"));
+        }
+        // A held row's menu stays above the tab bar: with no room below the
+        // row it opens upward. A short window leaves no room.
+        {
+            const auto fullSize = mainWindow->size();
+            mainWindow->resize(fullSize.width(), 560);
+            settle(300);
+            QQuickItem *rowBackground = nullptr;
+            std::function<void(QQuickItem *)> findRow = [&](QQuickItem *at) {
+                if (rowBackground == nullptr && at->isVisible() && at->objectName() == QLatin1String("chatRowBackground"))
+                    rowBackground = at;
+                for (auto *child : at->childItems())
+                    findRow(child);
+            };
+            findRow(mainWindow->contentItem());
+            auto *heldRow = rowBackground ? rowBackground->parentItem() : nullptr;
+            QObject *rowMenuPopup = heldRow ? heldRow->findChild<QObject *>(QStringLiteral("chatContextMenu")) : nullptr;
+            require(heldRow && rowMenuPopup, QStringLiteral("no chat row to hold"));
+            if (heldRow && rowMenuPopup) {
+                QMetaObject::invokeMethod(heldRow, "openChatMenuAt", Q_ARG(QVariant, QVariant::fromValue<QObject *>(heldRow)),
+                                          Q_ARG(QVariant, 20.0), Q_ARG(QVariant, heldRow->height() - 10.0));
+                settle(300);
+                const qreal menuBottom = rowMenuPopup->property("y").toReal() + rowMenuPopup->property("height").toReal();
+                const qreal tabTop = tabs ? tabs->mapToScene(QPointF(0, 0)).y() : 560;
+                require(rowMenuPopup->property("opened").toBool() && menuBottom <= tabTop + 0.5,
+                        QStringLiteral("a held row's menu reaches %1 over the tab bar at %2").arg(menuBottom).arg(tabTop));
+                QMetaObject::invokeMethod(rowMenuPopup, "close");
+                settle(200);
+            }
+            mainWindow->resize(fullSize);
+            settle(300);
+        }
+
+        // New chat lists the address book A to Z under its letters, after a
+        // row for this account, with the search ready for typing.
+        {
+            mainRoot->setProperty("newChatOpen", true);
+            QElapsedTimer loading;
+            loading.start();
+            while (backend.addressBook().size() < 3 && loading.elapsed() < 2000)
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+            settle(300);
+            auto *newChatSearch = item("newChatSearchField");
+            auto *contactList = item("newChatContactList");
+            require(newChatSearch && newChatSearch->hasActiveFocus()
+                        && newChatSearch->property("placeholderText").toString() == QStringLiteral("Search name, number or username"),
+                    QStringLiteral("New chat's search is not focused, or its placeholder is not Web's"));
+            auto *listHeader = contactList ? contactList->property("headerItem").value<QQuickItem *>() : nullptr;
+            auto *selfRow = listHeader ? qobject_cast<QQuickItem *>(listHeader->findChild<QObject *>(QStringLiteral("newChatSelfRow"))) : nullptr;
+            require(selfRow && selfRow->isVisible() && selfRow->height() == 72
+                        && selfRow->property("title").toString() == QStringLiteral("+15550000099 (You)"),
+                    QStringLiteral("New chat has no 72 px row for this account titled by its number"));
+            QStringList shown;
+            if (contactList) {
+                QMetaObject::invokeMethod(contactList, "forceLayout");
+                for (int index = 0; index < contactList->property("count").toInt(); ++index) {
+                    QQuickItem *row = nullptr;
+                    QMetaObject::invokeMethod(contactList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, index));
+                    auto *letter = row ? qobject_cast<QQuickItem *>(row->findChild<QObject *>(QStringLiteral("newChatSectionLetter"))) : nullptr;
+                    auto *person = row ? qobject_cast<QQuickItem *>(row->findChild<QObject *>(QStringLiteral("newChatContactRow"))) : nullptr;
+                    if (letter && letter->isVisible())
+                        shown << letter->property("text").toString();
+                    auto *name = row ? row->findChild<QObject *>(QStringLiteral("newChatContactName")) : nullptr;
+                    if (person && name)
+                        shown << QStringLiteral("%1:%2").arg(name->property("text").toString()).arg(person->height());
+                }
+            }
+            qInfo().noquote() << QStringLiteral("New chat shows %1").arg(shown.join(QLatin1Char(' ')));
+            require(shown == QStringList{QStringLiteral("A"), QStringLiteral("Alice:72"), QStringLiteral("B"),
+                                         QStringLiteral("Bob:72"), QStringLiteral("Bruno:72")},
+                    QStringLiteral("New chat shows %1, not the address book under its letters").arg(shown.join(QLatin1Char(' '))));
+            nothingCutOff(QStringLiteral("New chat"));
+            snap(QStringLiteral("new-chat"));
+            mainRoot->setProperty("newChatOpen", false);
+            settle(200);
+        }
 
         // At 760 the panes sit side by side again, with the least room the
         // conversation ever gets; one pixel less is a phone again.
@@ -7360,6 +8137,29 @@ QtObject {
             require(menuY >= wantedTop - 1.0 && menuY <= wantedTop + 8.0,
                     QStringLiteral("%1 opens %2 px below its button")
                         .arg(QString::fromLatin1(placement.menu)).arg(menuY - wantedTop));
+            // Opened, the Chats menu shows no focus ring, as on Web; the arrow
+            // keys then show one, starting at the first item.
+            if (qstrcmp(placement.menu, "sidebarMenu") == 0) {
+                auto *window = button->window();
+                const auto ringOn = [menu](const char *name) {
+                    auto *item = menu->findChild<QQuickItem *>(QString::fromLatin1(name));
+                    return item != nullptr && item->property("visualFocus").toBool();
+                };
+                const auto press = [window](Qt::Key key) {
+                    QKeyEvent down(QEvent::KeyPress, key, Qt::NoModifier);
+                    QCoreApplication::sendEvent(window, &down);
+                    QKeyEvent up(QEvent::KeyRelease, key, Qt::NoModifier);
+                    QCoreApplication::sendEvent(window, &up);
+                    QCoreApplication::processEvents();
+                };
+                require(!ringOn("newGroupMenuItem"), QStringLiteral("the Chats menu opens with a focus ring"));
+                press(Qt::Key_Down);
+                require(ringOn("newGroupMenuItem"), QStringLiteral("the first Down does not show New group"));
+                press(Qt::Key_Down);
+                require(ringOn("starredMessagesMenuItem"), QStringLiteral("the second Down does not reach Starred messages"));
+                press(Qt::Key_Up);
+                require(ringOn("newGroupMenuItem"), QStringLiteral("Up does not go back to New group"));
+            }
             QMetaObject::invokeMethod(menu, "close");
             QCoreApplication::processEvents();
         }
@@ -7392,6 +8192,7 @@ QtObject {
             QStringLiteral("newGroupNameField"),
             QStringLiteral("newGroupCreateAction"),
             QStringLiteral("markAllReadMenuItem"),
+            QStringLiteral("newChatPane"),
             QStringLiteral("fileDropArea"),
             QStringLiteral("fileDropOverlay"),
             QStringLiteral("dropSendDialog"),
@@ -7414,7 +8215,13 @@ QtObject {
             QStringLiteral("conversationDeleteDialog"),
             QStringLiteral("pairingAccountSwitcher"),
             QStringLiteral("pairingBackButton"),
-            QStringLiteral("navigationUpdateButton"),
+            QStringLiteral("navigationUpdateDot"),
+            QStringLiteral("navigationProfilePhoto"),
+            QStringLiteral("logoutMenuItem"),
+            QStringLiteral("settingsRow_reportProblem"),
+            QStringLiteral("settingsRow_gifSearch"),
+            QStringLiteral("settingsRow_addAccount"),
+            QStringLiteral("settingsRow_reconnect"),
             QStringLiteral("navigationMediaButton"),
             QStringLiteral("mediaLibraryPane"),
             QStringLiteral("mediaLibraryList"),
@@ -7428,8 +8235,32 @@ QtObject {
         // The row menu's entries live in a delegate, so they only exist once
         // the list has chats; the smoke run has none and cannot assert them.
         for (const auto &name : appMenuItems) {
-            if (root->findChild<QObject *>(name) == nullptr)
+            if (root->findChild<QObject *>(name) == nullptr) {
+                qInfo().noquote() << QStringLiteral("FAIL: no %1").arg(name);
                 return WHATSAPPGO_TEST_FAILURE();
+            }
+        }
+        // WhatsApp Web's rail, header and Chats menu carry none of WhatsAppGo's
+        // own controls; those moved to Settings > WhatsAppGo and Help.
+        const QStringList movedToSettings{
+            QStringLiteral("navigationUpdateButton"), QStringLiteral("navigationThemeButton"),
+            QStringLiteral("appSettingsButton"), QStringLiteral("bugReportButton"),
+            QStringLiteral("appSettingsMenuItem"), QStringLiteral("bugReportMenuItem"),
+            QStringLiteral("saveAccountFileMenuItem"), QStringLiteral("appearanceMenu"),
+            QStringLiteral("joinGroupMenuItem"),
+        };
+        for (const auto &name : movedToSettings) {
+            if (root->findChild<QObject *>(name) != nullptr) {
+                qInfo().noquote() << QStringLiteral("FAIL: %1 is still on the main screen").arg(name);
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+        }
+        // One account has nothing to switch to, so Web shows no switcher.
+        for (auto *switcher : root->findChildren<QQuickItem *>(QStringLiteral("accountSwitcherButton"))) {
+            if (backend.profiles().size() <= 1 && switcher->isVisible()) {
+                qInfo().noquote() << QStringLiteral("FAIL: the account switcher shows with one account");
+                return WHATSAPPGO_TEST_FAILURE();
+            }
         }
         const QStringList conversationMenuItems{
             QStringLiteral("conversationContactInfoItem"),
@@ -7440,6 +8271,48 @@ QtObject {
         for (const auto &name : conversationMenuItems) {
             if (root->findChild<QObject *>(name) == nullptr)
                 return WHATSAPPGO_TEST_FAILURE();
+        }
+        // WhatsApp Web's chat menu: the chat's own entries, then below a
+        // divider the ones that end or empty it, none of them red.
+        if (auto *menu = root->findChild<QObject *>(QStringLiteral("conversationMenu"))) {
+            const QStringList webOrder{
+                QStringLiteral("conversationContactInfoItem"), QStringLiteral("conversationSearchItem"),
+                QStringLiteral("conversationSelectItem"), QStringLiteral("conversationMuteItem"),
+                QStringLiteral("conversationUnfollowItem"),
+                QStringLiteral("conversationDisappearingItem"), QStringLiteral("conversationFavoriteItem"),
+                QStringLiteral("conversationAddToListItem"), QStringLiteral("conversationExportItem"),
+                QStringLiteral("conversationCloseItem"), QStringLiteral("conversationBlockItem"),
+                QStringLiteral("conversationClearItem"), QStringLiteral("conversationDeleteItem"),
+            };
+            QStringList shown;
+            for (auto *item : menu->findChildren<QQuickItem *>()) {
+                const auto name = item->objectName();
+                if (name.startsWith(QStringLiteral("conversation")) && name.endsWith(QStringLiteral("Item")))
+                    shown << name;
+            }
+            if (shown != webOrder) {
+                qInfo().noquote() << QStringLiteral("FAIL: chat menu order %1").arg(shown.join(QLatin1Char(',')));
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+            // The divider is a line across the menu, not a zero-sized item:
+            // the menu's Column ignores Layout sizes.
+            auto *divider = menu->findChild<QQuickItem *>(QStringLiteral("conversationMenuDivider"));
+            if (!divider || divider->height() != 9 || divider->childItems().isEmpty()
+                || divider->childItems().constFirst()->height() != 1
+                || divider->childItems().constFirst()->width() != divider->width() - 16
+                || divider->width() < 100) {
+                qInfo().noquote() << QStringLiteral("FAIL: the chat menu's divider is not a 1 px line across it");
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+            for (const auto &name : {QStringLiteral("conversationBlockItem"), QStringLiteral("conversationClearItem"),
+                                     QStringLiteral("conversationDeleteItem")}) {
+                if (menu->findChild<QObject *>(name)->property("destructive").toBool()) {
+                    qInfo().noquote() << QStringLiteral("FAIL: %1 is red; Web's is not").arg(name);
+                    return WHATSAPPGO_TEST_FAILURE();
+                }
+            }
+        } else {
+            return WHATSAPPGO_TEST_FAILURE();
         }
         // The PWA rail runs on a 44 px pitch: a 10 px inset, 40 px actions and
         // 4 px gaps. Pinning the three values keeps the rhythm from drifting

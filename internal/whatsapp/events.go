@@ -74,6 +74,7 @@ func (c *Client) handleEvent(raw any) {
 			}
 			c.backfillCallLogs()
 			c.backfillChatSettings()
+			c.backfillLabelTypes()
 			c.catchUpAppState()
 			go c.backfillReactions()
 			// Older messages and their attachments are collected side by
@@ -172,8 +173,21 @@ func (c *Client) handleEvent(raw any) {
 		go c.handleHistorySync(evt)
 	case *waEvents.AppState:
 		c.handleAppState(evt)
+	case *waEvents.LabelEdit:
+		c.handleLabelEdit(evt)
+	case *waEvents.LabelAssociationChat:
+		c.handleLabelAssociationChat(evt)
 	case *waEvents.AppStateSyncComplete:
 		c.handleAppStateSyncComplete(evt)
+	case *waEvents.Contact:
+		// A full sync ends in AppStateSyncComplete, which syncs them all.
+		if !evt.FromFullSync && c.wa != nil {
+			ctx := context.Background()
+			if info, err := c.wa.Store.Contacts.GetContact(ctx, evt.JID); err == nil {
+				c.syncContact(ctx, evt.JID.ToNonAD(), info)
+				c.emit(gateway.Event{Name: "chat.updated", Data: map[string]any{"jid": evt.JID.String()}})
+			}
+		}
 	case *waEvents.Pin:
 		if evt.Action != nil {
 			_ = c.store.UpdateChatPinnedAt(context.Background(), evt.JID.String(), evt.Action.GetPinned(), evt.Timestamp.UnixMilli())
@@ -200,7 +214,14 @@ func (c *Client) handleEvent(raw any) {
 				return
 			}
 			if evt.Action.GetRead() {
-				_ = c.store.MarkChatRead(context.Background(), evt.JID.String())
+				// Read through the last message the other device had, not up
+				// to now: what arrived since is still unread. The range is in
+				// seconds; 0 (no range) means now.
+				through := evt.Action.GetMessageRange().GetLastMessageTimestamp()
+				if through > 0 {
+					through = (through+1)*1000 - 1
+				}
+				_ = c.store.MarkChatReadThrough(context.Background(), evt.JID.String(), through)
 			} else {
 				_ = c.store.MarkChatUnread(context.Background(), evt.JID.String())
 			}
@@ -235,6 +256,7 @@ const liveMediaTimeout = 5 * time.Minute
 var liveMediaSlots = make(chan struct{}, 4)
 
 const callLogBackfillMetadataKey = "call_logs_app_state_backfill_v1"
+const labelTypesBackfillMetadataKey = "label_types_app_state_backfill_v1"
 const reactionBackfillMetadataKey = "reactions_history_backfill_v1"
 
 // reactionBackfillChats is how many conversations are asked for their recent
@@ -306,6 +328,16 @@ func (c *Client) backfillCallLogs() {
 
 func (c *Client) backfillChatSettings() {
 	c.backfillAppState(appstate.WAPatchRegularLow, chatSettingsBackfillMetadataKey, "sync chat settings", "chat.updated")
+}
+
+// backfillLabelTypes fetches the lists again, once, where some were stored
+// before their kind was kept. Until then WhatsApp's built-in Unread, Favorites
+// and Groups lists showed up a second time next to the default filters.
+func (c *Client) backfillLabelTypes() {
+	if untyped, err := c.store.HasUntypedLabels(context.Background()); err != nil || !untyped {
+		return
+	}
+	c.backfillAppState(appstate.WAPatchRegular, labelTypesBackfillMetadataKey, "sync chat lists", "labels.updated")
 }
 
 func (c *Client) backfillAppState(name appstate.WAPatchName, metadataKey, label, doneEvent string) {
@@ -492,6 +524,10 @@ func (c *Client) handleAppStateSyncComplete(evt *waEvents.AppStateSyncComplete) 
 	}
 	ctx := context.Background()
 	switch evt.Name {
+	case appstate.WAPatchCriticalUnblockLow:
+		// The address book. On a new link it arrives after the directory
+		// sync that ran at connect, so that sync named nobody.
+		go c.syncDirectory()
 	case appstate.WAPatchRegular:
 		_ = c.store.SetMetadata(ctx, callLogBackfillMetadataKey, time.Now().UTC().Format(time.RFC3339))
 		c.emit(gateway.Event{Name: "calls.synced"})
@@ -517,29 +553,6 @@ func (c *Client) handleAppState(evt *waEvents.AppState) {
 			return
 		}
 		c.emit(gateway.Event{Name: "call.upsert", Data: call})
-	case appstate.IndexLabelEdit:
-		action := evt.GetLabelEditAction()
-		if action == nil || len(evt.Index) < 2 {
-			return
-		}
-		label := model.Label{ID: evt.Index[1], Name: action.GetName(), Color: int(action.GetColor())}
-		if err := c.store.UpsertLabel(context.Background(), label, action.GetDeleted()); err != nil {
-			c.emit(gateway.Event{Name: "daemon.error", Data: map[string]string{"message": "save chat list: " + err.Error()}})
-			return
-		}
-		c.emit(gateway.Event{Name: "labels.updated"})
-	case appstate.IndexLabelAssociationChat:
-		action := evt.GetLabelAssociationAction()
-		// The index carries which list and which chat; the action only says
-		// whether the chat is in it.
-		if action == nil || len(evt.Index) < 3 {
-			return
-		}
-		if err := c.store.SetChatLabeled(context.Background(), evt.Index[2], evt.Index[1], action.GetLabeled()); err != nil {
-			c.emit(gateway.Event{Name: "daemon.error", Data: map[string]string{"message": "save chat list membership: " + err.Error()}})
-			return
-		}
-		c.emit(gateway.Event{Name: "labels.updated"})
 	case appstate.IndexFavorites:
 		action := evt.GetFavoritesAction()
 		if action == nil {
@@ -559,6 +572,35 @@ func (c *Client) handleAppState(evt *waEvents.AppState) {
 	}
 }
 
+// handleLabelEdit saves a chat list made, changed or deleted on any device.
+func (c *Client) handleLabelEdit(evt *waEvents.LabelEdit) {
+	action := evt.Action
+	if action == nil || evt.LabelID == "" {
+		return
+	}
+	label := model.Label{
+		ID: evt.LabelID, Name: action.GetName(), Color: int(action.GetColor()),
+		ListType: int(action.GetType()), Inactive: action.IsActive != nil && !action.GetIsActive(),
+	}
+	if err := c.store.UpsertLabel(context.Background(), label, action.GetDeleted()); err != nil {
+		c.emit(gateway.Event{Name: "daemon.error", Data: map[string]string{"message": "save chat list: " + err.Error()}})
+		return
+	}
+	c.emit(gateway.Event{Name: "labels.updated"})
+}
+
+// handleLabelAssociationChat saves a chat put in or taken out of a list.
+func (c *Client) handleLabelAssociationChat(evt *waEvents.LabelAssociationChat) {
+	if evt.Action == nil || evt.JID.IsEmpty() || evt.LabelID == "" {
+		return
+	}
+	if err := c.store.SetChatLabeled(context.Background(), evt.JID.String(), evt.LabelID, evt.Action.GetLabeled()); err != nil {
+		c.emit(gateway.Event{Name: "daemon.error", Data: map[string]string{"message": "save chat list membership: " + err.Error()}})
+		return
+	}
+	c.emit(gateway.Event{Name: "labels.updated"})
+}
+
 func (c *Client) syncDirectory() {
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
@@ -573,13 +615,7 @@ func (c *Client) syncDirectory() {
 				if (pass == 0) != (name != "") {
 					continue
 				}
-				var lid types.JID
-				if jid.Server == types.DefaultUserServer {
-					lid, _ = c.wa.Store.LIDs.GetLIDForPN(ctx, jid)
-				}
-				if err := syncDirectoryContactInfo(ctx, c.store, jid, lid, info); err != nil {
-					c.emit(gateway.Event{Name: "daemon.error", Data: map[string]string{"message": "merge contact history: " + err.Error()}})
-				}
+				c.syncContact(ctx, jid, info)
 			}
 		}
 	}
@@ -595,6 +631,38 @@ func (c *Client) syncDirectory() {
 		}
 	}
 	c.emit(gateway.Event{Name: "directory.synced"})
+}
+
+// syncContact applies one directory entry, under the LID when one is known.
+func (c *Client) syncContact(ctx context.Context, jid types.JID, info types.ContactInfo) {
+	var lid types.JID
+	if jid.Server == types.DefaultUserServer && c.wa != nil {
+		lid, _ = c.wa.Store.LIDs.GetLIDForPN(ctx, jid)
+	}
+	if err := syncDirectoryContactInfo(ctx, c.store, jid, lid, info); err != nil {
+		c.emit(gateway.Event{Name: "daemon.error", Data: map[string]string{"message": "merge contact history: " + err.Error()}})
+	}
+}
+
+// applyHistoryPushNames names placeholder chats from the push names a newly
+// linked device is sent. whatsmeow stores them in the background, so the
+// directory sync that ran when the device connected never saw them, and the
+// chats kept their "Contact · NNNN" names until the next start.
+func (c *Client) applyHistoryPushNames(names []*waHistorySync.Pushname) {
+	ctx := context.Background()
+	named := false
+	for _, entry := range names {
+		jid, err := types.ParseJID(entry.GetID())
+		name := strings.TrimSpace(entry.GetPushname())
+		if err != nil || name == "" || (jid.Server != types.DefaultUserServer && jid.Server != types.HiddenUserServer) {
+			continue
+		}
+		c.syncContact(ctx, jid.ToNonAD(), types.ContactInfo{PushName: name})
+		named = true
+	}
+	if named {
+		c.emit(gateway.Event{Name: "chat.updated"})
+	}
 }
 
 // linkChatIdentity keeps WhatsApp's two addresses for one person on a single
@@ -650,13 +718,7 @@ func (c *Client) mappedIdentity(ctx context.Context, jid types.JID) types.JID {
 	if c.wa == nil || c.wa.Store == nil || c.wa.Store.LIDs == nil {
 		return types.JID{}
 	}
-	var other types.JID
-	switch jid.Server {
-	case types.HiddenUserServer:
-		other, _ = c.wa.Store.LIDs.GetPNForLID(ctx, jid)
-	case types.DefaultUserServer:
-		other, _ = c.wa.Store.LIDs.GetLIDForPN(ctx, jid)
-	}
+	other, _ := c.wa.Store.GetAltJID(ctx, jid)
 	return other
 }
 
@@ -1030,11 +1092,16 @@ func (c *Client) handleReceipt(evt *waEvents.Receipt) {
 		}
 	}
 	_ = c.store.RecalculateChatUnread(context.Background(), evt.Chat.String())
-	// A read-self receipt is generated when this account reads incoming
-	// messages on another linked device while read receipts are disabled. It
-	// is chat state, not merely delivery state for one outgoing message.
-	if evt.Type == types.ReceiptTypeReadSelf {
-		_ = c.store.MarkChatRead(context.Background(), evt.Chat.String())
+	// This account read the chat on another device: a read-self receipt when
+	// read receipts are off, a read receipt from its own address when they are
+	// on. That is chat state, not merely delivery state for one message. The
+	// receipt names the messages that were seen, but the newest may be one this
+	// device never stored - business templates were dropped that way - and
+	// then the IDs alone moved nothing and the chat stayed unread here while
+	// the phone and WhatsApp Web had it read. Everything up to the moment of
+	// reading was read.
+	if evt.Type == types.ReceiptTypeReadSelf || (evt.Type == types.ReceiptTypeRead && evt.IsFromMe) {
+		_ = c.store.MarkChatReadThrough(context.Background(), evt.Chat.String(), evt.Timestamp.UnixMilli())
 	}
 	c.emit(gateway.Event{Name: "message.receipt", Data: map[string]any{"chat_jid": evt.Chat.String(), "message_ids": ids, "status": status, "timestamp": evt.Timestamp.UnixMilli()}})
 }
@@ -1042,6 +1109,9 @@ func (c *Client) handleReceipt(evt *waEvents.Receipt) {
 func (c *Client) handleHistorySync(evt *waEvents.HistorySync) {
 	if evt.Data == nil {
 		return
+	}
+	if evt.Data.GetSyncType() == waHistorySync.HistorySync_PUSH_NAME {
+		c.applyHistoryPushNames(evt.Data.GetPushnames())
 	}
 	// Only bootstrap, recent, and full syncs describe conversation settings.
 	// On-demand history pages carry messages without mute, pin, or archive
@@ -1058,7 +1128,14 @@ func (c *Client) handleHistorySync(evt *waEvents.HistorySync) {
 		if err != nil {
 			continue
 		}
-		c.linkChatIdentity(context.Background(), chatJID, types.JID{})
+		// The conversation says its other address itself; the device's own
+		// mapping, which whatsmeow stores in the background, may not have it yet.
+		other := conversation.GetLidJID()
+		if chatJID.Server == types.HiddenUserServer {
+			other = conversation.GetPnJID()
+		}
+		alt, _ := types.ParseJID(other)
+		c.linkChatIdentity(context.Background(), chatJID, alt)
 		chatJIDs = append(chatJIDs, chatJID.String())
 		title := conversation.GetName()
 		if title == "" {
@@ -1146,6 +1223,26 @@ func (c *Client) handleHistorySync(evt *waEvents.HistorySync) {
 			if conversation.GetMarkedAsUnread() {
 				_ = c.store.MarkChatUnread(context.Background(), chatJID.String())
 			}
+		}
+	}
+	// Status updates posted before this device was linked come in a history
+	// page of their own rather than as a conversation, so the loop above never
+	// saw them: the Status tab said "No recent status updates" while the phone
+	// and WhatsApp Web listed a dozen.
+	for _, webMessage := range evt.Data.GetStatusV3Messages() {
+		parsed, err := c.wa.ParseWebMessage(types.StatusBroadcastJID, webMessage)
+		if err != nil {
+			continue
+		}
+		msg := c.withSenderName(context.Background(), messageFromEvent(parsed))
+		if msg.ID == "" || msg.ChatJID != types.StatusBroadcastJID.String() {
+			continue
+		}
+		msg = c.withCachedThumbnail(msg, parsed.Message)
+		msg = c.withCachedLinkPreview(msg, parsed.Message)
+		if err := c.store.UpsertMessage(context.Background(), msg, "", false); err == nil {
+			c.rememberMediaPayload(msg, parsed.Message)
+			total++
 		}
 	}
 	for _, record := range evt.Data.GetCallLogRecords() {
@@ -1546,6 +1643,7 @@ func messageFromEvent(evt *waEvents.Message) model.Message {
 	if msg == nil {
 		return m
 	}
+	liftHeaderMedia(msg)
 	switch {
 	case msg.GetConversation() != "":
 		m.Kind = "text"
@@ -1697,6 +1795,14 @@ func messageFromEvent(evt *waEvents.Message) model.Message {
 	// buttons under it is.
 	if text, prompt, ok := promptFromMessage(msg); ok {
 		m.Prompt = prompt
+		if m.Kind == "" {
+			m.Kind = "text"
+			m.Body = text
+		} else if m.Body == "" {
+			m.Body = text
+		}
+		applyContext(&m, promptContext(msg))
+	} else if text := businessText(msg); text != "" {
 		if m.Kind == "" {
 			m.Kind = "text"
 			m.Body = text

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The notification's status bar icon: the logo from
+     assets/org.whatsappgo.Desktop.svg in one colour, as Android draws these
+     from the alpha alone. The window frame, its stand, the chat bubble with
+     its dots cut out, the speed lines and the send arrow; the lit screen is
+     left empty. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="900"
+    android:viewportHeight="900">
+    <group android:translateX="-210" android:translateY="-54">
+        <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd"
+            android:pathData="M445 255 H844 C888 255 923 287 913 338 L904 392 Q889 391 873 398 L869 398 L875 365 Q879 344 853 344 H417 Q394 344 389 369 L349 647 Q345 670 369 670 H813 Q833 670 838 649 L842 618 H875 L869 650 Q860 689 834 699 H344 Q309 686 316 645 L362 331 Q372 255 445 255 Z" />
+        <path android:fillColor="#FFFFFFFF"
+            android:pathData="M262 697 H913 Q927 697 923 710 C918 740 895 754 865 754 H309 C277 754 257 731 256 707 Q255 697 262 697 Z" />
+        <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd"
+            android:pathData="M517 381 H685 C726 381 758 412 752 454 L739 536 C732 577 703 605 659 605 H519 L449 646 Q433 656 431 645 Q430 641 433 633 L444 604 C415 597 400 575 405 543 L418 455 C425 409 462 381 517 381 Z M529 498 A22 22 0 1 0 485 498 A22 22 0 1 0 529 498 Z M602 498 A22 22 0 1 0 558 498 A22 22 0 1 0 602 498 Z M675 498 A22 22 0 1 0 631 498 A22 22 0 1 0 675 498 Z" />
+        <path android:fillColor="#FFFFFFFF"
+            android:pathData="M788.5 460 H879.5 A14.5 14.5 0 0 1 879.5 489 H788.5 A14.5 14.5 0 0 1 788.5 460 Z M784.5 519 H886.5 A14.5 14.5 0 0 1 886.5 548 H784.5 A14.5 14.5 0 0 1 784.5 519 Z M744.5 571 H816.5 A14.5 14.5 0 0 1 816.5 600 H744.5 A14.5 14.5 0 0 1 744.5 571 Z" />
+        <path android:fillColor="#FFFFFFFF"
+            android:pathData="M892 430 Q886 418 896 411 Q902 406 915 413 L1051 482 Q1076 494 1057 510 L917 603 Q903 612 895 603 Q889 597 896 584 L939 506 Z" />
+    </group>
+</vector>

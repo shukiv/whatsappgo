@@ -452,13 +452,19 @@ func (s *Service) handle(ctx context.Context, method string, raw json.RawMessage
 				Kind: chats[i].LastMessageKind, Body: chats[i].LastMessagePreview})
 			chats[i].LastMessagePreview = model.MentionDisplayText(m.Body, m.Mentions)
 		}
+		s.nameUnsavedChats(ctx, chats)
 		return chats, nil
 	case "chats.search":
 		var p searchParams
 		if err := decode(raw, &p); err != nil {
 			return nil, err
 		}
-		return s.store.SearchChats(ctx, p.Query, p.Limit)
+		chats, err := s.store.SearchChats(ctx, p.Query, p.Limit)
+		if err != nil {
+			return nil, err
+		}
+		s.nameUnsavedChats(ctx, chats)
+		return chats, nil
 	case "chats.archived_count":
 		count, err := s.store.ArchivedChatCount(ctx)
 		if err != nil {
@@ -484,6 +490,9 @@ func (s *Service) handle(ctx context.Context, method string, raw json.RawMessage
 			return nil, err
 		}
 		s.normalizeStickerMessages(ctx, info.Preview)
+		named := []model.Chat{info.Chat}
+		s.nameUnsavedChats(ctx, named)
+		info.Chat = named[0]
 		return info, nil
 	case "media.shared":
 		var p sharedListParams
@@ -719,6 +728,27 @@ func (s *Service) handle(ctx context.Context, method string, raw json.RawMessage
 			return nil, err
 		}
 		return settings, nil
+	case "contact.about":
+		var p struct {
+			JID string `json:"jid"`
+		}
+		if err := decode(raw, &p); err != nil {
+			return nil, err
+		}
+		jid := strings.TrimSpace(p.JID)
+		// A person's profile only: groups, channels and lists have no About.
+		if !strings.HasSuffix(jid, "@s.whatsapp.net") && !strings.HasSuffix(jid, "@lid") {
+			return nil, errors.New("jid must be a person's address such as 123@lid")
+		}
+		reader, ok := s.gateway.(gateway.ContactAboutReader)
+		if !ok {
+			return nil, errors.New("profiles are unavailable with this backend")
+		}
+		about, err := reader.ContactAbout(ctx, jid)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]string{"about": about}, nil
 	case "profile.get", "status.audience":
 		if err := decode(raw, &struct{}{}); err != nil {
 			return nil, err
@@ -905,7 +935,22 @@ func (s *Service) handle(ctx context.Context, method string, raw json.RawMessage
 	case "calls.list":
 		return s.store.ListCallLogs(ctx, 200)
 	case "channels.list":
-		return s.gateway.ListChannels(ctx)
+		channels, err := s.gateway.ListChannels(ctx)
+		if err != nil {
+			return nil, err
+		}
+		// A followed channel's posts arrive like any message, so the row can
+		// show the newest one, when it came and how many are unread.
+		for i := range channels {
+			chat, err := s.store.GetChat(ctx, channels[i].JID)
+			if err != nil {
+				continue
+			}
+			channels[i].LastMessageAt = chat.LastMessageAt
+			channels[i].LastMessagePreview = chat.LastMessagePreview
+			channels[i].UnreadCount = chat.UnreadCount
+		}
+		return channels, nil
 	case "channel.messages":
 		var p struct {
 			JID   string `json:"jid"`
@@ -972,6 +1017,15 @@ func (s *Service) handle(ctx context.Context, method string, raw json.RawMessage
 			return nil, err
 		}
 		return s.store.SearchContacts(ctx, p.Query, p.Limit)
+	case "contacts.all":
+		if err := decode(raw, &struct{}{}); err != nil {
+			return nil, err
+		}
+		reader, ok := s.gateway.(gateway.AddressBookReader)
+		if !ok {
+			return nil, errors.New("the address book is unavailable with this backend")
+		}
+		return reader.AddressBook(ctx)
 	case "contacts.shareable":
 		var p searchParams
 		if err := decode(raw, &p); err != nil {
@@ -1581,3 +1635,11 @@ func decode(raw json.RawMessage, dst any) error {
 func okResult() map[string]bool { return map[string]bool{"ok": true} }
 
 var _ = model.Message{}
+
+// nameUnsavedChats asks the gateway which direct chats WhatsApp titles by
+// number; see model.Chat.UnsavedNumber.
+func (s *Service) nameUnsavedChats(ctx context.Context, chats []model.Chat) {
+	if namer, ok := s.gateway.(gateway.ChatNamer); ok {
+		namer.NameUnsavedChats(ctx, chats)
+	}
+}

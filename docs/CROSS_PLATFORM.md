@@ -183,3 +183,81 @@ variable precisely so the tests cannot race it.
 - Notification click-to-open is implemented through the tray icon, which needs
   the client running. There is no equivalent of the Linux path that wakes the
   application from a notification when it is closed.
+
+## Android
+
+The Android app is the same window, built with Qt for Android, and the same
+daemon. Releases carry it as a beta, `WhatsAppGo-android-arm64.apk`, for arm64
+phones with Android 9 or newer, signed with the project's release key (see
+"Android (beta)" in the README for its certificate).
+
+- **The daemon runs inside the app.** An app may not start a program it wrote,
+  and Android kills the processes an app starts. So `cmd/whatsappd` is built
+  as a shared library (`-buildmode=c-shared`), and `cmd/whatsappd/android.go`
+  exports `WhatsAppGoStartDaemon` and `WhatsAppGoStopDaemon`. The window calls
+  them where the desktop starts and stops a process. The daemon still listens
+  on the account's socket, so nothing else in the window changes. Its log
+  names chats and contacts, so like the desktop's it is thrown away unless
+  asked for: `adb shell setprop debug.whatsappgo.logs 1` before the app starts
+  sends it to logcat under the tag `whatsappd`.
+- **What stays on the phone.** An account's files hold its linked-device keys,
+  and a copy restored on another phone is the same device twice, which
+  WhatsApp unlinks. `packaging/android/package/AndroidManifest.xml` turns off
+  backup and the transfer to a new phone.
+- **Notifications, and the connection in the background.** Go counts Android
+  as Linux, but there is no session bus to post a notification on, and the
+  window cannot post them: Qt stops its event loop while the app is in the
+  background. So `android.go` sets the daemon's notifier to one that calls a
+  function the app registers (`WhatsAppGoSetNotificationHandler`), which
+  posts through `Notifications.java` straight from the daemon's thread. It
+  posts nothing while the app is on screen, keeps one notification per chat,
+  opens the chat when tapped, and clears them all when the app is opened.
+  `ConnectionService.java` is a foreground service that does nothing but keep
+  the process, and the connection in it, from being frozen; it shows a
+  "Connection" notification that its channel can hide. The first launch asks
+  for the notification permission, the next one asks to be let off battery
+  optimisation, which keeps the connection open while the phone sleeps.
+- **No arguments.** Qt turns the `applicationArguments` extra of the intent that
+  starts the app into its arguments, and any app can start it with one. So on
+  Android `main.cpp` reads none: the desktop's options remove accounts and run
+  tests.
+- **The directories.** Android has no XDG directories. `main.cpp` sets
+  `XDG_DATA_HOME`, `XDG_CONFIG_HOME`, `XDG_CACHE_HOME` and `XDG_RUNTIME_DIR` to
+  the app's own storage. The window then reads them as on Linux, and hands the
+  same ones to the daemon. Go in a library does not see the environment the
+  app sets, which is why they are passed in and not inherited.
+- **Building.** `packaging/android/build.sh` builds the library with the NDK and
+  the app with Qt for Android. It needs `QT_ANDROID` (Qt for Android,
+  arm64), `QT_HOST` (the desktop Qt of the same version), `ANDROID_SDK_ROOT`
+  and `ANDROID_NDK_ROOT`. Without `QT_ANDROID_KEYSTORE_PATH` and its three
+  companions, the APK is unsigned.
+- **The hardware renderer.** On the desktop `main.cpp` makes Qt Quick draw in
+  software. On Android it does not: a software window there still reaches the
+  screen through a GLES context made for a raster surface, which phone and
+  emulator drivers refuse (`EGL_BAD_MATCH`, "Failed to create QRhi for
+  QBackingStoreRhiSupport"), and the window stays blank.
+- **arm64 only.** An x86_64 build does not run: modernc's libc, under the
+  store, calls `lstat` on x86_64, and Android's seccomp filter kills an app
+  that does (`SIGSYS`, `SYS_SECCOMP`, syscall 6). arm64 has no `lstat` and
+  takes `newfstatat`.
+- **CI.** `.github/workflows/android.yml` builds the arm64 APK, signs a copy
+  with a key made for the run, and starts it on an x86_64 emulator, through
+  Android's ARM translation, with `packaging/android/smoke.sh`. That checks the
+  daemon inside the app says it is listening, the app stays up and something
+  is drawn in the middle of its window. It then sends the app to the
+  background and has the daemon post a test notification
+  (`debug.whatsappgo.notify_test`), checks that it shows, and that opening the
+  app clears it while the connection service keeps running. It keeps the log
+  and the screenshots.
+
+Not done yet:
+
+- Staying connected after the app is swiped away from the recent apps. Qt
+  6.9's activity ends the process when it is destroyed (`System.exit` in
+  `QtActivityBase.onDestroy`), daemon and service with it, so notifications
+  stop until the app is opened again.
+- Release signing in CI. The key exists, but CI signs only with a key made for
+  the run, so no APK for phones is published.
+- libwebp for Android, so animated stickers show a still frame.
+- Trimming the permissions Qt Multimedia adds: camera, microphone, Bluetooth
+  and storage.

@@ -36,7 +36,13 @@ ItemDelegate {
         root.muteClock = Date.now()
         const mapped = item.mapToItem(chatMenu.parent, x, y)
         chatMenu.x = Math.max(8, Math.min(chatMenu.parent.width - chatMenu.width - 8, mapped.x))
-        chatMenu.y = Math.max(8, Math.min(chatMenu.parent.height - chatMenu.implicitHeight - 8, mapped.y))
+        // The list's own bottom, not the window's: on a phone the tab bar sits
+        // below it. A menu with no room below the row opens above it instead.
+        const view = root.ListView.view
+        const bottom = view ? view.mapToItem(chatMenu.parent, 0, view.height).y : chatMenu.parent.height
+        const height = chatMenu.implicitHeight
+        chatMenu.y = mapped.y + height <= bottom - 8 ? mapped.y
+            : Math.max(8, Math.min(bottom - height - 8, mapped.y - (item === root ? 0 : item.height) - height))
         chatMenu.open()
     }
 
@@ -146,7 +152,9 @@ ItemDelegate {
     padding: 0
     leftPadding: 12
     rightPadding: 12
-    hoverEnabled: true
+    // A touch on Android counts as a hover that never ends: the row kept its
+    // hover colour and its menu chevron after the finger had left.
+    hoverEnabled: Qt.platform.os !== "android" && Qt.platform.os !== "ios"
     clip: true
     Accessible.name: displayTitle
         + (modelData.unread_count > 0 ? qsTr(", %1 unread messages").arg(modelData.unread_count) : "")
@@ -163,6 +171,43 @@ ItemDelegate {
                 || (event.key === Qt.Key_F10 && event.modifiers === Qt.ShiftModifier))) {
             root.openChatMenuAt(root, root.width / 2, root.height)
             event.accepted = true
+        }
+    }
+
+    // WHATSAPPGO_DEBUG_ROWS (on Android: the "rows" render option) logs how
+    // the row's parts were laid out, to chase rows that draw only in part on
+    // a phone. Lengths and kinds only: no names, numbers or message text.
+    Timer {
+        interval: 3000
+        running: typeof debugRows !== "undefined" && debugRows
+        onTriggered: {
+            const parts = []
+            const walk = (item, depth) => {
+                if (depth > 8 || parts.length > 80)
+                    return
+                const type = String(item).split("(")[0].split("_QML")[0]
+                let line = depth + ":" + type + (item.objectName ? "#" + item.objectName : "")
+                    + (item.visible ? "" : ":hidden") + (item.opacity < 1 ? ":op" + item.opacity.toFixed(2) : "")
+                    + "@" + Math.round(item.x) + "," + Math.round(item.y) + "," + Math.round(item.width) + "x" + Math.round(item.height)
+                if (typeof item.text === "string") {
+                    const text = item.text
+                    line += ":len" + text.length
+                        + (/[\uD800-\uDBFF]/.test(text) ? ":emoji" : "")
+                        + (/[\u0590-\u08FF]/.test(text) ? ":rtl" : "")
+                        + (/[\u200B-\u200F\u202A-\u202E\u2066-\u2069]/.test(text) ? ":bidi" : "")
+                        + (typeof item.implicitWidth === "number" ? ":iw" + Math.round(item.implicitWidth) : "")
+                }
+                if (typeof item.status === "number" && typeof item.source !== "undefined")
+                    line += ":status" + item.status
+                parts.push(line)
+                for (let i = 0; i < item.children.length; ++i)
+                    walk(item.children[i], depth + 1)
+            }
+            walk(root, 0)
+            const jid = String(root.modelData.jid || "")
+            console.warn("rowdump y=" + Math.round(root.y) + " domain=" + jid.split("@")[1]
+                + " status=" + root.statusGroupIndex + " fallback=" + root.fallbackIdentity
+                + " keys=" + Object.keys(root.modelData).length + " | " + parts.join(" "))
         }
     }
 
@@ -242,7 +287,9 @@ ItemDelegate {
                     visible: root.statusGroupIndex < 0
                     diameter: 49
                     title: root.displayTitle
+                    jid: String(root.modelData.jid || "")
                     fallbackIdentity: root.fallbackIdentity
+                    letterName: String(root.modelData.push_name || "")
                     source: Theme.fileUrl(root.modelData.avatar_path)
                 }
             }
@@ -376,12 +423,12 @@ ItemDelegate {
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
                     Layout.leftMargin: root.previewKindIcon !== "" ? 2 : 0
-                    text: Theme.emojiRichText(root.previewText)
+                    text: Theme.plainTextEmoji ? root.previewText : Theme.emojiRichText(root.previewText)
                     color: Theme.textMuted
                     font.pixelSize: 14
                     elide: Text.ElideRight
                     maximumLineCount: 1
-                    textFormat: Text.RichText
+                    textFormat: Theme.plainTextEmoji ? Text.PlainText : Text.RichText
                     clip: true
                 }
                 // Search results reach onto the archived shelf, so a row from
@@ -562,13 +609,7 @@ ItemDelegate {
             onClicked: chatListsMenu.opened ? chatListsMenu.close() : chatListsMenu.open()
         }
 
-        Rectangle {
-            Layout.fillWidth: true
-            Layout.preferredHeight: 1
-            Layout.topMargin: 4
-            Layout.bottomMargin: 4
-            color: Theme.border
-        }
+        WhatsAppMenuDivider {}
 
         WhatsAppMenuItem {
             objectName: "chatBlockItem"
@@ -590,7 +631,7 @@ ItemDelegate {
         WhatsAppMenuItem {
             objectName: "chatClearItem"
             text: qsTr("Clear chat")
-            iconSource: Qt.resolvedUrl("icons/block.svg")
+            iconSource: Qt.resolvedUrl("icons/clear-chat.svg")
             onClicked: {
                 chatMenu.close()
                 clearChatDialog.open()
@@ -613,7 +654,7 @@ ItemDelegate {
         id: clearChatDialog
         objectName: "chatClearDialog"
         title: qsTr("Clear this chat?")
-        subtitle: qsTr("The messages are removed from this computer and from your other devices. The chat itself stays in the list.")
+        subtitle: qsTr("The messages are removed from %1 and from your other devices. The chat itself stays in the list.").arg(Theme.thisDevice)
         acceptText: qsTr("Clear chat")
         destructive: true
         onAccepted: backend.clearChat(root.modelData.jid)
@@ -623,7 +664,7 @@ ItemDelegate {
         id: deleteChatDialog
         objectName: "chatDeleteDialog"
         title: qsTr("Delete this chat?")
-        subtitle: qsTr("The conversation is removed from this computer and from your other devices. This cannot be undone.")
+        subtitle: qsTr("The conversation is removed from %1 and from your other devices. This cannot be undone.").arg(Theme.thisDevice)
         acceptText: qsTr("Delete")
         destructive: true
         onAccepted: backend.deleteChat(root.modelData.jid)

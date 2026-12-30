@@ -306,6 +306,39 @@ func TestMarkChatAsReadAppStateEventUpdatesUnreadCount(t *testing.T) {
 	}
 }
 
+// The phone says how far it read. A message that arrived after that point
+// is still unread here, as it is on the phone.
+func TestReadOnThePhoneLeavesLaterMessagesUnread(t *testing.T) {
+	st, err := localstore.OpenMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	ctx := context.Background()
+	jid := types.NewJID("123", types.DefaultUserServer)
+	for _, msg := range []model.Message{
+		{ID: "first", ChatJID: jid.String(), Timestamp: 10_000, Kind: "text", Body: "one", Status: "received"},
+		{ID: "seen", ChatJID: jid.String(), Timestamp: 20_000, Kind: "text", Body: "two", Status: "received"},
+		{ID: "later", ChatJID: jid.String(), Timestamp: 30_000, Kind: "text", Body: "three", Status: "received"},
+	} {
+		if err := st.UpsertMessage(ctx, msg, "Alice", true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := &Client{store: st}
+	c.handleEvent(&waEvents.MarkChatAsRead{JID: jid, Timestamp: time.Unix(40, 0), Action: &waSyncAction.MarkChatAsReadAction{
+		Read:         proto.Bool(true),
+		MessageRange: &waSyncAction.SyncActionMessageRange{LastMessageTimestamp: proto.Int64(20)},
+	}})
+	chat, err := st.GetChat(ctx, jid.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if chat.UnreadCount != 1 {
+		t.Fatalf("after the phone read through the second message, %d are unread, want 1", chat.UnreadCount)
+	}
+}
+
 func TestFullAppStateReplayDoesNotReplaceCurrentUnreadState(t *testing.T) {
 	st, err := localstore.OpenMemory()
 	if err != nil {
@@ -1610,6 +1643,35 @@ func TestHistorySyncPutsBothAddressesOfOnePersonInOneConversation(t *testing.T) 
 	}
 }
 
+// A history conversation carries its other address, and that is enough to pair
+// the two even before the device's own mapping has it.
+func TestHistorySyncPairsTheAddressesAConversationCarries(t *testing.T) {
+	st, err := localstore.OpenMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	ctx := context.Background()
+	phone := types.NewJID("972502215544", types.DefaultUserServer)
+	hidden := types.NewJID("123456789012345", types.HiddenUserServer)
+	if err := st.UpsertMessage(ctx, model.Message{ID: "earlier", ChatJID: phone.String(), Timestamp: 100, Kind: "text", Body: "before", Status: "received"}, "Max Komp", false); err != nil {
+		t.Fatal(err)
+	}
+	c := &Client{store: st, lookupIdentity: func(context.Context, types.JID) types.JID { return types.JID{} }}
+	c.handleHistorySync(&waEvents.HistorySync{Data: &waHistorySync.HistorySync{
+		SyncType: waHistorySync.HistorySync_INITIAL_BOOTSTRAP.Enum(),
+		Conversations: []*waHistorySync.Conversation{{
+			ID:               proto.String(hidden.String()),
+			PnJID:            proto.String(phone.String()),
+			Name:             proto.String("Max Komp"),
+			LastMsgTimestamp: proto.Uint64(1),
+		}},
+	}})
+	if got := st.CanonicalChatJID(ctx, phone.String()); got != hidden.String() {
+		t.Fatalf("the phone address still opens its own conversation: %q", got)
+	}
+}
+
 func TestAMessageUnderTheOtherAddressArrivesUnderTheStoredConversation(t *testing.T) {
 	st, err := localstore.OpenMemory()
 	if err != nil {
@@ -1672,3 +1734,293 @@ func (r *recordingNotifier) Notify(_ context.Context, message notify.Message) er
 }
 func (r *recordingNotifier) Presents() bool { return true }
 func (r *recordingNotifier) Close() error   { return nil }
+
+// A newly linked device is sent push names in a history sync of their own,
+// after the connect-time directory sync has already run.
+func TestPushNameHistorySyncNamesPlaceholderChats(t *testing.T) {
+	st, err := localstore.OpenMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	ctx := context.Background()
+	for _, chat := range []model.Chat{
+		{JID: "179452491378772@lid"},
+		{JID: "15551234567@s.whatsapp.net", Title: "15551234567"},
+		{JID: "1234@lid", Title: "Saved name"},
+	} {
+		if err := st.UpsertChat(ctx, chat); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := &Client{store: st, subs: make(map[uint64]func(gateway.Event))}
+	var emitted []string
+	c.Subscribe(func(event gateway.Event) { emitted = append(emitted, event.Name) })
+	c.handleHistorySync(&waEvents.HistorySync{Data: &waHistorySync.HistorySync{
+		SyncType: waHistorySync.HistorySync_PUSH_NAME.Enum(),
+		Pushnames: []*waHistorySync.Pushname{
+			{ID: proto.String("179452491378772@lid"), Pushname: proto.String("Bancolombia")},
+			{ID: proto.String("15551234567@s.whatsapp.net"), Pushname: proto.String(" Alice ")},
+			{ID: proto.String("1234@lid"), Pushname: proto.String("Weaker name")},
+			{ID: proto.String("120363000000000001@g.us"), Pushname: proto.String("Not a person")},
+			{ID: proto.String("not a jid"), Pushname: proto.String("Nobody")},
+		},
+	}})
+	for jid, want := range map[string]string{
+		"179452491378772@lid":        "Bancolombia",
+		"15551234567@s.whatsapp.net": "Alice",
+		"1234@lid":                   "Saved name",
+	} {
+		chat, err := st.GetChat(ctx, jid)
+		if err != nil || chat.Title != want {
+			t.Fatalf("%s: want title %q, got chat=%#v err=%v", jid, want, chat, err)
+		}
+	}
+	if _, err := st.GetChat(ctx, "120363000000000001@g.us"); err == nil {
+		t.Fatal("a push name created a group chat")
+	}
+	updated := false
+	for _, name := range emitted {
+		updated = updated || name == "chat.updated"
+	}
+	if !updated {
+		t.Fatalf("no chat.updated event, so the list would not refresh: %v", emitted)
+	}
+}
+
+// whatsmeow reports a chat put in or taken out of a list as its own event.
+func TestAChatPutInAListOnThePhoneIsInItHere(t *testing.T) {
+	st, err := localstore.OpenMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	ctx := context.Background()
+	c := &Client{store: st, subs: make(map[uint64]func(gateway.Event))}
+	jid := types.NewJID("123", types.DefaultUserServer)
+	c.handleEvent(&waEvents.LabelEdit{LabelID: "5", Action: &waSyncAction.LabelEditAction{Name: proto.String("Work")}})
+	c.handleEvent(&waEvents.LabelAssociationChat{JID: jid, LabelID: "5", Action: &waSyncAction.LabelAssociationAction{Labeled: proto.Bool(true)}})
+	if ids, err := st.ChatLabelIDs(ctx, jid.String()); err != nil || len(ids) != 1 || ids[0] != "5" {
+		t.Fatalf("after labelling, the chat is in %v (%v), want [5]", ids, err)
+	}
+	c.handleEvent(&waEvents.LabelAssociationChat{JID: jid, LabelID: "5", Action: &waSyncAction.LabelAssociationAction{Labeled: proto.Bool(false)}})
+	if ids, err := st.ChatLabelIDs(ctx, jid.String()); err != nil || len(ids) != 0 {
+		t.Fatalf("after unlabelling, the chat is in %v (%v), want none", ids, err)
+	}
+}
+
+func TestBuiltInListsAreNotListedNextToTheDefaultFilters(t *testing.T) {
+	st, err := localstore.OpenMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	c := &Client{store: st, subs: make(map[uint64]func(gateway.Event))}
+	edit := func(id, name string, kind waSyncAction.LabelEditAction_ListType, active *bool) {
+		c.handleEvent(&waEvents.LabelEdit{LabelID: id, Action: &waSyncAction.LabelEditAction{
+			Name: proto.String(name), Type: kind.Enum(), IsActive: active,
+		}})
+	}
+	// A phone set to Spanish sends its built-in lists under Spanish names.
+	edit("1", "No leídos", waSyncAction.LabelEditAction_UNREAD, nil)
+	edit("2", "Favoritos", waSyncAction.LabelEditAction_FAVORITES, nil)
+	edit("3", "Grupos", waSyncAction.LabelEditAction_GROUPS, nil)
+	edit("4", "Comunidades", waSyncAction.LabelEditAction_COMMUNITY, nil)
+	edit("5", "Work", waSyncAction.LabelEditAction_CUSTOM, nil)
+	edit("6", "Old list", waSyncAction.LabelEditAction_NONE, nil)
+	edit("7", "Switched off", waSyncAction.LabelEditAction_CUSTOM, proto.Bool(false))
+	labels, err := st.ListLabels(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, label := range labels {
+		names = append(names, label.Name)
+	}
+	if fmt.Sprint(names) != "[Work Old list]" {
+		t.Fatalf("lists = %v, want only the account's own lists", names)
+	}
+	if untyped, err := st.HasUntypedLabels(context.Background()); err != nil || untyped {
+		t.Fatalf("lists that arrived with a kind count as untyped: %v %v", untyped, err)
+	}
+}
+
+func TestListsStoredBeforeTheirKindAreFetchedAgainOnce(t *testing.T) {
+	st, err := localstore.OpenMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	ctx := context.Background()
+	fetches := 0
+	c := &Client{store: st, subs: make(map[uint64]func(gateway.Event))}
+	c.fetchAppState = func(_ context.Context, name appstate.WAPatchName, full, _ bool) error {
+		fetches++
+		if name != appstate.WAPatchRegular || !full {
+			t.Fatalf("fetched %s (full %v), want a full copy of the regular collection", name, full)
+		}
+		// The fresh copy says what the stored list really is.
+		c.handleEvent(&waEvents.LabelEdit{LabelID: "1", Action: &waSyncAction.LabelEditAction{
+			Name: proto.String("No leídos"), Type: waSyncAction.LabelEditAction_UNREAD.Enum(),
+		}})
+		return nil
+	}
+	c.backfillLabelTypes()
+	if fetches != 0 {
+		t.Fatalf("a profile without stored lists fetched %d times", fetches)
+	}
+	// List 9 is not in the fresh copy, so it stays untyped; that must not
+	// make every connection fetch the collection again.
+	for _, id := range []string{"1", "9"} {
+		if err := st.UpsertLabel(ctx, model.Label{ID: id, Name: "List " + id, ListType: -1}, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c.backfillLabelTypes()
+	c.backfillLabelTypes()
+	if fetches != 1 {
+		t.Fatalf("fetches = %d, want exactly one", fetches)
+	}
+	labels, err := st.ListLabels(ctx)
+	if err != nil || len(labels) != 1 || labels[0].ID != "9" {
+		t.Fatalf("after the fresh copy lists = %v (%v), want the built-in one hidden and list 9 kept", labels, err)
+	}
+}
+
+func businessEvent(msg *waE2E.Message) *waEvents.Message {
+	return &waEvents.Message{Info: types.MessageInfo{MessageSource: types.MessageSource{
+		Chat: types.NewJID("573000000000", types.DefaultUserServer), Sender: types.NewJID("573000000000", types.DefaultUserServer),
+	}, ID: "biz", Timestamp: time.Unix(100, 0)}, Message: msg}
+}
+
+// A business announcement is a template with no buttons. It was dropped
+// before the store, so a message the phone and WhatsApp Web showed was missing.
+func TestABusinessTemplateWithoutButtonsIsKept(t *testing.T) {
+	m := messageFromEvent(businessEvent(&waE2E.Message{TemplateMessage: &waE2E.TemplateMessage{
+		Format: &waE2E.TemplateMessage_HydratedFourRowTemplate_{
+			HydratedFourRowTemplate: &waE2E.TemplateMessage_HydratedFourRowTemplate{
+				HydratedContentText: proto.String("¡Hola Buenas tardes! 👋\nQueremos compartirte una información importante."),
+				HydratedFooterText:  proto.String("Cordialmente, BeFast."),
+			},
+		},
+	}}))
+	if m.Kind != "text" || m.Prompt != nil {
+		t.Fatalf("kind %q prompt %+v, want plain text", m.Kind, m.Prompt)
+	}
+	if m.Body != "¡Hola Buenas tardes! 👋\nQueremos compartirte una información importante.\nCordialmente, BeFast." {
+		t.Fatalf("body %q", m.Body)
+	}
+	interactive := messageFromEvent(businessEvent(&waE2E.Message{TemplateMessage: &waE2E.TemplateMessage{
+		Format: &waE2E.TemplateMessage_InteractiveMessageTemplate{
+			InteractiveMessageTemplate: &waE2E.InteractiveMessage{Body: &waE2E.InteractiveMessage_Body{Text: proto.String("Horario")}},
+		},
+	}}))
+	if interactive.Kind != "text" || interactive.Body != "Horario" {
+		t.Fatalf("interactive template = %q %q", interactive.Kind, interactive.Body)
+	}
+}
+
+// The picture above a template's text was never read, so it never showed.
+func TestABusinessTemplatePictureIsAnAttachment(t *testing.T) {
+	evt := businessEvent(&waE2E.Message{TemplateMessage: &waE2E.TemplateMessage{
+		HydratedTemplate: &waE2E.TemplateMessage_HydratedFourRowTemplate{
+			Title: &waE2E.TemplateMessage_HydratedFourRowTemplate_ImageMessage{ImageMessage: &waE2E.ImageMessage{
+				Mimetype: proto.String("image/jpeg"), FileLength: proto.Uint64(42), DirectPath: proto.String("/v/x"),
+			}},
+			HydratedContentText: proto.String("Horario navideño"),
+			HydratedButtons: []*waE2E.HydratedTemplateButton{{HydratedButton: &waE2E.HydratedTemplateButton_QuickReplyButton{
+				QuickReplyButton: &waE2E.HydratedTemplateButton_HydratedQuickReplyButton{ID: proto.String("q"), DisplayText: proto.String("Ok")},
+			}}},
+		},
+	}})
+	m := messageFromEvent(evt)
+	if m.Kind != "image" || m.Body != "Horario navideño" || m.MediaSize != 42 {
+		t.Fatalf("message = kind %q body %q size %d, want the picture with its text", m.Kind, m.Body, m.MediaSize)
+	}
+	if m.Prompt == nil || len(m.Prompt.Choices) != 1 {
+		t.Fatalf("the quick reply under the picture was lost: %+v", m.Prompt)
+	}
+	// The stored payload is what later downloads read the attachment from.
+	if downloadableFromMessage(evt.Message) == nil {
+		t.Fatal("the payload kept for downloads has no attachment in it")
+	}
+}
+
+// The phone read the chat, and its receipt named a message this device never
+// stored. The chat must still be read here, but a message that arrived after
+// the reading must stay unread.
+func TestReadingOnThePhoneClearsUnreadWhenTheNewestMessageIsMissing(t *testing.T) {
+	st, err := localstore.OpenMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	ctx := context.Background()
+	jid := types.NewJID("573000000000", types.DefaultUserServer)
+	for _, m := range []model.Message{
+		{ID: "older", ChatJID: jid.String(), SenderJID: jid.String(), Timestamp: 1000, Kind: "text", Body: "No encuentro un servicio", Status: "received"},
+		{ID: "later", ChatJID: jid.String(), SenderJID: jid.String(), Timestamp: 9000, Kind: "text", Body: "after", Status: "received"},
+	} {
+		if err := st.UpsertMessage(ctx, m, "Be Fast", true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := &Client{store: st}
+	c.handleReceipt(&waEvents.Receipt{
+		MessageSource: types.MessageSource{Chat: jid, Sender: types.NewJID("999", types.DefaultUserServer), IsFromMe: true},
+		MessageIDs:    []types.MessageID{"template-never-stored"},
+		Timestamp:     time.UnixMilli(5000),
+		Type:          types.ReceiptTypeRead,
+	})
+	chat, err := st.GetChat(ctx, jid.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if chat.UnreadCount != 1 {
+		t.Fatalf("unread = %d, want only the message that came after the reading", chat.UnreadCount)
+	}
+	// Somebody else reading this account's message says nothing about this
+	// account's own unread messages.
+	c.handleReceipt(&waEvents.Receipt{
+		MessageSource: types.MessageSource{Chat: jid, Sender: jid},
+		MessageIDs:    []types.MessageID{"mine"},
+		Timestamp:     time.UnixMilli(10000),
+		Type:          types.ReceiptTypeRead,
+	})
+	if chat, err = st.GetChat(ctx, jid.String()); err != nil || chat.UnreadCount != 1 {
+		t.Fatalf("their read receipt changed this account's unread count: %d (%v)", chat.UnreadCount, err)
+	}
+}
+
+func TestStatusUpdatesFromBeforeLinkingAreKept(t *testing.T) {
+	st, err := localstore.OpenMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	ctx := context.Background()
+	c := &Client{store: st}
+	posted := time.Now().Add(-2 * time.Hour)
+	c.handleHistorySync(&waEvents.HistorySync{Data: &waHistorySync.HistorySync{
+		SyncType: waHistorySync.HistorySync_INITIAL_STATUS_V3.Enum(),
+		StatusV3Messages: []*waWeb.WebMessageInfo{{
+			Key: &waCommon.MessageKey{
+				ID:          proto.String("STATUS1"),
+				RemoteJID:   proto.String("status@broadcast"),
+				FromMe:      proto.Bool(false),
+				Participant: proto.String("573000000001@s.whatsapp.net"),
+			},
+			MessageTimestamp: proto.Uint64(uint64(posted.Unix())),
+			PushName:         proto.String("George"),
+			Message:          &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: proto.String("Feliz Navidad")}},
+		}},
+	}})
+	groups, err := st.ListStatusGroups(ctx, time.Now().Add(-24*time.Hour).UnixMilli(), 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(groups) != 1 || len(groups[0].Items) != 1 || groups[0].Items[0].Body != "Feliz Navidad" ||
+		groups[0].SenderJID != "573000000001@s.whatsapp.net" {
+		t.Fatalf("status groups = %+v, want George's one update", groups)
+	}
+}

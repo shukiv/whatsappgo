@@ -19,6 +19,9 @@ Popup {
     property string targetTitle: ""
     property string capturedReply: ""
     property bool createStickerOnOpen: false
+    // On a phone the picker stands in for the keyboard: search waits for a
+    // tap, and the picker stays open so several emoji can be picked.
+    property bool touchFirst: false
 
     function openStickerCreator() {
         if (!allowMedia || !client) return
@@ -205,7 +208,7 @@ Popup {
         targetChat = client ? String(client.selectedChat.jid || "") : ""
         targetTitle = client ? String(client.selectedChat.title || targetChat) : ""
         capturedReply = replyTo
-        if (selectedTab === 0) Qt.callLater(() => searchField.forceActiveFocus())
+        if (selectedTab === 0 && !touchFirst) Qt.callLater(() => searchField.forceActiveFocus())
         if (createStickerOnOpen) {
             createStickerOnOpen = false
             Qt.callLater(() => { if (root.opened && root.selectedTab === 2) expressionPanel.chooseStickerImage() })
@@ -348,7 +351,7 @@ Popup {
                 onClicked: {
                     emojiPreferences.recent = [String(modelData)].concat(emojiPreferences.recent.filter(entry => entry !== String(modelData))).slice(0, 48)
                     root.emojiChosen(root.glyph(modelData))
-                    root.close()
+                    if (!root.touchFirst) root.close()
                 }
                 contentItem: Label {
                     text: root.glyph(parent.modelData)

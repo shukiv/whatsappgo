@@ -74,7 +74,12 @@ Popup {
         nameField.text = ""
         filterField.text = ""
     }
-    onOpened: { filterField.forceActiveFocus(Qt.TabFocusReason); searchNow() }
+    onOpened: {
+        // On a phone the keyboard would cover the list; search waits for a tap.
+        if (Qt.platform.os !== "android" && Qt.platform.os !== "ios")
+            filterField.forceActiveFocus(Qt.TabFocusReason)
+        searchNow()
+    }
     onClosed: {
         searchDelay.stop()
         searchToken = ""
@@ -241,8 +246,10 @@ Popup {
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 2
-                        Label { Layout.fillWidth: true; text: modelData.name; textFormat: Text.PlainText; color: Theme.text; elide: Text.ElideRight }
-                        Label { Layout.fillWidth: true; text: modelData.phone; visible: text !== ""; color: Theme.textMuted; elide: Text.ElideRight; font.pixelSize: 12 }
+                        // The row reads left to right, so a Hebrew or Arabic name
+                        // starts beside the picture, not against the + button.
+                        Label { Layout.fillWidth: true; horizontalAlignment: Text.AlignLeft; text: modelData.name; textFormat: Text.PlainText; color: Theme.text; elide: Text.ElideRight }
+                        Label { Layout.fillWidth: true; horizontalAlignment: Text.AlignLeft; text: modelData.phone; visible: text !== ""; color: Theme.textMuted; elide: Text.ElideRight; font.pixelSize: 12 }
                     }
                     TintedIcon { Layout.preferredWidth: 20; Layout.preferredHeight: 20; source: Qt.resolvedUrl(parent.parent.selected ? "icons/check.svg" : "icons/plus.svg"); tint: Theme.primary }
                 }

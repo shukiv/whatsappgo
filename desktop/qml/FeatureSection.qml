@@ -28,7 +28,8 @@ RowLayout {
         switch (section) {
         case "status": return qsTr("Status")
         case "calls": return qsTr("Calls")
-        case "channels": return qsTr("Channels")
+        // On a phone, channels are half of the Updates tab.
+        case "channels": return root.narrow ? qsTr("Updates") : qsTr("Channels")
         case "communities": return qsTr("Communities")
         case "profile": return qsTr("Profile")
         default: return ""
@@ -72,7 +73,7 @@ RowLayout {
         case "calls": return qsTr("Synced voice and video call records appear here. Placing calls is not supported by the protocol library yet.")
         case "channels": return qsTr("Channels you follow are loaded directly from WhatsApp.")
         case "communities": return qsTr("Communities associated with your joined groups appear here.")
-        case "profile": return qsTr("Your linked-device identity and application preferences are available on this computer.")
+        case "profile": return qsTr("Your linked-device identity and application preferences are available on %1.").arg(Theme.thisDevice)
         default: return ""
         }
     }
@@ -84,10 +85,27 @@ RowLayout {
         return String(text || "").replace(/\s+/g, " ").trim()
     }
 
+    // A call row names its day the way a chat row does. A time alone could be
+    // any day, and WhatsApp Web writes the weekday or the date.
+    function callTime(epochMillis) {
+        return RowTime.label(epochMillis)
+    }
+
+    // What WhatsApp Web's status line under a call says: which way it went,
+    // and whether it was missed.
+    function callSummary(call) {
+        if (call.incoming && call.result === "missed")
+            return call.video ? qsTr("↙ Missed video call") : qsTr("↙ Missed voice call")
+        if (call.incoming)
+            return call.video ? qsTr("↙ Incoming video call") : qsTr("↙ Incoming voice call")
+        return call.video ? qsTr("↗ Outgoing video call") : qsTr("↗ Outgoing voice call")
+    }
+
     signal createChannelRequested()
     signal followChannelRequested()
     signal createCommunityRequested()
     signal channelRequested(string jid, string name)
+    signal statusRequested()
 
     function jidLabel(jid) {
         const value = String(jid || "")
@@ -138,6 +156,23 @@ RowLayout {
                     background: Rectangle { radius: 20; color: parent.hovered ? Theme.hoverRow : "transparent" }
                     ToolTip.visible: hovered
                     ToolTip.text: Accessible.name
+                }
+            }
+
+            Row {
+                visible: root.narrow && root.section === "channels"
+                Layout.leftMargin: 18
+                Layout.bottomMargin: 8
+                spacing: 8
+                ChatFilterChip {
+                    objectName: "updatesStatusChip"
+                    text: qsTr("Status")
+                    onClicked: root.statusRequested()
+                }
+                ChatFilterChip {
+                    objectName: "updatesChannelsChip"
+                    text: qsTr("Channels")
+                    selected: true
                 }
             }
 
@@ -193,22 +228,25 @@ RowLayout {
                 delegate: ItemDelegate {
                     required property var modelData
                     width: ListView.view.width
-                    height: 84
+                    // A channel's row is a chat row, as in WhatsApp Web.
+                    readonly property bool channelRow: root.section === "channels"
+                    height: channelRow ? 72 : 84
                     leftPadding: 16
                     rightPadding: 16
                     background: Rectangle { color: parent.hovered ? Theme.hoverRow : Theme.surface }
                     contentItem: RowLayout {
                         spacing: 12
                         Avatar {
-                            Layout.preferredWidth: 56
-                            Layout.preferredHeight: 56
-                            diameter: 56
+                            Layout.preferredWidth: diameter
+                            Layout.preferredHeight: diameter
+                            diameter: root.section === "channels" ? 48 : 56
                             title: {
                                 if (root.section === "status") return modelData.sender_name || root.jidLabel(modelData.sender_jid)
 								if (root.section === "calls") return modelData.peer_name || root.jidLabel(modelData.peer_jid)
                                 return modelData.name || "?"
                             }
-						source: root.section === "calls" ? Theme.fileUrl(modelData.peer_avatar_path) : ""
+						source: root.section === "calls" ? Theme.fileUrl(modelData.peer_avatar_path)
+							: root.section === "channels" ? Theme.fileUrl(modelData.avatar_path) : ""
                         }
                         ColumnLayout {
                             Layout.fillWidth: true
@@ -230,9 +268,9 @@ RowLayout {
 									if (root.section === "calls") return modelData.peer_name || root.jidLabel(modelData.peer_jid)
                                     return modelData.name || qsTr("Unnamed")
                                 }
-                                color: root.section === "calls" && modelData.result === "missed" ? Theme.danger : Theme.text
+                                color: Theme.text
                                 font.pixelSize: 16
-                                font.weight: Font.Medium
+                                font.weight: root.section === "channels" ? Font.Normal : Font.Medium
                                 elide: Text.ElideRight
                             }
                             Label {
@@ -240,15 +278,19 @@ RowLayout {
                                 Layout.fillWidth: true
                                 Layout.minimumWidth: 0
                                 horizontalAlignment: Text.AlignLeft
-                                text: Theme.emojiRichText(
-                                    root.section === "status"
+                                readonly property string plain: root.section === "status"
                                         ? modelData.body || (modelData.kind === "image" ? qsTr("Photo") : modelData.kind)
                                         : root.section === "calls"
-                                            ? (modelData.video ? qsTr("Video") : qsTr("Voice")) + " · " + modelData.result
+                                            ? root.callSummary(modelData)
                                             : root.section === "channels"
-                                                ? root.oneLine(modelData.description) || qsTr("%1 followers").arg(modelData.subscriber_count || 0)
-                                                : root.oneLine(modelData.description) || qsTr("%1 participants").arg(modelData.participant_count || 0))
-                                color: Theme.textMuted
+                                                // The newest post, as Web shows it; the description
+                                                // only while no post is kept here.
+                                                ? root.oneLine(modelData.last_message_preview) || root.oneLine(modelData.description)
+                                                    || qsTr("%1 followers").arg(modelData.subscriber_count || 0)
+                                                : root.oneLine(modelData.description) || qsTr("%1 participants").arg(modelData.participant_count || 0)
+                                text: Theme.plainTextEmoji ? plain : Theme.emojiRichText(plain)
+                                color: root.section === "calls" && modelData.incoming && modelData.result === "missed"
+                                       ? Theme.danger : Theme.textMuted
                                 font.pixelSize: 14
                                 elide: Text.ElideRight
                                 // A channel description carries its own line
@@ -256,52 +298,50 @@ RowLayout {
                                 // height and runs under the actions beside it.
                                 maximumLineCount: 1
                                 wrapMode: Text.NoWrap
-                                textFormat: Text.RichText
+                                // Rich text cannot elide, so it is cut at the edge instead.
+                                textFormat: Theme.plainTextEmoji ? Text.PlainText : Text.RichText
+                                clip: true
                             }
                         }
                         Label {
                             visible: root.section === "status" || root.section === "calls"
-                            text: Qt.formatTime(new Date(modelData.timestamp || 0), "HH:mm")
+                            text: root.section === "calls" ? root.callTime(modelData.timestamp)
+                                  : RowTime.clock(new Date(modelData.timestamp || 0))
                             color: Theme.textMuted
                             font.pixelSize: 11
                         }
-                        // A followed channel can be muted or left from its row,
-                        // which is what the PWA offers on the channel itself.
-                        ThemedToolButton {
-                            objectName: "channelMuteButton"
-                            visible: root.section === "channels"
-                            Layout.preferredWidth: 36
-                            Layout.preferredHeight: 36
-                            iconSource: Qt.resolvedUrl("icons/mute.svg")
-                            iconSize: 17
-                            iconTint: modelData.muted ? Theme.primary : Theme.icon
-                            Accessible.name: modelData.muted ? qsTr("Unmute channel") : qsTr("Mute channel")
-                            onClicked: backend.setChannelMuted(modelData.jid, !modelData.muted)
-                            background: Rectangle { radius: 18; color: parent.hovered ? Theme.hoverRow : "transparent" }
-                            ToolTip.visible: hovered
-                            ToolTip.text: Accessible.name
-                        }
-                        AbstractButton {
-                            id: leaveChannel
-                            objectName: "channelLeaveButton"
-                            visible: root.section === "channels"
-                            implicitWidth: leaveLabel.implicitWidth + 28
-                            implicitHeight: 32
-                            Accessible.name: qsTr("Leave %1").arg(modelData.name || "")
-                            onClicked: backend.setChannelFollowed(modelData.jid, false)
-                            background: Rectangle {
-                                radius: 16
-                                color: leaveChannel.hovered ? Theme.hoverRow : "transparent"
-                                border.width: 1
-                                border.color: Theme.border
+                        // When the newest post came and how many are unread,
+                        // drawn as a chat row draws them.
+                        ColumnLayout {
+                            visible: root.section === "channels" && Number(modelData.last_message_at || 0) > 0
+                            Layout.alignment: Qt.AlignTop | Qt.AlignRight
+                            Layout.topMargin: 2
+                            spacing: 6
+                            readonly property int unread: Number(modelData.unread_count || 0)
+                            Label {
+                                objectName: "channelRowTime"
+                                Layout.alignment: Qt.AlignRight
+                                text: RowTime.label(modelData.last_message_at)
+                                color: parent.unread > 0 ? Theme.primary : Theme.textMuted
+                                font.pixelSize: 12
+                                font.weight: parent.unread > 0 ? Font.DemiBold : Font.Normal
                             }
-                            contentItem: Label {
-                                id: leaveLabel
-                                text: qsTr("Leave")
-                                color: Theme.danger
-                                font.pixelSize: 13
-                                horizontalAlignment: Text.AlignHCenter
-                                verticalAlignment: Text.AlignVCenter
+                            Rectangle {
+                                objectName: "channelUnreadBadge"
+                                visible: parent.unread > 0
+                                Layout.alignment: Qt.AlignRight
+                                Layout.preferredWidth: parent.unread > 99 ? 26 : 20
+                                Layout.preferredHeight: 20
+                                radius: height / 2
+                                color: Theme.primary
+                                Accessible.name: qsTr("%1 unread posts").arg(parent.unread)
+                                Label {
+                                    anchors.centerIn: parent
+                                    text: parent.parent.unread > 99 ? "99+" : parent.parent.unread
+                                    color: Theme.primaryText
+                                    font.pixelSize: 11
+                                    font.weight: Font.DemiBold
+                                }
                             }
                         }
                     }

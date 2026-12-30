@@ -21,7 +21,7 @@ The audit covers visible features, menus, icons, geometry, enabled/disabled beha
 - No messages, reactions, pins, blocks, deletes, calls, or other account mutations were performed.
 - WhatsAppGo was inspected from its QML and Go implementation, the supplied screenshots, and the existing desktop test suite.
 
-The full traversal ledger is in [WHATSAPP_WEB_PWA_CONTROL_INVENTORY.md](./WHATSAPP_WEB_PWA_CONTROL_INVENTORY.md). It records each top-level surface, menu, submenu, selection state, confirmation boundary, and the message-state matrix. This audit is the prioritized interpretation of that inventory.
+The full traversal ledger is in [WHATSAPP_WEB_PWA_CONTROL_INVENTORY.md](./WHATSAPP_WEB_PWA_CONTROL_INVENTORY.md). The 2026-12-29 measurements of menus, the composer, default avatars, times, contact info, New chat and Channels are in [WHATSAPP_WEB_MEASUREMENTS.md](./WHATSAPP_WEB_MEASUREMENTS.md). It records each top-level surface, menu, submenu, selection state, confirmation boundary, and the message-state matrix. This audit is the prioritized interpretation of that inventory.
 
 WhatsApp Web changes frequently. The dimensions below are a reference snapshot, not immutable constants. Preserve the relationships and density before chasing single pixels.
 

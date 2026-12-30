@@ -1,0 +1,154 @@
+name: Android
+
+# Builds the Android app: the window with Qt for Android, and the daemon as a
+# Go library inside it (cmd/whatsappd/android.go), for arm64 phones. The APK
+# CI keeps is unsigned. For a release the sign job signs it with the release
+# key, from the secrets the caller passes, and uploads it to the draft release;
+# every release must use that key, because a phone can take an update signed
+# with another key only by uninstalling, which unlinks WhatsApp.
+#
+# An emulator is the only Android CI can run, and GitHub's are x86_64. An
+# x86_64 build of the app does not run (see packaging/android/build.sh), so
+# the emulator runs the arm64 build through Android's ARM translation, from a
+# copy it signs with a key made for the run. That copy is never uploaded.
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: 'Version stamped into the daemon; empty lets scripts/version.sh decide'
+        type: string
+        default: ''
+      release:
+        description: 'Release tag to upload the signed APK to; empty keeps the unsigned APK as a workflow artifact'
+        type: string
+        default: ''
+    secrets:
+      ANDROID_KEYSTORE_BASE64:
+        required: false
+      ANDROID_KEYSTORE_PASSWORD:
+        required: false
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    env:
+      WHATSAPPGO_VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.x'
+          cache: true
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build
+      # The NDK Qt 6.9 for Android is built with.
+      - run: >-
+          yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --install
+          "ndk;26.1.10909125" "platforms;android-35" "build-tools;35.0.0" > /dev/null
+      # The same Qt as release.yml's QT_VERSION. Qt for Android builds with
+      # tools from the desktop Qt of the same version.
+      - name: Qt for Android and the desktop Qt
+        run: |
+          pip install aqtinstall==3.3.0
+          aqt install-qt linux desktop 6.9.3 linux_gcc_64 -O "${RUNNER_TEMP}/Qt" -m qtmultimedia qtshadertools
+          aqt install-qt all_os android 6.9.3 android_arm64_v8a -O "${RUNNER_TEMP}/Qt" -m qtmultimedia qtshadertools
+      - name: Build
+        run: |
+          QT_ANDROID="${RUNNER_TEMP}/Qt/6.9.3/android_arm64_v8a" QT_HOST="${RUNNER_TEMP}/Qt/6.9.3/gcc_64" \
+          ANDROID_SDK_ROOT="${ANDROID_HOME}" ANDROID_NDK_ROOT="${ANDROID_HOME}/ndk/26.1.10909125" \
+          packaging/android/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WhatsAppGo-android-arm64-v8a-unsigned
+          path: desktop/build-android-arm64-v8a/android-build/whatsappgo.apk
+          if-no-files-found: error
+
+  emulator:
+    needs: apk
+    # API 34's ARM translation stops at an instruction the Go runtime uses
+    # (MRS CNTFRQ_EL0, in procyield), which an arm64 phone runs; newer images
+    # are tried for one that translates it.
+    strategy:
+      fail-fast: false
+      matrix:
+        api-level: [35, 36]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: WhatsAppGo-android-arm64-v8a-unsigned
+          path: apk
+      # Not a secret: the key exists for this run only, signs only the copy the
+      # emulator installs, and is gone with the runner.
+      - name: A copy signed with a key for this run
+        run: |
+          keytool -genkeypair -keystore "${RUNNER_TEMP}/run.keystore" -alias run -keyalg RSA -keysize 2048 \
+                  -validity 2 -storepass run-only-key -keypass run-only-key -dname CN=whatsappgo-ci
+          "$(ls -d "${ANDROID_HOME}"/build-tools/* | sort -V | tail -n 1)/apksigner" sign \
+                  --ks "${RUNNER_TEMP}/run.keystore" --ks-pass pass:run-only-key \
+                  --out "${RUNNER_TEMP}/emulator.apk" apk/whatsappgo.apk
+      - name: Let the emulator use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      # The action runs each line of script on its own, so it is one command.
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api-level }}
+          arch: x86_64
+          target: google_apis
+          script: packaging/android/smoke.sh ${{ runner.temp }}/emulator.apk android-smoke
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-smoke-api${{ matrix.api-level }}
+          path: android-smoke
+
+  # Signing runs on a fresh runner that builds nothing: it takes the APK the
+  # apk job uploaded and runs only the SDK's own apksigner and gh, so nothing
+  # a build downloads shares a machine with the release key. The key exists
+  # there for this one step. The upload is refused unless the APK carries the
+  # release certificate, whose SHA-256 the README publishes for anyone
+  # checking a download.
+  sign:
+    needs: apk
+    if: inputs.release != ''
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: WhatsAppGo-android-arm64-v8a-unsigned
+          path: apk
+      - name: Sign with the release key and upload
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release }}
+          RELEASE_CERT_SHA256: d0cf6a5747e2c99a5e3a6572db7f52fda74390aa54804a71bc7cf7efd79ec43e
+        run: |
+          set -euo pipefail
+          test -n "${KEYSTORE_BASE64}" && test -n "${KEYSTORE_PASSWORD}"
+          keystore="${RUNNER_TEMP}/release.keystore"
+          trap 'rm -f "${keystore}"' EXIT
+          printf '%s' "${KEYSTORE_BASE64}" | base64 -d > "${keystore}"
+          apksigner="$(ls -d "${ANDROID_HOME}"/build-tools/* | sort -V | tail -n 1)/apksigner"
+          "${apksigner}" sign --ks "${keystore}" --ks-key-alias whatsappgo \
+                  --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEYSTORE_PASSWORD \
+                  --out WhatsAppGo-android-arm64.apk apk/whatsappgo.apk
+          "${apksigner}" verify --print-certs WhatsAppGo-android-arm64.apk \
+                  | grep -qx "Signer #1 certificate SHA-256 digest: ${RELEASE_CERT_SHA256}"
+          gh release upload "${TAG}" WhatsAppGo-android-arm64.apk --repo "${GITHUB_REPOSITORY}" --clobber

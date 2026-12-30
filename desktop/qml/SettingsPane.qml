@@ -36,6 +36,8 @@ ColumnLayout {
     readonly property alias spellLanguage: composerSettings.spellLanguage
     property var spellingDictionaries: []
     property string spellingError: ""
+    // The You tab of the bottom tab bar: its top page is a tab, not a page to go back from.
+    property bool tabRoot: false
 
     Settings {
         id: composerSettings
@@ -57,6 +59,8 @@ ColumnLayout {
     signal shortcutsRequested()
     signal appearanceRequested()
     signal bugReportRequested()
+    signal appSettingsRequested()
+    signal addAccountRequested()
     signal backRequested()
 
     function goBack() {
@@ -238,6 +242,7 @@ ColumnLayout {
             spacing: 12
             ThemedToolButton {
                 objectName: "settingsBackButton"
+                visible: !root.tabRoot || root.openSection !== "" || settingsSearch.text !== ""
                 Layout.preferredWidth: 40
                 Layout.preferredHeight: 40
                 iconSource: Qt.resolvedUrl("icons/back.svg")
@@ -249,7 +254,8 @@ ColumnLayout {
             Label {
                 objectName: "settingsTitle"
                 Layout.fillWidth: true
-                text: root.openSection === "" ? qsTr("Settings") : root.sectionTitle(root.openSection)
+                text: root.openSection !== "" ? root.sectionTitle(root.openSection)
+                    : root.tabRoot ? qsTr("You") : qsTr("Settings")
                 color: Theme.text
                 font.pixelSize: 19
                 font.weight: Font.Medium
@@ -275,6 +281,7 @@ ColumnLayout {
         case "auto_download": return qsTr("Media auto-download")
         case "blocked": return qsTr("Blocked contacts")
         case "help": return qsTr("Help")
+        case "app": return qsTr("WhatsAppGo")
         default: return qsTr("Settings")
         }
     }
@@ -346,7 +353,9 @@ ColumnLayout {
                         { key: "chats", label: qsTr("Chats"), description: qsTr("Theme, wallpaper and composer preferences"), icon: "chats.svg" },
                         { key: "notifications", label: qsTr("Notifications"), description: qsTr("Messages, groups, previews and sounds"), icon: "bell.svg" },
                         { key: "shortcuts", label: qsTr("Keyboard shortcuts"), description: qsTr("Quick actions"), icon: "edit.svg" },
-                        { key: "help", label: qsTr("Help and feedback"), description: qsTr("Updates and reporting a problem"), icon: "info.svg" }
+                        { key: "help", label: qsTr("Help and feedback"), description: qsTr("Updates and reporting a problem"), icon: "info.svg" },
+                        // What WhatsApp Web has no place for: this app's own settings.
+                        { key: "app", label: qsTr("WhatsAppGo"), description: qsTr("GIF search, more accounts and the connection"), icon: "settings.svg" }
                     ].filter(item => (item.label + " " + item.description).toLowerCase().indexOf(settingsSearch.text.toLowerCase().trim()) >= 0)
                     SettingsRow {
                         required property var modelData
@@ -536,7 +545,7 @@ ColumnLayout {
                 SettingsRow {
                     Layout.fillWidth: true
                     text: qsTr("Security notifications")
-                    description: qsTr("Security-code change alerts on this computer")
+                    description: qsTr("Security-code change alerts on %1").arg(Theme.thisDevice)
                     iconSource: Qt.resolvedUrl("icons/shield.svg")
                     showChevron: true
                     onClicked: root.openSection = "security"
@@ -546,6 +555,8 @@ ColumnLayout {
                 // before anything is written; see Main.qml's saveAccountDialog.
                 SettingsRow {
                     objectName: "settingsSaveAccountFile"
+                    // A desktop flow: the phone app holds one account.
+                    visible: Qt.platform.os !== "android" && Qt.platform.os !== "ios"
                     Layout.fillWidth: true
                     text: qsTr("Save account file")
                     description: qsTr("Download this account as one file another machine can import")
@@ -585,8 +596,8 @@ ColumnLayout {
                 SettingsToggleRow {
                     objectName: "settingsSecurityNotifications"
                     Layout.fillWidth: true
-                    text: qsTr("Show security notifications on this computer")
-                    description: qsTr("Receive an alert when a contact's security code changes. Muted chats stay quiet. Alerts are silent on Linux; other desktops use their system sound settings. This preference applies only to this account on this computer.")
+                    text: qsTr("Show security notifications on %1").arg(Theme.thisDevice)
+                    description: qsTr("Receive an alert when a contact's security code changes. Muted chats stay quiet. Alerts are silent on Linux; other desktops use their system sound settings. This preference applies only to this account on %1.").arg(Theme.thisDevice)
                     on: backend.notificationSettings.security === true
                     enabled: backend.daemonConnected && !backend.notificationSettingsBusy && backend.notificationSettings.security !== undefined
                     onSwitched: value => backend.setNotificationSetting("security", value)
@@ -647,7 +658,6 @@ ColumnLayout {
                     text: qsTr("Blocked contacts")
                     trailingText: backend.blockedContacts.length > 0
                         ? String(backend.blockedContacts.length) : ""
-                    iconSource: Qt.resolvedUrl("icons/block.svg")
                     onClicked: root.openSection = "blocked"
                 }
                 SettingsToggleRow {
@@ -983,7 +993,7 @@ ColumnLayout {
                 Label {
                     Layout.fillWidth: true
                     Layout.margins: 22
-                    text: qsTr("Saved for this account on this computer. Muted chats remain muted. Your desktop must also allow notifications for WhatsAppGo.")
+                    text: qsTr("Saved for this account on %1. Muted chats remain muted. Your desktop must also allow notifications for WhatsAppGo.").arg(Theme.thisDevice)
                     font.pixelSize: 13
                     color: Theme.textMuted
                     wrapMode: Text.Wrap
@@ -1120,6 +1130,43 @@ ColumnLayout {
                     text: qsTr("Report a problem")
                     iconSource: Qt.resolvedUrl("icons/bug.svg")
                     onClicked: root.bugReportRequested()
+                }
+            }
+
+            // WhatsAppGo: what is this app's own rather than WhatsApp's. It
+            // used to sit on the main screens, where WhatsApp Web has nothing.
+            ColumnLayout {
+                Layout.fillWidth: true
+                Layout.margins: 22
+                visible: root.openSection === "app"
+                spacing: 0
+
+                SettingsRow {
+                    objectName: "settingsRow_gifSearch"
+                    Layout.fillWidth: true
+                    text: qsTr("GIF search")
+                    description: qsTr("Your GIPHY or KLIPY key for the emoji picker")
+                    showChevron: true
+                    iconSource: Qt.resolvedUrl("icons/settings.svg")
+                    onClicked: root.appSettingsRequested()
+                }
+                // A second account is a desktop flow; the phone app holds one.
+                SettingsRow {
+                    objectName: "settingsRow_addAccount"
+                    visible: Qt.platform.os !== "android" && Qt.platform.os !== "ios"
+                    Layout.fillWidth: true
+                    text: qsTr("Add another account")
+                    description: qsTr("Link a second WhatsApp account and switch between them")
+                    iconSource: Qt.resolvedUrl("icons/new-chat.svg")
+                    onClicked: root.addAccountRequested()
+                }
+                SettingsRow {
+                    objectName: "settingsRow_reconnect"
+                    Layout.fillWidth: true
+                    text: qsTr("Reconnect")
+                    description: qsTr("Connect to WhatsApp again now")
+                    iconSource: Qt.resolvedUrl("icons/reconnect.svg")
+                    onClicked: backend.reconnect()
                 }
             }
         }

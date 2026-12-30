@@ -10,6 +10,9 @@ Item {
     signal filterSelected(string filter)
 
     implicitHeight: 42
+    // WhatsApp Web folds the chips that do not fit behind a chevron. A finger
+    // scrolls the row instead, as the phone app's does, so a phone shows them all.
+    readonly property bool showAllChips: width >= 440 || Qt.platform.os === "android" || Qt.platform.os === "ios"
 
     function selectFilter(filter) {
         selectedFilter = filter
@@ -63,7 +66,7 @@ Item {
             }
             ChatFilterChip {
                 objectName: "filterGroupsButton"
-                visible: root.width >= 440
+                visible: root.showAllChips
                 text: qsTr("Groups")
                 selected: root.selectedFilter === "groups"
                 onClicked: root.selectFilter("groups")
@@ -73,7 +76,7 @@ Item {
                 ChatFilterChip {
                     required property var modelData
                     readonly property string filterKey: "label:" + String(modelData.id)
-                    visible: root.width >= 440
+                    visible: root.showAllChips
                     text: modelData.name || modelData.id
                     selected: root.selectedFilter === filterKey
                     onClicked: root.selectFilter(filterKey)
@@ -87,7 +90,7 @@ Item {
                 // fit, and collapses to a chevron over the hidden ones when they
                 // do not. Showing "+" while chips are hidden would describe the
                 // wrong action.
-                readonly property bool collapsed: root.width < 440
+                readonly property bool collapsed: !root.showAllChips
                 iconSource: Qt.resolvedUrl(collapsed ? "icons/chevron-right.svg" : "icons/plus.svg")
                 iconSize: collapsed ? 14 : 16
                 rotation: collapsed ? 90 : 0
@@ -108,27 +111,29 @@ Item {
 
     WhatsAppMenuPopup {
         id: filterMenu
+        objectName: "filterMenu"
         width: 210
         x: Math.max(8, root.width - width - 12)
         y: root.height - 2
 
+        // Only the chips folded away; Unread and Favorites are still on show.
         WhatsAppMenuItem {
-            text: qsTr("Unread chats")
-            checkable: true
-            checked: root.selectedFilter === "unread"
-            onClicked: { root.selectFilter("unread"); filterMenu.close() }
-        }
-        WhatsAppMenuItem {
-            text: qsTr("Favorite chats")
-            checkable: true
-            checked: root.selectedFilter === "favorites"
-            onClicked: { root.selectFilter("favorites"); filterMenu.close() }
-        }
-        WhatsAppMenuItem {
+            objectName: "filterMenuGroups"
             text: qsTr("Groups")
             checkable: true
             checked: root.selectedFilter === "groups"
             onClicked: { root.selectFilter("groups"); filterMenu.close() }
+        }
+        Repeater {
+            model: backend.chatLabels
+            WhatsAppMenuItem {
+                required property var modelData
+                readonly property string filterKey: "label:" + String(modelData.id)
+                text: modelData.name || modelData.id
+                checkable: true
+                checked: root.selectedFilter === filterKey
+                onClicked: { root.selectFilter(filterKey); filterMenu.close() }
+            }
         }
     }
 }

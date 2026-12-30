@@ -3,6 +3,8 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+
+	"github.com/shukiv/whatsappgo/internal/model"
 )
 
 // InteractiveFeatures is an optional extension for the reviewed desktop
@@ -10,4 +12,11 @@ import (
 // account, target and permission requirements; the UI is not a trust boundary.
 type InteractiveFeatures interface {
 	InteractiveFeature(context.Context, string, json.RawMessage) (any, error)
+}
+
+// ChatNamer fills in what the chat list needs to name a direct chat the way
+// WhatsApp does and the message store cannot know: whether the person is in
+// this phone's address book. See model.Chat.UnsavedNumber.
+type ChatNamer interface {
+	NameUnsavedChats(context.Context, []model.Chat)
 }

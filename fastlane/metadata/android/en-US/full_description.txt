@@ -1,0 +1,14 @@
+WhatsAppGo is an unofficial WhatsApp client. It joins your account as a linked device, the way WhatsApp Web does, so WhatsApp stays on your main phone and WhatsAppGo runs beside it. It is not affiliated with or endorsed by WhatsApp or Meta.
+
+It is a native Qt application, not a web page: there is no browser or WebView inside. Its messages are kept in a database on the device, and search runs over them there.
+
+What it does:
+* Chats, groups, communities and channels, with replies, reactions, mentions, edits, deletions and disappearing messages
+* Photos, videos, documents, voice messages, stickers, polls, contacts and locations
+* Status updates, read receipts, typing and online indicators
+* Notifications from its own background service, with no Google services needed
+* More than one account, each in its own profile
+
+Link it from WhatsApp on your main phone with a pairing code, since the QR code is on the same screen. The Android app is a beta: it is the desktop application built for phones, and some parts are still being adapted to touch screens.
+
+The same application runs on Linux, Windows and macOS, where it also offers a terminal client and a local API for scripts.

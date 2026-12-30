@@ -228,3 +228,8 @@ jobs:
     # tests it (Ubuntu 22.04, no network). Here so a change that breaks it
     # shows up before a tag, not in a draft release or in the catalog.
     uses: ./.github/workflows/appimage.yml
+
+  android:
+    # The Android app, built for phones and for the emulator, and started on
+    # the emulator. See android.yml.
+    uses: ./.github/workflows/android.yml

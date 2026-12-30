@@ -402,7 +402,7 @@ The sticker fields are display metadata, not upload paths accepted from a peer.
 | `pairing.phone` | `phone` | Return a phone-pairing code. The daemon keeps watching for the phone to accept it, and reports `pairing.success` when it does |
 | `account.logout` | `{}` | Unlink the profile; destructive |
 | `profile.export` | `path`, `include_media` | Write the account to a portable archive; see [moving an account](#moving-an-account-to-another-machine). The archive carries the device credentials |
-| `chats.list` | `limit`, `offset`, `query`, `archived` | Chat array; optional `last_message_sender_jid` and `last_message_sender_name` identify the preview's sender. Group sender names prefer locally saved contact names (including PN/LID aliases), then the message's push name. `scheduled_count` is how many messages are written and waiting to go in that chat; a conversation with one is listed even when nothing has been said in it yet, and sorts by whichever is later, its last message or its most recent scheduling. |
+| `chats.list` | `limit`, `offset`, `query`, `archived` | Chat array; optional `last_message_sender_jid` and `last_message_sender_name` identify the preview's sender. Group sender names prefer locally saved contact names (including PN/LID aliases), then the message's push name. `scheduled_count` is how many messages are written and waiting to go in that chat; a conversation with one is listed even when nothing has been said in it yet, and sorts by whichever is later, its last message or its most recent scheduling. A direct chat with someone the phone has not saved, and who is not a business, also has `unsaved_number`, the number as WhatsApp writes it (`+57 310 8863302`), and `push_name`, the name the person gave themselves: WhatsApp titles such a chat by the number and shows the name as `~name`. `title` keeps the name either way. `chats.search` and `chat.info`'s `chat` carry the same two fields, and `chats.search` also matches a chat's phone number when the chat is kept under its LID. |
 | `chats.archived_count` | `{}` | Archived count |
 | `chats.unread_count` | `{}` | Exact unread-message total for the profile's visible chats |
 | `chat.info` | `chat_jid` | Contact/chat metadata, phone alias, exact shared-content counts, and a six-item preview |
@@ -424,7 +424,9 @@ The sticker fields are display metadata, not upload paths accepted from a peer.
 | `chat.export` | `chat_jid`, `path`, optional `replace` | Write the conversation to an absolute path, owner-only. An existing file is kept and the call fails unless `replace` is true; the desktop passes it after its save dialog has asked. |
 | `statuses.list` | `{}` | Active (last 24 hours) status stories grouped by sender; each group contains resolved identity fields and chronologically ordered `items` |
 | `calls.list` | `{}` | Locally synchronized call records |
-| `channels.list` | `{}` | Followed channels |
+| `contact.about` | `jid` | The About text a person (`@s.whatsapp.net` or `@lid`) shows on their profile; empty when they have none or keep it from this account. Needs a connection. |
+| `contacts.all` | `{}` | The people saved in the phone's address book, A to Z, each once: `jid` (the phone-number address when known), `name`, `phone`, `avatar_path` when a picture is kept. Not this account itself. |
+| `channels.list` | `{}` | Followed channels, each with its `role`, `avatar_path` (the channel's picture, when it has one), and the newest post kept here: `last_message_preview`, `last_message_at` and `unread_count` |
 | `communities.list` | `{}` | Joined communities |
 | `community.create` | `name` | Create a community and return its metadata; trimmed name 1–100 Unicode characters, no controls, requires a connected WhatsApp session |
 | `messages.list` | `chat_jid`, `before`, `before_id`, `limit` | Message page with pagination cursor; newest page also supplies `unread_count` and `first_unread_id` when available, for a stable unread divider |

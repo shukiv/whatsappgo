@@ -5,6 +5,24 @@ import QtQuick
 // the week are named, and anything older falls back to a date. Chat rows and
 // search results share the rule so a conversation reads the same in both.
 QtObject {
+    // The phone's own short date pattern, in Qt's letters, set on Android.
+    // Qt has no data for many language-region pairs, so en-CO came out as
+    // en-US (11/29/26) where the phone and WhatsApp write 29/11/26.
+    property string shortDateFormat: ""
+
+    // WhatsApp Web writes a time the way the locale does, without a leading
+    // zero on the hour: "7:04" where the locale counts 24 hours, "7:04 PM"
+    // where it counts 12.
+    function clock(when) {
+        const format = Qt.locale().timeFormat(Locale.ShortFormat).replace(/HH/g, "H").replace(/hh/g, "h")
+        return Qt.formatTime(when, format)
+    }
+
+    function shortDate(when) {
+        return shortDateFormat ? Qt.formatDate(when, shortDateFormat)
+            : when.toLocaleDateString(Qt.locale(), Locale.ShortFormat)
+    }
+
     function label(epochMillis) {
         const value = Number(epochMillis || 0)
         if (value <= 0)
@@ -13,12 +31,12 @@ QtObject {
         const now = new Date()
         const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
         if (when.getTime() >= startOfToday)
-            return Qt.formatTime(when, "HH:mm")
+            return clock(when)
         if (when.getTime() >= startOfToday - 24 * 60 * 60 * 1000)
             return qsTr("Yesterday")
         if (when.getTime() >= startOfToday - 6 * 24 * 60 * 60 * 1000)
             return when.toLocaleDateString(Qt.locale(), "dddd")
-        return when.toLocaleDateString(Qt.locale(), Locale.ShortFormat)
+        return shortDate(when)
     }
 
     // untilLabel says how long there is still to wait for something set to
@@ -76,6 +94,6 @@ QtObject {
             return qsTr("Yesterday")
         if (when.getTime() >= startOfToday - 6 * day)
             return when.toLocaleDateString(Qt.locale(), "dddd")
-        return when.toLocaleDateString(Qt.locale(), Locale.ShortFormat)
+        return shortDate(when)
     }
 }

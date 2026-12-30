@@ -22,8 +22,17 @@ ThemedToolButton {
     signal removeRequested(string profile)
     signal renameRequested(string profile)
 
+    // The open account's WhatsApp name or number, for when nobody has named
+    // it here; otherwise the first account reads as "default".
+    property string currentAccountName: ""
+
     function displayName(profile) {
-        return String(displayNames[profile] || profile)
+        const saved = String(displayNames[profile] || "")
+        if (saved)
+            return saved
+        if (profile === currentProfile && currentAccountName)
+            return currentAccountName
+        return String(profile)
     }
 
     readonly property int totalUnread: {
@@ -114,6 +123,9 @@ ThemedToolButton {
         // the tick beside the account actually in use. Start on the current
         // one, which is also where a keyboard reader expects to be.
         onOpened: Qt.callLater(() => {
+            // A finger has no use for the keyboard ring; the tick marks the account in use.
+            if (Qt.platform.os === "android" || Qt.platform.os === "ios")
+                return
             for (let i = 0; i < accountItems.count; ++i) {
                 const item = accountItems.itemAt(i)
                 if (item && item.checked) {

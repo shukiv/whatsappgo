@@ -39,7 +39,10 @@ func main() {
 		fmt.Println(version)
 		return
 	}
-	if err := run(*socketOverride, *profile, *desktopNotifications, *exitWithParent); err != nil {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	err := run(ctx, *socketOverride, *profile, *desktopNotifications, *exitWithParent)
+	stop()
+	if err != nil {
 		log.Printf("fatal: %v", err)
 		os.Exit(1)
 	}
@@ -94,7 +97,14 @@ func refuseRetired(paths config.Paths) error {
 	return profile.RetiredError(paths.Profile, retirement)
 }
 
-func run(socketOverride, profile string, desktopNotifications, exitWithParent bool) error {
+// run serves one profile until parent is cancelled or a client asks the daemon
+// to stop. On Android the window starts it in its own process; see android.go.
+// platformNotifier, when set, is how this platform presents notifications,
+// in place of the freedesktop service. Android sets it (android.go): it
+// counts as linux to Go, but has no session bus.
+var platformNotifier notify.Notifier
+
+func run(parent context.Context, socketOverride, profile string, desktopNotifications, exitWithParent bool) error {
 	paths, err := config.ResolveProfile(profile)
 	if err != nil {
 		return err
@@ -130,7 +140,9 @@ func run(socketOverride, profile string, desktopNotifications, exitWithParent bo
 	// defeats the nil check in whatsapp.New and panics on the first
 	// notification when the session bus is unavailable.
 	var notifier notify.Notifier = notify.Noop{}
-	if desktopNotifications {
+	if platformNotifier != nil {
+		notifier = platformNotifier
+	} else if desktopNotifications {
 		if desktop, err := notify.NewDesktop(paths.Profile); err != nil {
 			// No service this daemon can post to. The notification event still
 			// goes out, and the desktop client presents it with the platform's
@@ -157,7 +169,7 @@ func run(socketOverride, profile string, desktopNotifications, exitWithParent bo
 		notifier = onDemand
 		defer onDemand.Close()
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := context.WithCancel(parent)
 	defer stop()
 	// The desktop client stops the daemons it started, but only if it exits
 	// cleanly. Killed or crashed, it used to leave them running for hours with

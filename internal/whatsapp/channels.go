@@ -19,10 +19,10 @@ import (
 // other message is kept, so the conversation view draws them, their pictures
 // download, and opening the channel again needs no network.
 //
-// A channel's posts are not delivered to a linked device the way a
-// conversation's messages are. They sit where WhatsApp keeps them and nothing
-// asks for them until a reader opens the channel, which is why a followed
-// channel used to open onto nothing at all.
+// New posts in a followed channel arrive like messages, but only from the
+// moment they are posted: the earlier ones sit where WhatsApp keeps them and
+// nothing asks for them until a reader opens the channel, which is why a
+// followed channel used to open onto nothing at all.
 func (c *Client) ChannelMessages(ctx context.Context, channelJID string, count int) ([]model.Message, error) {
 	jid, err := types.ParseJID(strings.TrimSpace(channelJID))
 	if err != nil {

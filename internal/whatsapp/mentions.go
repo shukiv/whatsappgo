@@ -74,13 +74,7 @@ func (c *Client) withMentionNames(ctx context.Context, m model.Message) model.Me
 		}
 		identities := []types.JID{jid}
 		if c.wa.Store.LIDs != nil {
-			var alias types.JID
-			if jid.Server == types.HiddenUserServer {
-				alias, _ = c.wa.Store.LIDs.GetPNForLID(ctx, jid)
-			} else {
-				alias, _ = c.wa.Store.LIDs.GetLIDForPN(ctx, jid)
-			}
-			if !alias.IsEmpty() {
+			if alias, _ := c.wa.Store.GetAltJID(ctx, jid); !alias.IsEmpty() {
 				identities = append(identities, alias)
 			}
 		}

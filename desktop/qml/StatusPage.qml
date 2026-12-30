@@ -15,6 +15,7 @@ RowLayout {
     signal textStatusRequested()
     signal photoStatusRequested()
     signal statusPrivacyRequested()
+    signal channelsRequested()
     spacing: 0
 
     function relativeTime(milliseconds) {
@@ -22,7 +23,7 @@ RowLayout {
         const today = new Date()
         const sameDay = date.getFullYear() === today.getFullYear()
             && date.getMonth() === today.getMonth() && date.getDate() === today.getDate()
-        const time = Qt.formatTime(date, "HH:mm")
+        const time = RowTime.clock(date)
         return sameDay ? qsTr("Today at %1").arg(time) : qsTr("Yesterday at %1").arg(time)
     }
 
@@ -45,7 +46,7 @@ RowLayout {
 
                 Label {
                     Layout.fillWidth: true
-                    text: qsTr("Status")
+                    text: root.narrow ? qsTr("Updates") : qsTr("Status")
                     color: Theme.text
                     font.pixelSize: 22
                     font.weight: Font.DemiBold
@@ -75,6 +76,24 @@ RowLayout {
                         verticalAlignment: Text.AlignVCenter
                     }
                     background: Rectangle { radius: 22; color: parent.hovered ? Theme.hoverRow : "transparent" }
+                }
+            }
+
+            // On a phone, status and channels share the Updates tab.
+            Row {
+                visible: root.narrow
+                Layout.leftMargin: 24
+                Layout.bottomMargin: 8
+                spacing: 8
+                ChatFilterChip {
+                    objectName: "updatesStatusChip"
+                    text: qsTr("Status")
+                    selected: true
+                }
+                ChatFilterChip {
+                    objectName: "updatesChannelsChip"
+                    text: qsTr("Channels")
+                    onClicked: root.channelsRequested()
                 }
             }
 
@@ -126,7 +145,8 @@ RowLayout {
                         }
                         Label {
                             Layout.fillWidth: true
-                            text: qsTr("Click to add a status update")
+                            text: Qt.platform.os === "android" || Qt.platform.os === "ios"
+                                ? qsTr("Tap to add a status update") : qsTr("Click to add a status update")
                             color: Theme.textMuted
                             font.pixelSize: 14
                             elide: Text.ElideRight

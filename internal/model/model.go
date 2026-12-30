@@ -60,6 +60,14 @@ type Chat struct {
 	// nothing has been said in it yet, because the reader has work pending
 	// there that only this computer knows about.
 	ScheduledCount int `json:"scheduled_count,omitempty"`
+	// UnsavedNumber and PushName are set only for a direct chat with someone
+	// this phone has not saved and who is not a business. WhatsApp titles
+	// such a chat by the number, as UnsavedNumber writes it ("+57 310
+	// 8863302"), and shows the name they gave themselves as "~PushName".
+	// Title keeps the name it had, which callers that match chats by name
+	// rely on.
+	UnsavedNumber string `json:"unsaved_number,omitempty"`
+	PushName      string `json:"push_name,omitempty"`
 }
 
 // ScheduledMessage is a message written now and meant to go later. It is kept
@@ -90,6 +98,12 @@ type Label struct {
 	ID    string `json:"id"`
 	Name  string `json:"name"`
 	Color int    `json:"color"`
+	// ListType is WhatsApp's kind of list (waSyncAction.LabelEditAction_ListType).
+	// Built-in lists such as Unread are already the default filters, so only
+	// plain, predefined and custom lists are listed as lists of their own.
+	ListType int `json:"-"`
+	// Inactive lists are switched off on the phone and hidden there too.
+	Inactive bool `json:"-"`
 }
 
 // MessageRevision is one version a message has had. The first revision a
@@ -291,6 +305,13 @@ type Channel struct {
 	// Role is this account's part in the channel: owner, admin, subscriber or
 	// guest. Only an owner or an admin can post in it.
 	Role string `json:"role,omitempty"`
+	// AvatarPath is the channel's picture, kept on disk.
+	AvatarPath string `json:"avatar_path,omitempty"`
+	// The newest post kept here, when it came, and how many are unread, so
+	// the channel's row reads as a chat's does.
+	LastMessageAt      int64  `json:"last_message_at,omitempty"`
+	LastMessagePreview string `json:"last_message_preview,omitempty"`
+	UnreadCount        int    `json:"unread_count,omitempty"`
 }
 
 type Community struct {

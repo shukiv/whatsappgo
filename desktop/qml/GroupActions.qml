@@ -324,7 +324,7 @@ Item {
             text: root.mode === "leave" ? qsTr("You will no longer receive new messages from this group. Your local history and media will be kept. This does not delete the chat.")
                 : root.mode === "reset" ? qsTr("The current invite link will stop working. A new link will be created. Open Invite via link again to copy it.")
                 : ["remove", "promote", "demote"].indexOf(root.mode) >= 0 ? qsTr("This changes %1’s membership or admin role in %2 for everyone. Continue?").arg(root.member.name).arg(root.client.selectedChat.title)
-                : root.mode === "encryption" ? qsTr("WhatsApp messages are end-to-end encrypted in transit. WhatsAppGo stores decrypted local history on this computer. Group security-code verification is not available here.")
+                : root.mode === "encryption" ? qsTr("WhatsApp messages are end-to-end encrypted in transit. WhatsAppGo stores decrypted local history on %1. Group security-code verification is not available here.").arg(Theme.thisDevice)
                 : root.mode === "privacy" ? qsTr("Advanced chat privacy is not exposed by the linked-device library used by WhatsAppGo. Open this group in the official WhatsApp app to view or change it. Its current state is not known here.")
                 : root.mode === "tags" ? qsTr("Group member tags are not exposed by the linked-device library used by WhatsAppGo. View or edit them in the official WhatsApp app.")
                 : qsTr("Group reporting is not implemented in WhatsAppGo. Open this group in the official WhatsApp app and choose Report group. No report has been submitted here.")

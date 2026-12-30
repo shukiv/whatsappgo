@@ -77,17 +77,24 @@ QtObject {
     readonly property color icon: dark ? "#AEBAC1" : "#54545A"
     readonly property color avatar: dark ? "#374248" : "#E7E5E2"
     readonly property color avatarText: dark ? "#DDE5EA" : "#54545A"
+    // WhatsApp Web's default-avatar colours (light theme), picked by the last
+    // digit of a contact's address; see Avatar.qml and
+    // docs/WHATSAPP_WEB_MEASUREMENTS.md. The dark set is not measured yet.
+    readonly property var avatarPalette: ["#FFDAE7", "#CAECFA", "#FFF0D4", "#E8E0FF", "#CBF2EE",
+                                          "#FEE2D8", "#D2E8FE", "#F4DED1", "#FBD8DC", "#D9FDD3"]
+    readonly property var avatarPaletteText: ["#D42A66", "#027EB5", "#9D6C2C", "#5E47DE", "#028377",
+                                              "#C4532D", "#0063CB", "#855538", "#B80531", "#1B8755"]
     readonly property color danger: dark ? "#F15C6D" : "#EA0038"
     readonly property color dangerText: "#FFFFFF"
-    readonly property color attachmentDocument: dark ? "#A78BFA" : "#7C4DFF"
+    readonly property color attachmentDocument: dark ? "#A78BFA" : "#7F66FF"
     readonly property color documentPdf: "#D9003A"
-    readonly property color attachmentMedia: dark ? "#60A5FA" : "#1677FF"
-    readonly property color attachmentCamera: dark ? "#FB7185" : "#F43F75"
-    readonly property color attachmentAudio: dark ? "#FB923C" : "#F35A2C"
-    readonly property color attachmentContact: dark ? "#38BDF8" : "#0284C7"
-    readonly property color attachmentPoll: dark ? "#FBBF24" : "#D97706"
-    readonly property color attachmentEvent: dark ? "#FB7185" : "#E11D48"
-    readonly property color attachmentSticker: dark ? "#34D399" : "#059669"
+    readonly property color attachmentMedia: dark ? "#60A5FA" : "#007BFC"
+    readonly property color attachmentCamera: dark ? "#FB7185" : "#FF2E74"
+    readonly property color attachmentAudio: dark ? "#FB923C" : "#FA6533"
+    readonly property color attachmentContact: dark ? "#38BDF8" : "#009DE2"
+    readonly property color attachmentPoll: dark ? "#FBBF24" : "#FFB938"
+    readonly property color attachmentEvent: dark ? "#FB7185" : "#FF2E74"
+    readonly property color attachmentSticker: dark ? "#34D399" : "#06CF9C"
     // Each writer's name in a group is in one of these, the same one every
     // time for the same person, so who said what can be followed at a glance.
     // The terminal client has the same list (senderColours) and picks the same
@@ -135,7 +142,17 @@ QtObject {
     // WhatsApp Web keeps the light-theme doodles faint so the canvas reads as
     // an airy background rather than a second foreground texture.
     readonly property real patternOpacity: dark ? 0.10 : 0.12
-    readonly property string emojiFontFamily: "Noto Color Emoji"
+    // Android bundles its own copy: the system emoji font there breaks line height.
+    // Bundled on Android and Linux (fonts/README.md): Android's own emoji font
+    // breaks line height, and a Linux machine may have none.
+    readonly property string emojiFontFamily: Qt.platform.os === "android" || Qt.platform.os === "linux"
+                                              ? "WhatsAppGo Emoji" : "Noto Color Emoji"
+    // Android registers that font as Qt's emoji font, so plain text draws emoji
+    // in colour there and, unlike rich text, can elide.
+    readonly property bool plainTextEmoji: Qt.platform.os === "android"
+    // Where this copy runs, for wording such as "stored on this computer".
+    readonly property string thisDevice: Qt.platform.os === "android" || Qt.platform.os === "ios"
+        ? qsTr("this phone") : qsTr("this computer")
 
     readonly property int radiusSmall: 6
     readonly property int radiusMedium: 10
@@ -184,7 +201,7 @@ QtObject {
         const atom = "(?:[\\uD83C-\\uDBFF][\\uDC00-\\uDFFF]|[\\u2600-\\u27BF])(?:\\uFE0F|\\uFE0E)?(?:\\uD83C[\\uDFFB-\\uDFFF])?"
         const flags = "(?:\\uD83C[\\uDDE6-\\uDDFF]){2}"
         const cluster = new RegExp("(" + flags + "|" + atom + "(?:\\u200D" + atom + ")*)", "g")
-        return safe.replace(cluster, "<span style=\"font-family:'Noto Color Emoji'\">$1</span>")
+        return safe.replace(cluster, "<span style=\"font-family:'" + emojiFontFamily + "'\">$1</span>")
     }
 
     function richTextSegment(value) {

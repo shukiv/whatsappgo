@@ -14,6 +14,13 @@
 #include <windows.h>
 #endif
 #include "profilemonitor.h"
+#ifdef Q_OS_ANDROID
+// Exported by the daemon library; see cmd/whatsappd/android.go.
+extern "C" {
+int WhatsAppGoStartDaemon(char *profile, char *dataHome, char *cacheHome, char *runtimeDir);
+int WhatsAppGoStopDaemon(char *profile, int timeoutMillis);
+}
+#endif
 
 #include <QDir>
 #include <QCoreApplication>
@@ -227,6 +234,25 @@ QString retiredMarkerPath(const QString &profile)
 }
 
 namespace {
+
+// WhatsApp titles a chat with someone the phone has not saved by the number.
+// The daemon names those chats (unsaved_number) and keeps the person's own
+// name apart (push_name, shown as "~name"); its title stays what the chat
+// is matched by.
+QVariantMap titledLikeWhatsApp(QVariantMap chat)
+{
+    const auto number = chat.value(QStringLiteral("unsaved_number")).toString();
+    if (!number.isEmpty())
+        chat.insert(QStringLiteral("title"), number);
+    return chat;
+}
+
+QVariantList titledLikeWhatsApp(QVariantList chats)
+{
+    for (auto &entry : chats)
+        entry = titledLikeWhatsApp(entry.toMap());
+    return chats;
+}
 
 QString profileCacheDir(const QString &profile)
 {
@@ -539,6 +565,22 @@ void RpcClient::startBackendForProfile(const QString &profile)
         return;
     }
     m_retiredProfiles.remove(profile);
+
+#ifdef Q_OS_ANDROID
+    // The daemon runs inside this process on Android; see
+    // cmd/whatsappd/android.go. Starting one that runs does nothing, and the
+    // daemon clears a socket a killed app left behind by itself.
+    auto profileName = profile.toUtf8();
+    auto dataHome = qgetenv("XDG_DATA_HOME");
+    auto cacheHome = qgetenv("XDG_CACHE_HOME");
+    auto runtimeDir = qgetenv("XDG_RUNTIME_DIR");
+    if (WhatsAppGoStartDaemon(profileName.data(), dataHome.data(), cacheHome.data(), runtimeDir.data()) != 0) {
+        emit errorOccurred(tr("Could not start the bundled WhatsApp backend for account '%1'.").arg(profile));
+        return;
+    }
+    m_reconnectTimer.start(50);
+    return;
+#endif
 
     auto *running = m_ownedBackends.value(profile, nullptr);
     if (running != nullptr && running->state() != QProcess::NotRunning)
@@ -1169,7 +1211,7 @@ void RpcClient::fetchChatSnapshot(QVariantList snapshot, int wanted)
                 {{QStringLiteral("limit"), limit}, {QStringLiteral("offset"), offset}, {QStringLiteral("query"), QString()}},
                 [this, snapshot, wanted, limit](const QJsonValue &result, const QJsonObject &error) mutable {
                     if (error.isEmpty()) {
-                        const auto page = result.toArray().toVariantList();
+                        const auto page = titledLikeWhatsApp(result.toArray().toVariantList());
                         snapshot.append(page);
                         if (page.size() >= limit && snapshot.size() < wanted) {
                             fetchChatSnapshot(std::move(snapshot), wanted);
@@ -1244,7 +1286,13 @@ void RpcClient::searchChats(const QString &query)
     QVariantList local;
     for (const auto &entry : std::as_const(m_chats)) {
         const auto chat = entry.toMap();
+        // A chat titled by number is found by the person's own name too, and
+        // by its digits however they are grouped, as on Web.
+        const auto digits = QString(chat.value(QStringLiteral("unsaved_number")).toString())
+                                .remove(QRegularExpression(QStringLiteral("[^0-9]")));
         if (chat.value(QStringLiteral("title")).toString().toCaseFolded().contains(needle)
+            || chat.value(QStringLiteral("push_name")).toString().toCaseFolded().contains(needle)
+            || (!digits.isEmpty() && digits.contains(needle))
             || chat.value(QStringLiteral("jid")).toString().toCaseFolded().contains(needle))
             local.append(chat);
     }
@@ -1271,7 +1319,7 @@ void RpcClient::runSidebarSearch(const QString &query)
                 [this, query](const QJsonValue &result, const QJsonObject &error) {
                     if (!error.isEmpty() || query != m_chatQuery)
                         return;
-                    m_chatSearchHits = result.toArray().toVariantList();
+                    m_chatSearchHits = titledLikeWhatsApp(result.toArray().toVariantList());
                     emit chatSearchHitsChanged();
                 });
     sendRequest(QStringLiteral("contacts.list"),
@@ -1339,7 +1387,7 @@ void RpcClient::refreshArchived()
                 [this](const QJsonValue &result, const QJsonObject &error) {
                     if (!error.isEmpty())
                         return;
-                    m_archivedChats = result.toArray().toVariantList();
+                    m_archivedChats = titledLikeWhatsApp(result.toArray().toVariantList());
                     m_archivedChatList.sync(m_archivedChats);
                     m_archivedCount = static_cast<int>(m_archivedChats.size());
                     emit archivedChatsChanged();
@@ -1835,7 +1883,7 @@ void RpcClient::loadMoreChats()
                     // was on its way; appending it then would duplicate rows.
                     if (static_cast<int>(m_chats.size()) != offset)
                         return;
-                    const auto page = result.toArray().toVariantList();
+                    const auto page = titledLikeWhatsApp(result.toArray().toVariantList());
                     m_moreChats = page.size() >= chatPageSize;
                     if (page.isEmpty())
                         return;
@@ -1855,8 +1903,38 @@ void RpcClient::refreshChatInfo()
                     if (!error.isEmpty() || m_selectedChat.value(QStringLiteral("jid")).toString() != chatJid)
                         return;
                     m_chatInfo = result.toObject().toVariantMap();
+                    if (m_chatInfo.contains(QStringLiteral("chat")))
+                        m_chatInfo.insert(QStringLiteral("chat"),
+                                          titledLikeWhatsApp(m_chatInfo.value(QStringLiteral("chat")).toMap()));
+                    if (m_contactAbout.contains(chatJid))
+                        m_chatInfo.insert(QStringLiteral("about"), m_contactAbout.value(chatJid));
                     emit chatInfoChanged();
+                    fetchContactAbout(chatJid);
                 });
+}
+
+// A person's About lives on their profile, not here, so it is asked for once
+// per person while the window is open rather than on every refresh.
+void RpcClient::fetchContactAbout(const QString &chatJid)
+{
+    if (m_contactAbout.contains(chatJid)
+            || (!chatJid.endsWith(QStringLiteral("@s.whatsapp.net")) && !chatJid.endsWith(QStringLiteral("@lid"))))
+        return;
+    m_contactAbout.insert(chatJid, QString());
+    sendRequest(QStringLiteral("contact.about"), {{QStringLiteral("jid"), chatJid}},
+                [this, chatJid](const QJsonValue &result, const QJsonObject &error) {
+                    if (!error.isEmpty()) {
+                        // Asked again next time, once there may be a connection.
+                        m_contactAbout.remove(chatJid);
+                        return;
+                    }
+                    const auto about = result.toObject().value(QStringLiteral("about")).toString();
+                    m_contactAbout.insert(chatJid, about);
+                    if (m_selectedChat.value(QStringLiteral("jid")).toString() != chatJid || about.isEmpty())
+                        return;
+                    m_chatInfo.insert(QStringLiteral("about"), about);
+                    emit chatInfoChanged();
+                }, OnFailure::StayQuiet);
 }
 
 void RpcClient::refreshGroupInfo()
@@ -3867,6 +3945,8 @@ void RpcClient::switchProfile(const QString &profile)
     m_requestedStatusMedia.clear();
     m_callLogs.clear();
     m_channels.clear();
+    m_addressBook.clear();
+    m_contactAbout.clear();
     m_communities.clear();
     m_pairingQr.clear();
     m_pairingCode.clear();
@@ -3882,6 +3962,7 @@ void RpcClient::switchProfile(const QString &profile)
     emit statusUpdatesChanged();
     emit callLogsChanged();
     emit channelsChanged();
+    emit addressBookChanged();
     emit communitiesChanged();
     emit pairingQrChanged();
     emit pairingCodeChanged();
@@ -4010,6 +4091,15 @@ void RpcClient::removeProfile(const QString &profile)
         emit noticeOccurred(tr("Account removed."));
     };
 
+#ifdef Q_OS_ANDROID
+    // The daemon in this process has to close the account's databases before
+    // they go. Stopping it takes a moment; the wait is bounded all the same.
+    auto profileName = profile.toUtf8();
+    if (WhatsAppGoStopDaemon(profileName.data(), 5000) != 0) {
+        emit errorOccurred(tr("The account's background service did not stop, so its files were kept."));
+        return;
+    }
+#endif
     if (process == nullptr || process->state() == QProcess::NotRunning) {
         deleteFiles();
         return;
@@ -4979,6 +5069,16 @@ void RpcClient::refreshChannels()
         m_channels = result.toArray().toVariantList();
         emit channelsChanged();
     });
+}
+
+void RpcClient::refreshAddressBook()
+{
+    sendRequest(QStringLiteral("contacts.all"), {}, [this](const QJsonValue &result, const QJsonObject &error) {
+        if (!error.isEmpty())
+            return;
+        m_addressBook = result.toArray().toVariantList();
+        emit addressBookChanged();
+    }, OnFailure::StayQuiet);
 }
 
 void RpcClient::refreshCommunities()
