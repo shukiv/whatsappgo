@@ -24,6 +24,9 @@ use them; a rebuild does not replace an already running process.
   Android's own recorder. Qt's recorder has no Opus encoder there and wrote
   Ogg FLAC, which WhatsApp's apps do not play. Android 9 cannot record a
   voice message that WhatsApp's apps play, so it is refused there.
+- On Android, a tap outside an open menu or reaction row only closes it,
+  as in WhatsApp's app. Before, the tap also reached what was under the
+  menu: closing the chat menu by tapping the chat opened a photo.
 - On Android, Back closes the photo viewer, the video player, the status
   viewer and the photo preview before sending. Before, it sent the app to
   the home screen with the viewer still open.

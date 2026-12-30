@@ -1853,6 +1853,55 @@ int main(int argc, char *argv[])
                 return WHATSAPPGO_TEST_FAILURE();
             }
         }
+        // On a phone a tap outside a menu only closes it. Let through, it
+        // also reached what lay under the menu: closing the chat menu by
+        // tapping the chat opened a photo. A desktop click still goes through.
+        {
+            struct Finger : QTest::QTouchEventSequence {
+                Finger(QWindow *window, QPointingDevice *device) : QTest::QTouchEventSequence(window, device, false) {}
+            };
+            QPointingDevice *finger = QTest::createTouchDevice();
+            for (const bool touchFirst : {true, false}) {
+                QQmlComponent menuComponent(&engine);
+                menuComponent.setData(R"QML(
+import QtQuick
+import QtQuick.Window
+import org.whatsappgo
+Window {
+    id: top
+    width: 400; height: 400; visible: true
+    property alias menu: menu
+    property int taps: 0
+    MouseArea { anchors.fill: parent; onClicked: top.taps++ }
+    WhatsAppMenuPopup { id: menu; x: 10; y: 10; Item { width: 100; height: 40 } }
+}
+)QML", QUrl(QStringLiteral("qrc:/menu-outside-tap-test.qml")));
+                std::unique_ptr<QObject> menuWindow(menuComponent.create());
+                auto *window = qobject_cast<QQuickWindow *>(menuWindow.get());
+                auto *menu = window ? window->property("menu").value<QObject *>() : nullptr;
+                if (!menu) {
+                    qWarning() << "the menu test window did not load" << menuComponent.errorString();
+                    return WHATSAPPGO_TEST_FAILURE();
+                }
+                menu->setProperty("touchFirst", touchFirst);
+                QMetaObject::invokeMethod(menu, "open");
+                for (int waited = 0; waited < 40 && !menu->property("opened").toBool(); ++waited) {
+                    QEventLoop pause;
+                    QTimer::singleShot(25, &pause, &QEventLoop::quit);
+                    pause.exec();
+                }
+                Finger(window, finger).press(0, QPoint(300, 300), window).commit();
+                QCoreApplication::processEvents();
+                Finger(window, finger).release(0, QPoint(300, 300), window).commit();
+                QCoreApplication::processEvents();
+                const int taps = window->property("taps").toInt();
+                if (menu->property("opened").toBool() || taps != (touchFirst ? 0 : 1)) {
+                    qWarning() << "a tap outside a menu, touch-first" << touchFirst << "left it open"
+                               << menu->property("opened").toBool() << "and reached the window" << taps << "times";
+                    return WHATSAPPGO_TEST_FAILURE();
+                }
+            }
+        }
         // The recorder makes its microphone at the first recording, not when
         // it is created: on Android it is created just before the permission
         // is asked, and an input made then never records.

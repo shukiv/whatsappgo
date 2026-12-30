@@ -2077,7 +2077,9 @@ Item {
                 width: 320
                 implicitHeight: Math.min(384, reactionDetailsColumn.implicitHeight + 24)
                 padding: 12
-                modal: false
+                // A tap outside only closes it on a phone; see WhatsAppMenuPopup.
+                modal: Qt.platform.os === "android" || Qt.platform.os === "ios"
+                dim: false
                 focus: true
                 // See quickReactionPopup: this is positioned inside the application
                 // window, so it has to be an item in that window's overlay.
@@ -2237,7 +2239,9 @@ Item {
                 width: quickReactionRow.implicitWidth + 12
                 height: 44
                 padding: 6
-                modal: false
+                // A tap outside only closes it on a phone; see WhatsAppMenuPopup.
+                modal: Qt.platform.os === "android" || Qt.platform.os === "ios"
+                dim: false
                 focus: true
                 // Qt 6.8 added Popup.popupType, and 6.9 opens a plain Popup in its own
                 // window by default. This one is positioned by clamping it inside the

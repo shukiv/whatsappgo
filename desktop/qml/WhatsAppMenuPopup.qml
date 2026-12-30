@@ -15,7 +15,13 @@ Popup {
     height: viewportItem && viewportItem.height > 0
         ? Math.min(implicitHeight, Math.max(1, viewportItem.height - 16)) : implicitHeight
     padding: 5
-    modal: false
+    // On a phone a tap outside a menu only closes it, as in WhatsApp's app.
+    // Let through, it also reached what lay under the menu: closing the chat
+    // menu by tapping the chat opened a photo. A desktop click goes through,
+    // as before.
+    property bool touchFirst: Qt.platform.os === "android" || Qt.platform.os === "ios"
+    modal: touchFirst
+    dim: false
     focus: true
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
