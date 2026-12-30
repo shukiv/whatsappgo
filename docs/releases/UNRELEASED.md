@@ -53,6 +53,9 @@ use them; a rebuild does not replace an already running process.
 - A followed channel's row reads as in WhatsApp Web: the channel's photo, its
   newest post rather than its description, when that came, and how many posts
   are unread, at a chat row's size.
+- A channel's Mute and Leave moved from its row in the Channels list into the
+  open channel's ⋮ menu, as in WhatsApp Web: "Mute notifications" there mutes
+  the channel, and "Unfollow channel" leaves it (not offered to its owner).
 - The Chats menu matches WhatsApp Web's: "Mark all as read" appears only while
   a chat is unread, "Join group with link" moved to New chat, and a menu opened
   with the mouse shows no focus ring until an arrow key is pressed.

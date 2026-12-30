@@ -344,45 +344,6 @@ RowLayout {
                                 }
                             }
                         }
-                        // A followed channel can be muted or left from its row,
-                        // which is what the PWA offers on the channel itself.
-                        ThemedToolButton {
-                            objectName: "channelMuteButton"
-                            visible: root.section === "channels"
-                            Layout.preferredWidth: 36
-                            Layout.preferredHeight: 36
-                            iconSource: Qt.resolvedUrl("icons/mute.svg")
-                            iconSize: 17
-                            iconTint: modelData.muted ? Theme.primary : Theme.icon
-                            Accessible.name: modelData.muted ? qsTr("Unmute channel") : qsTr("Mute channel")
-                            onClicked: backend.setChannelMuted(modelData.jid, !modelData.muted)
-                            background: Rectangle { radius: 18; color: parent.hovered ? Theme.hoverRow : "transparent" }
-                            ToolTip.visible: hovered
-                            ToolTip.text: Accessible.name
-                        }
-                        AbstractButton {
-                            id: leaveChannel
-                            objectName: "channelLeaveButton"
-                            visible: root.section === "channels"
-                            implicitWidth: leaveLabel.implicitWidth + 28
-                            implicitHeight: 32
-                            Accessible.name: qsTr("Leave %1").arg(modelData.name || "")
-                            onClicked: backend.setChannelFollowed(modelData.jid, false)
-                            background: Rectangle {
-                                radius: 16
-                                color: leaveChannel.hovered ? Theme.hoverRow : "transparent"
-                                border.width: 1
-                                border.color: Theme.border
-                            }
-                            contentItem: Label {
-                                id: leaveLabel
-                                text: qsTr("Leave")
-                                color: Theme.danger
-                                font.pixelSize: 13
-                                horizontalAlignment: Text.AlignHCenter
-                                verticalAlignment: Text.AlignVCenter
-                            }
-                        }
                     }
                     onClicked: {
                         if (root.section === "status" && modelData.media_path)

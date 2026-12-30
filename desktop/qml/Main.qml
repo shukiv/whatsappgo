@@ -416,17 +416,20 @@ ApplicationWindow {
     // this account only follows has none.
     readonly property bool selectedIsChannel:
         String(backend.selectedChat.jid || "").endsWith("@newsletter")
-    readonly property bool runsSelectedChannel: {
+    // The open channel as the followed-channels list describes it: its role,
+    // and whether it is muted.
+    readonly property var selectedChannel: {
         if (!selectedIsChannel)
-            return false
+            return ({})
         const jid = String(backend.selectedChat.jid || "")
         const channels = backend.channels || []
         for (let i = 0; i < channels.length; ++i) {
             if (String(channels[i].jid || "") === jid)
-                return channels[i].role === "owner" || channels[i].role === "admin"
+                return channels[i]
         }
-        return false
+        return ({})
     }
+    readonly property bool runsSelectedChannel: selectedChannel.role === "owner" || selectedChannel.role === "admin"
     // WhatsApp refuses a message from anybody but an admin in a group where
     // only admins send, so nobody else gets a message box there either. Until
     // the group's settings arrive the box stays.
@@ -2216,12 +2219,33 @@ ApplicationWindow {
                                 }
                                 WhatsAppMenuItem {
                                     objectName: "conversationMuteItem"
-                                    readonly property bool muted: Number(backend.selectedChat.muted_until || 0) > Date.now()
+                                    // A channel is muted on WhatsApp's side, not
+                                    // for a while here.
+                                    readonly property bool muted: window.selectedIsChannel
+                                        ? Boolean(window.selectedChannel.muted)
+                                        : Number(backend.selectedChat.muted_until || 0) > Date.now()
                                     text: muted ? qsTr("Unmute notifications") : qsTr("Mute notifications")
                                     iconSource: Qt.resolvedUrl("icons/mute.svg")
                                     onClicked: {
                                         conversationMenu.close()
-                                        backend.setChatMuted(backend.selectedChat.jid, !muted)
+                                        if (window.selectedIsChannel)
+                                            backend.setChannelMuted(backend.selectedChat.jid, !muted)
+                                        else
+                                            backend.setChatMuted(backend.selectedChat.jid, !muted)
+                                    }
+                                }
+                                // Leaving a followed channel is done from the
+                                // channel, as on Web. Its owner cannot leave it.
+                                WhatsAppMenuItem {
+                                    objectName: "conversationUnfollowItem"
+                                    readonly property bool offered: window.selectedIsChannel
+                                        && Boolean(window.selectedChannel.jid) && window.selectedChannel.role !== "owner"
+                                    visible: offered
+                                    text: qsTr("Unfollow channel")
+                                    iconSource: Qt.resolvedUrl("icons/logout.svg")
+                                    onClicked: {
+                                        conversationMenu.close()
+                                        backend.setChannelFollowed(backend.selectedChat.jid, false)
                                     }
                                 }
                                 // WhatsApp Web's order: the chat's own entries,
@@ -2977,9 +3001,9 @@ ApplicationWindow {
                             // Web draws a soft shadow (0 1px 6px, 12% black)
                             // rather than a border. Faint layers, each a pixel
                             // wider, add up to its falloff without an effects
-                            // module: about 7 px below, 4 above, 7% at the edge.
+                            // module: about 7 px below, 4 above, 6% at the edge.
                             Repeater {
-                                model: Theme.dark ? [] : [0.020, 0.012, 0.013, 0.008, 0.008, 0.004, 0.004]
+                                model: Theme.dark ? [] : [0.018, 0.011, 0.012, 0.007, 0.007, 0.004, 0.004]
                                 Rectangle {
                                     required property int index
                                     required property real modelData

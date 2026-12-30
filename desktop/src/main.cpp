@@ -2350,6 +2350,12 @@ int main(int argc, char *argv[])
         // post with a picture or a link already draws correctly.
         if (backend.selectedChat().value(QStringLiteral("jid")).toString() != fixtureChannel)
             return WHATSAPPGO_TEST_FAILURE();
+        // A followed channel is left from its own menu, as on Web.
+        auto *unfollow = applicationWindow->findChild<QObject *>(QStringLiteral("conversationUnfollowItem"));
+        if (unfollow == nullptr || !unfollow->property("offered").toBool()) {
+            qWarning("a followed channel's menu offers no Unfollow");
+            return WHATSAPPGO_TEST_FAILURE();
+        }
         if (applicationWindow->property("activeSection").toString() != QStringLiteral("chats"))
             return WHATSAPPGO_TEST_FAILURE();
         // Posts from before linking never arrive unasked. Opening the channel
@@ -2378,6 +2384,10 @@ int main(int argc, char *argv[])
         settle(500);
         if (!composerBar->property("visible").toBool() || readOnlyBar->property("visible").toBool()) {
             qWarning("an owned channel has no composer");
+            return WHATSAPPGO_TEST_FAILURE();
+        }
+        if (unfollow->property("offered").toBool()) {
+            qWarning("an owned channel's menu offers Unfollow");
             return WHATSAPPGO_TEST_FAILURE();
         }
         auto *attach = applicationWindow->findChild<QObject *>(QStringLiteral("attachmentButton"));
@@ -2606,10 +2616,11 @@ int main(int argc, char *argv[])
             };
         auto *title = findVisual(panelItem, QStringLiteral("featureRowTitle"));
         auto *subtitle = findVisual(panelItem, QStringLiteral("featureRowSubtitle"));
-        auto *leaveButton = findVisual(panelItem, QStringLiteral("channelLeaveButton"));
-        if (title == nullptr || subtitle == nullptr || leaveButton == nullptr) {
+        auto *rowTime = findVisual(panelItem, QStringLiteral("channelRowTime"));
+        auto *unreadBadge = findVisual(panelItem, QStringLiteral("channelUnreadBadge"));
+        if (title == nullptr || subtitle == nullptr || rowTime == nullptr || unreadBadge == nullptr) {
             qWarning() << "channel row was not built: title" << title
-                       << "subtitle" << subtitle << "leave" << leaveButton;
+                       << "subtitle" << subtitle << "time" << rowTime << "badge" << unreadBadge;
             return WHATSAPPGO_TEST_FAILURE();
         }
         const auto edgeOf = [panelItem](QQuickItem *item) {
@@ -2650,30 +2661,31 @@ int main(int argc, char *argv[])
         require(!olderCall.isEmpty() && !olderCall.contains(QLatin1Char(':')),
                 QStringLiteral("a call from ten days ago shows a time instead of its date: ") + olderCall);
         require(todaysCall.contains(QLatin1Char(':')), QStringLiteral("a call from today shows no time: ") + todaysCall);
-        qInfo().noquote() << QStringLiteral("channel row: panel=%1 title=[%2,%3] subtitle=[%4,%5] leave ends at %6")
+        qInfo().noquote() << QStringLiteral("channel row: panel=%1 title=[%2,%3] subtitle=[%4,%5] time at %6")
                              .arg(panelItem->width()).arg(startOf(title)).arg(edgeOf(title))
-                             .arg(startOf(subtitle)).arg(edgeOf(subtitle)).arg(edgeOf(leaveButton));
+                             .arg(startOf(subtitle)).arg(edgeOf(subtitle)).arg(startOf(rowTime));
         require(startOf(title) >= 0.0 && edgeOf(title) <= panelItem->width(),
                 QStringLiteral("the channel name leaves the panel"));
         require(startOf(subtitle) >= 0.0 && edgeOf(subtitle) <= panelItem->width(),
                 QStringLiteral("the channel description leaves the panel"));
-        // The text column stops before the actions rather than running under
-        // them, and the Leave button itself stays inside the panel.
-        require(edgeOf(title) <= startOf(leaveButton) && edgeOf(subtitle) <= startOf(leaveButton),
-                QStringLiteral("the channel text runs under the row's actions"));
-        require(edgeOf(leaveButton) <= panelItem->width(),
-                QStringLiteral("the Leave button leaves the panel"));
+        // The text column stops before the time and the unread count rather
+        // than running under them, and those stay inside the panel. As on
+        // Web the row has no buttons of its own: Mute and Unfollow are in the
+        // channel's menu.
+        require(edgeOf(title) <= startOf(rowTime) && edgeOf(subtitle) <= startOf(unreadBadge),
+                QStringLiteral("the channel text runs under the time and the unread count"));
+        require(edgeOf(rowTime) <= panelItem->width() && edgeOf(unreadBadge) <= panelItem->width(),
+                QStringLiteral("the time or the unread count leaves the panel"));
+        require(!findVisual(panelItem, QStringLiteral("channelLeaveButton")) && !findVisual(panelItem, QStringLiteral("channelMuteButton")),
+                QStringLiteral("the channel row still carries its own buttons"));
         // As in WhatsApp Web the row shows the newest post, not the
         // description, with its time and the unread count, at a chat row's
         // size.
-        auto *rowTime = findVisual(panelItem, QStringLiteral("channelRowTime"));
-        auto *unreadBadge = findVisual(panelItem, QStringLiteral("channelUnreadBadge"));
         require(subtitle->property("plain").toString().startsWith(QStringLiteral("\u05D4\u05D7\u05D3\u05E9\u05D5\u05EA")),
                 QStringLiteral("the channel row shows ") + subtitle->property("plain").toString() + QStringLiteral(", not its newest post"));
-        require(rowTime && rowTime->isVisible() && rowTime->property("text").toString().contains(QLatin1Char(':')),
+        require(rowTime->isVisible() && rowTime->property("text").toString().contains(QLatin1Char(':')),
                 QStringLiteral("the channel row has no time for its newest post"));
-        require(unreadBadge && unreadBadge->isVisible() && edgeOf(unreadBadge) <= startOf(leaveButton),
-                QStringLiteral("the channel row has no unread badge before its actions"));
+        require(unreadBadge->isVisible(), QStringLiteral("the channel row has no unread badge"));
         auto *row = title;
         while (row && row->parentItem() && !row->inherits("QQuickItemDelegate"))
             row = row->parentItem();
@@ -8161,6 +8173,7 @@ QtObject {
             const QStringList webOrder{
                 QStringLiteral("conversationContactInfoItem"), QStringLiteral("conversationSearchItem"),
                 QStringLiteral("conversationSelectItem"), QStringLiteral("conversationMuteItem"),
+                QStringLiteral("conversationUnfollowItem"),
                 QStringLiteral("conversationDisappearingItem"), QStringLiteral("conversationFavoriteItem"),
                 QStringLiteral("conversationAddToListItem"), QStringLiteral("conversationExportItem"),
                 QStringLiteral("conversationCloseItem"), QStringLiteral("conversationBlockItem"),
