@@ -7,6 +7,9 @@ type ConnectionStatus struct {
 	LoggedIn  bool   `json:"logged_in"`
 	Connected bool   `json:"connected"`
 	UserJID   string `json:"user_jid,omitempty"`
+	// UserLID is this account's LID, which picks the colour of its default
+	// picture as WhatsApp Web picks it.
+	UserLID string `json:"user_lid,omitempty"`
 	// UserPhone is this account's number as WhatsApp writes it.
 	UserPhone  string `json:"user_phone,omitempty"`
 	UserName   string `json:"user_name,omitempty"`

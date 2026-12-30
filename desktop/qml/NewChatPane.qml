@@ -13,6 +13,8 @@ Rectangle {
     property string ownJid: ""
     // This account's number as WhatsApp writes it ("+57 311 2522689").
     property string ownPhone: ""
+    // Its LID, which picks the default picture's colour as on Web.
+    property string ownLid: ""
     // Pictures fetched while the pane is open, by address: the list itself
     // is not replaced for each one, which would scroll it back to the top.
     property var fetchedAvatars: ({})
@@ -159,16 +161,18 @@ Rectangle {
             }
         }
 
+        // Web: the search box sits right under the header, 27 px above the
+        // first action's circle.
         Rectangle {
+            objectName: "newChatSearchRow"
             Layout.fillWidth: true
-            Layout.preferredHeight: 64
+            Layout.preferredHeight: 56
             color: Theme.surface
 
             Rectangle {
                 anchors.fill: parent
                 anchors.leftMargin: 12
                 anchors.rightMargin: 12
-                anchors.topMargin: 8
                 anchors.bottomMargin: 8
                 radius: height / 2
                 color: Theme.surfaceMuted
@@ -219,10 +223,9 @@ Rectangle {
                 // after the pane opened: that half hid New group.
                 onHeightChanged: if (root.visible && !contactsList.moving) Qt.callLater(contactsList.positionViewAtBeginning)
 
-                // Web leaves a gap under the search box.
                 Item {
                     width: parent.width
-                    height: 26
+                    height: 5
                 }
 
                 Repeater {
@@ -367,7 +370,7 @@ Rectangle {
                             Layout.preferredHeight: 49
                             diameter: 49
                             title: selfRow.title
-                            jid: root.ownJid
+                            jid: root.ownLid || root.ownJid
                             fallbackIdentity: true
                         }
                         ColumnLayout {

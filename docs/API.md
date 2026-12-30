@@ -391,7 +391,7 @@ The sticker fields are display metadata, not upload paths accepted from a peer.
 | Method | Parameters | Result/action |
 | --- | --- | --- |
 | `rpc.discover` | `{}` | API metadata |
-| `status.get` | `{}` | Connection status: `user_jid` is the linked account and `user_phone` its number as WhatsApp writes it (`+57 311 2522689`). After WhatsApp logs the device out, `state` is `logged_out` and `last_error` carries WhatsApp's reason code, until the profile is linked again |
+| `status.get` | `{}` | Connection status: `user_jid` is the linked account and `user_phone` its number as WhatsApp writes it (`+57 311 2522689`), `user_lid` its LID. After WhatsApp logs the device out, `state` is `logged_out` and `last_error` carries WhatsApp's reason code, until the profile is linked again |
 | `bugreport.environment` | `{}` | Safe environment `fields`, `rendered` text, fixed `program: "whatsappgo"`, intake `endpoint`, public `public_url`, and `authenticated_available` (local key present and readable, not server-validated) |
 | `bugreport.submit` | `subject`, `body` | Submit to Jabali Bugs Intake and return `{ "url": "..." }`; requires a daemon-side intake key. See [bug reporting](BUG_REPORTING.md) |
 | `update.status` | `{}` | The installed version, any newer release, and whether this build can install one |

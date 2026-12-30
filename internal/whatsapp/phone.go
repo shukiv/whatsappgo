@@ -5,6 +5,14 @@ import (
 	"go.mau.fi/whatsmeow/types"
 )
 
+// ownLID is this account's LID while it is linked.
+func (c *Client) ownLID(userJID string) string {
+	if userJID == "" || c.wa == nil || c.wa.Store == nil || c.wa.Store.LID.IsEmpty() {
+		return ""
+	}
+	return c.wa.Store.LID.ToNonAD().String()
+}
+
 // ownPhone writes this account's number as WhatsApp does, from its address
 // ("573112522689:3@s.whatsapp.net" gives "+57 311 2522689").
 func ownPhone(userJID string) string {

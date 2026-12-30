@@ -13,6 +13,7 @@ import (
 	"github.com/shukiv/whatsappgo/internal/model"
 	"go.mau.fi/whatsmeow"
 	waE2E "go.mau.fi/whatsmeow/proto/waE2E"
+	waStore "go.mau.fi/whatsmeow/store"
 	"go.mau.fi/whatsmeow/types"
 	"google.golang.org/protobuf/proto"
 )
@@ -447,8 +448,14 @@ func TestTheStatusCarriesThisAccountsNumberAsWhatsAppWritesIt(t *testing.T) {
 		}
 	}
 	c := newConflictClient(t)
+	c.wa = &whatsmeow.Client{Store: &waStore.Device{LID: types.NewJID("100000000000001", types.HiddenUserServer)}}
 	c.setStatus(func(s *model.ConnectionStatus) { s.UserJID = "573112522689:3@s.whatsapp.net" })
-	if got := c.Status().UserPhone; got != "+57 311 2522689" {
-		t.Fatalf("the status gives the number as %q", got)
+	if got := c.Status(); got.UserPhone != "+57 311 2522689" || got.UserLID != "100000000000001@lid" {
+		t.Fatalf("the status gives the number as %q and the LID as %q", got.UserPhone, got.UserLID)
+	}
+	// Logged out, neither is kept.
+	c.setStatus(func(s *model.ConnectionStatus) { s.UserJID = "" })
+	if got := c.Status(); got.UserPhone != "" || got.UserLID != "" {
+		t.Fatalf("logged out, the status still gives %q and %q", got.UserPhone, got.UserLID)
 	}
 }
