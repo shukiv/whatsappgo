@@ -43,7 +43,7 @@ func newSchedulingService(t *testing.T, at time.Time) (*Service, *schedulingGate
 	return s, wa, st
 }
 
-const scheduledChat = "573112522689@s.whatsapp.net"
+const scheduledChat = "573001234567@s.whatsapp.net"
 
 func TestAScheduledMessageGoesOnlyWhenItsTimeArrives(t *testing.T) {
 	noon := time.Date(2026, 9, 23, 12, 0, 0, 0, time.UTC)

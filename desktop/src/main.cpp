@@ -1214,10 +1214,10 @@ int main(int argc, char *argv[])
                                                      {QStringLiteral("last_message_at"), 1789999990000LL}});
                             // Someone the phone has not saved, as the daemon
                             // describes them.
-                            chats.append(QJsonObject{{QStringLiteral("jid"), QStringLiteral("201850896818405@lid")},
-                                                     {QStringLiteral("title"), QStringLiteral("MADASEAL")},
-                                                     {QStringLiteral("unsaved_number"), QStringLiteral("+57 310 8863302")},
-                                                     {QStringLiteral("push_name"), QStringLiteral("MADASEAL")},
+                            chats.append(QJsonObject{{QStringLiteral("jid"), QStringLiteral("100000000000099@lid")},
+                                                     {QStringLiteral("title"), QStringLiteral("NIGHTOWL")},
+                                                     {QStringLiteral("unsaved_number"), QStringLiteral("+57 300 7654321")},
+                                                     {QStringLiteral("push_name"), QStringLiteral("NIGHTOWL")},
                                                      {QStringLiteral("last_message_preview"), QStringLiteral("Buenos días")},
                                                      {QStringLiteral("last_message_at"), 1789999980000LL}});
                         }
@@ -5280,9 +5280,9 @@ QtObject {
         const QVariantMap sharedContact{
             {QStringLiteral("id"), QStringLiteral("contact-1")},
             {QStringLiteral("kind"), QStringLiteral("contact")},
-            {QStringLiteral("body"), QStringLiteral("Adony Robles")},
-            {QStringLiteral("contact_name"), QStringLiteral("Adony Robles")},
-            {QStringLiteral("contact_phone"), QStringLiteral("+57 311 2522689")},
+            {QStringLiteral("body"), QStringLiteral("Jamie Doe")},
+            {QStringLiteral("contact_name"), QStringLiteral("Jamie Doe")},
+            {QStringLiteral("contact_phone"), QStringLiteral("+57 300 1234567")},
             {QStringLiteral("contact_count"), 1},
             {QStringLiteral("from_me"), false},
             {QStringLiteral("timestamp"), 0},
@@ -7383,16 +7383,16 @@ QtObject {
             QString unsavedTitle;
             for (const auto &entry : backend.chats()) {
                 const auto chat = entry.toMap();
-                if (chat.value(QStringLiteral("jid")).toString() == QStringLiteral("201850896818405@lid"))
+                if (chat.value(QStringLiteral("jid")).toString() == QStringLiteral("100000000000099@lid"))
                     unsavedTitle = chat.value(QStringLiteral("title")).toString();
             }
-            require(unsavedTitle == QStringLiteral("+57 310 8863302"),
+            require(unsavedTitle == QStringLiteral("+57 300 7654321"),
                     QStringLiteral("an unsaved contact's chat is titled \"%1\"").arg(unsavedTitle));
-            for (const auto &query : {QStringLiteral("madaseal"), QStringLiteral("3108863302")}) {
+            for (const auto &query : {QStringLiteral("nightowl"), QStringLiteral("3007654321")}) {
                 backend.searchChats(query);
                 bool found = false;
                 for (const auto &entry : backend.chatSearchHits())
-                    found = found || entry.toMap().value(QStringLiteral("jid")).toString() == QStringLiteral("201850896818405@lid");
+                    found = found || entry.toMap().value(QStringLiteral("jid")).toString() == QStringLiteral("100000000000099@lid");
                 require(found, QStringLiteral("searching \"%1\" does not find the unsaved contact").arg(query));
             }
             backend.searchChats(QString());
