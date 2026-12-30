@@ -15,6 +15,11 @@
   <url type="bugtracker">https://github.com/shukiv/whatsappgo/issues</url>
   <provides><binary>whatsappgo</binary></provides>
   <releases>
+    <release version="0.1.34" date="2026-12-30">
+      <description>
+        <p>An Android app as a beta, contacts' status updates received, and New chat listing the phone's address book, with more of WhatsApp Web's look.</p>
+      </description>
+    </release>
     <release version="0.1.33" date="2026-12-28">
       <description>
         <p>An AppImage for arm64 Linux, for Linux phones and other arm64 machines.</p>
