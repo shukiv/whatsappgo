@@ -1017,6 +1017,15 @@ func (s *Service) handle(ctx context.Context, method string, raw json.RawMessage
 			return nil, err
 		}
 		return s.store.SearchContacts(ctx, p.Query, p.Limit)
+	case "contacts.all":
+		if err := decode(raw, &struct{}{}); err != nil {
+			return nil, err
+		}
+		reader, ok := s.gateway.(gateway.AddressBookReader)
+		if !ok {
+			return nil, errors.New("the address book is unavailable with this backend")
+		}
+		return reader.AddressBook(ctx)
 	case "contacts.shareable":
 		var p searchParams
 		if err := decode(raw, &p); err != nil {

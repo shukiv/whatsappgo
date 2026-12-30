@@ -390,3 +390,37 @@ func TestAPersonsAboutIsRead(t *testing.T) {
 		t.Fatalf("asked about %v", asked)
 	}
 }
+
+// New chat lists the address book A to Z: saved names only, each person
+// once and under their number when it is known, never this account itself.
+func TestTheAddressBookListsSavedPeopleOnce(t *testing.T) {
+	c := newConflictClient(t)
+	ana := types.NewJID("573001111111", types.DefaultUserServer)
+	anaLID := types.NewJID("100000000000001", types.HiddenUserServer)
+	bruno := types.NewJID("200000000000002", types.HiddenUserServer)
+	stranger := types.NewJID("573002222222", types.DefaultUserServer)
+	group := types.NewJID("120363000000000000", types.GroupServer)
+	c.allContacts = func(context.Context) (map[types.JID]types.ContactInfo, error) {
+		return map[types.JID]types.ContactInfo{
+			ana:      {Found: true, FullName: "ana Ruiz"},
+			anaLID:   {Found: true, FullName: "Ana Ruiz"},
+			bruno:    {Found: true, FirstName: "Bruno"},
+			stranger: {Found: true, PushName: "Someone I never saved"},
+			group:    {Found: true, FullName: "Not a person"},
+		}, nil
+	}
+	c.lookupIdentity = func(_ context.Context, jid types.JID) types.JID {
+		if jid == anaLID {
+			return ana
+		}
+		return types.EmptyJID
+	}
+	book, err := c.AddressBook(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(book) != 2 || book[0].Name != "ana Ruiz" || book[0].JID != ana.String() || book[0].Phone != "573001111111" ||
+		book[1].Name != "Bruno" || book[1].JID != bruno.String() || book[1].Phone != "" {
+		t.Fatalf("the address book is %+v", book)
+	}
+}

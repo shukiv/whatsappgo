@@ -116,6 +116,8 @@ type Client struct {
 	downloadPath func(context.Context, string) ([]byte, error)
 	// userInfo stands in for WhatsApp's profile lookup.
 	userInfo func(context.Context, []types.JID) (map[types.JID]types.UserInfo, error)
+	// allContacts stands in for whatsmeow's address book.
+	allContacts func(context.Context) (map[types.JID]types.ContactInfo, error)
 }
 
 func New(ctx context.Context, deviceDB, mediaDir string, st *store.Store, media *mediastore.Store, notifier notify.Notifier) (*Client, error) {

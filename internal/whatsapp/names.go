@@ -2,6 +2,8 @@ package whatsapp
 
 import (
 	"context"
+	"errors"
+	"sort"
 	"strings"
 
 	"go.mau.fi/whatsmeow/types"
@@ -79,4 +81,69 @@ func unsavedName(title, user, phone string, contacts []types.ContactInfo) (numbe
 		return number, push, true
 	}
 	return "", "", false
+}
+
+// AddressBook lists the people saved in this phone's address book, A to Z, as
+// WhatsApp Web's New chat does. An entry is saved when the phone gave it a
+// name; one that only carries the name a person chose for themselves is not.
+// A person appears once, under their phone number when it is known.
+func (c *Client) AddressBook(ctx context.Context) ([]model.Contact, error) {
+	all := c.allContacts
+	if all == nil {
+		if c.wa == nil || c.wa.Store == nil || c.wa.Store.Contacts == nil {
+			return nil, errors.New("not linked")
+		}
+		all = c.wa.Store.Contacts.GetAllContacts
+	}
+	entries, err := all(ctx)
+	if err != nil {
+		return nil, err
+	}
+	savedName := func(info types.ContactInfo) string {
+		if name := strings.TrimSpace(info.FullName); name != "" {
+			return name
+		}
+		return strings.TrimSpace(info.FirstName)
+	}
+	result := make([]model.Contact, 0, len(entries))
+	listed := make(map[string]bool)
+	add := func(jid types.JID, name, phone string) {
+		contact := model.Contact{JID: jid.String(), Name: name, Phone: phone}
+		if chat, err := c.store.GetChat(ctx, contact.JID); err == nil {
+			contact.AvatarPath = chat.AvatarPath
+		}
+		result = append(result, contact)
+	}
+	// Phone-number entries first, so a person saved under both addresses is
+	// listed by the number.
+	for jid, info := range entries {
+		name := savedName(info)
+		if name == "" || jid.Server != types.DefaultUserServer || c.isOwnIdentity(jid) || listed[jid.User] {
+			continue
+		}
+		listed[jid.User] = true
+		add(jid.ToNonAD(), name, jid.User)
+	}
+	for jid, info := range entries {
+		name := savedName(info)
+		if name == "" || jid.Server != types.HiddenUserServer || c.isOwnIdentity(jid) {
+			continue
+		}
+		phone := c.mappedIdentity(ctx, jid).User
+		if phone != "" && listed[phone] {
+			continue
+		}
+		if phone != "" {
+			listed[phone] = true
+		}
+		add(jid.ToNonAD(), name, phone)
+	}
+	sort.SliceStable(result, func(i, j int) bool {
+		a, b := strings.ToLower(result[i].Name), strings.ToLower(result[j].Name)
+		if a != b {
+			return a < b
+		}
+		return result[i].JID < result[j].JID
+	})
+	return result, nil
 }

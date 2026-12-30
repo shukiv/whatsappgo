@@ -94,6 +94,7 @@ var apiMethods = []MethodDescription{
 	method("privacy.get", "Read the account's privacy settings", false, map[string]any{}),
 	method("profile.get", "Read your WhatsApp name, About text and profile photo", false, map[string]any{}),
 	method("contact.about", "Read the About text a person shows on their profile", false, map[string]any{"jid": "123@lid"}),
+	method("contacts.all", "List the people saved in the phone's address book, A to Z", false, map[string]any{}),
 	method("status.audience", "Read the default status broadcast audience and exception JIDs", false, map[string]any{}),
 	method("privacy.default_timer.set", "Set the default timer for new chats; current value cannot be read", true, map[string]any{"seconds": 86400}),
 	method("notifications.get", "Read local per-profile notification preferences", false, map[string]any{}),
