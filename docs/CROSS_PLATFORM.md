@@ -248,7 +248,9 @@ phones with Android 9 or newer, signed with the project's release key (see
   background and has the daemon post a test notification
   (`debug.whatsappgo.notify_test`), checks that it shows, and that opening the
   app clears it while the connection service keeps running. It keeps the log
-  and the screenshots.
+  and the screenshots. For a release, a separate `sign` job signs the APK with
+  the release key, checks its certificate against the published one and
+  uploads it to the release.
 
 Not done yet:
 
@@ -256,8 +258,10 @@ Not done yet:
   6.9's activity ends the process when it is destroyed (`System.exit` in
   `QtActivityBase.onDestroy`), daemon and service with it, so notifications
   stop until the app is opened again.
-- Release signing in CI. The key exists, but CI signs only with a key made for
-  the run, so no APK for phones is published.
+- Voice messages in Opus. Qt's FFmpeg for Android has no Opus encoder, so
+  they are recorded and sent as Ogg FLAC, not the Ogg Opus WhatsApp's own
+  apps send.
 - libwebp for Android, so animated stickers show a still frame.
-- Trimming the permissions Qt Multimedia adds: camera, microphone, Bluetooth
-  and storage.
+- Trimming the permissions Qt Multimedia adds that the app does not use:
+  camera, Bluetooth and storage. The microphone is asked for before the first
+  voice message.
