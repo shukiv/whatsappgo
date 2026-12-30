@@ -1173,6 +1173,13 @@ int main(int argc, char *argv[])
                     }
                     if (narrowLayoutTest && method == QStringLiteral("contact.about"))
                         result = QJsonObject{{QStringLiteral("about"), QStringLiteral("Out walking the dog")}};
+                    // Alice's number, and as WhatsApp writes it.
+                    if (narrowLayoutTest && method == QStringLiteral("chat.info")
+                            && request.value(QStringLiteral("params")).toObject().value(QStringLiteral("chat_jid")).toString() == QStringLiteral("15550000001@s.whatsapp.net"))
+                        result = QJsonObject{{QStringLiteral("phone"), QStringLiteral("15550000001")},
+                                             {QStringLiteral("chat"), QJsonObject{{QStringLiteral("jid"), QStringLiteral("15550000001@s.whatsapp.net")},
+                                                                                  {QStringLiteral("title"), QStringLiteral("Alice")},
+                                                                                  {QStringLiteral("display_phone"), QStringLiteral("+1 555-000-0001")}}}};
                     if (narrowLayoutTest && method == QStringLiteral("status.get"))
                         result = QJsonObject{{QStringLiteral("logged_in"), true},
                                              {QStringLiteral("state"), QStringLiteral("connected")},
@@ -7518,6 +7525,10 @@ QtObject {
             auto *about = item("contactInfoAboutText");
             require(about && about->isVisible() && about->property("text").toString() == QStringLiteral("Out walking the dog"),
                     QStringLiteral("contact information does not show the person's About"));
+            // The number under the name is written as WhatsApp writes it.
+            auto *phone = item("contactInfoPhone");
+            require(phone && phone->property("text").toString() == QStringLiteral("+1 555-000-0001"),
+                    QStringLiteral("contact information writes the number \"%1\"").arg(phone ? phone->property("text").toString() : QString()));
             // Every row's label starts at the same place.
             auto *disappearing = item("drawerDisappearingLabel");
             auto *starred = item("drawerStarredLabel");

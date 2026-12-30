@@ -2,6 +2,7 @@ package whatsapp
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"go.mau.fi/whatsmeow/types"
@@ -120,6 +121,13 @@ func TestAChatUnderItsLIDIsTitledByTheLinkedNumber(t *testing.T) {
 	for _, jid := range []types.JID{saved, savedLID} {
 		if got := byJID[jid.String()]; got.UnsavedNumber != "" || got.PushName != "" {
 			t.Fatalf("a saved contact was titled by number: %+v", got)
+		}
+	}
+	// Contact info writes every direct chat's number as WhatsApp does,
+	// whether or not the phone saved the person.
+	for _, jid := range []types.JID{lid, saved, savedLID} {
+		if got := byJID[jid.String()]; got.DisplayPhone == "" || got.DisplayPhone[0] != '+' || !strings.Contains(got.DisplayPhone, " ") {
+			t.Fatalf("%s's number is written %q", jid, got.DisplayPhone)
 		}
 	}
 

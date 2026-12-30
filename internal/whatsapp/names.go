@@ -38,6 +38,7 @@ func (c *Client) NameUnsavedChats(ctx context.Context, chats []model.Chat) {
 			contacts = append(contacts, c.contactInfo(ctx, types.NewJID(phone, types.DefaultUserServer)))
 		}
 		chat.UnsavedNumber, chat.PushName, _ = unsavedName(chat.Title, jid.User, phone, contacts)
+		chat.DisplayPhone = displayPhone(phone)
 	}
 }
 

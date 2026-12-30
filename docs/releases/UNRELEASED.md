@@ -67,7 +67,9 @@ use them; a rebuild does not replace an already running process.
   `contacts.all` reads the list from the API, and `status.get` gives this
   account's number as `user_phone`.
 - Contact info is laid out as in WhatsApp Web: rounder action tiles without a
-  border, row icons and text at Web's positions, and wider section gaps.
+  border, row icons and text at Web's positions, and wider section gaps. The
+  number under the name is written as WhatsApp writes it ("+57 311
+  2000000"); chats carry it as `display_phone`.
 - The Chats menu matches WhatsApp Web's: "Mark all as read" appears only while
   a chat is unread, "Join group with link" moved to New chat, and a menu opened
   with the mouse shows no focus ring until an arrow key is pressed.
