@@ -1955,6 +1955,33 @@ ApplicationWindow {
                            << "reaction row open" << tray->property("visible").toBool();
                 return WHATSAPPGO_TEST_FAILURE();
             }
+            // A tap on a reaction sends it and closes both: the tray closes
+            // only through the reaction, so a closed pair means it ran.
+            if (!openPair()) {
+                qWarning() << "the message menu did not open for the reaction";
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+            // The tray's buttons are items in the window's overlay, not
+            // children of the popup object.
+            QQuickItem *reaction = nullptr;
+            const std::function<void(QQuickItem *)> find = [&](QQuickItem *item) {
+                for (auto *child : item->childItems()) {
+                    if (!reaction && child->objectName() == QStringLiteral("quickReactionButton") && child->isVisible())
+                        reaction = child;
+                    find(child);
+                }
+            };
+            find(window->contentItem()->parentItem() ? window->contentItem()->parentItem() : window->contentItem());
+            if (!reaction) {
+                qWarning() << "the reaction row has no reaction to tap";
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+            tap(reaction->mapToScene(QPointF(reaction->width() / 2, reaction->height() / 2)).toPoint());
+            if (!pairClosed()) {
+                qWarning() << "a tap on a reaction left the menu open" << menu->property("visible").toBool()
+                           << "and the reaction row open" << tray->property("visible").toBool();
+                return WHATSAPPGO_TEST_FAILURE();
+            }
             // A tap outside both closes both and reaches nothing under them.
             if (!openPair()) {
                 qWarning() << "the message menu did not open a second time";
@@ -1966,6 +1993,27 @@ ApplicationWindow {
                 qWarning() << "a tap outside the message menu: menu open" << menu->property("visible").toBool()
                            << "reaction row open" << tray->property("visible").toBool()
                            << "reached the window" << harness->property("behindTaps").toInt() - behindBefore << "times";
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+            // A mouse click on a row runs it too, on the desktop.
+            delegate->setProperty("touchFirst", false);
+            harness->setProperty("infoMessageId", QString());
+            if (!openPair()) {
+                qWarning() << "the message menu did not open for the mouse";
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+            ulong clickTime = 1000000;
+            const QPointF infoAt = info->mapToScene(QPointF(info->width() / 2, info->height() / 2));
+            qt_handleMouseEvent(window, infoAt, window->mapToGlobal(infoAt.toPoint()), Qt::LeftButton, Qt::LeftButton,
+                                QEvent::MouseButtonPress, Qt::NoModifier, clickTime += 16);
+            QCoreApplication::processEvents();
+            qt_handleMouseEvent(window, infoAt, window->mapToGlobal(infoAt.toPoint()), Qt::NoButton, Qt::LeftButton,
+                                QEvent::MouseButtonRelease, Qt::NoModifier, clickTime += 16);
+            QCoreApplication::processEvents();
+            const bool clickRan = waitFor([&] { return harness->property("infoMessageId").toString() == QStringLiteral("touch-menu-test"); });
+            if (!clickRan || !pairClosed()) {
+                qWarning() << "a mouse click on the menu's Info row ran it" << clickRan << "menu open" << menu->property("visible").toBool()
+                           << "reaction row open" << tray->property("visible").toBool();
                 return WHATSAPPGO_TEST_FAILURE();
             }
         }
@@ -4547,12 +4595,9 @@ QtObject {
 			&& quickReactions->property("y").toReal() + quickReactions->property("height").toReal()
 				<= reactionParent->property("height").toReal() - 7.5;
 		// Both popups are on screen at this point and the clicks below dismiss
-		// them: choosing an action closes the menu, and a press inside the menu
-		// is a press outside the reaction row, which closes under
-		// CloseOnPressOutside. Record what is on screen now rather than
-		// asserting on it after the popups have done their job. Qt 6.8 happened
-		// to leave the reaction row up, which is the only reason the assertion
-		// at the end used to hold.
+		// them: choosing an action closes the menu and the reaction row with
+		// it. Record what is on screen now rather than asserting on it after
+		// the popups have done their job.
 		const bool menuShown = menu && menu->property("visible").toBool();
 		const bool reactionsShown = quickReactions && quickReactions->property("visible").toBool();
 		const bool infoClicked = infoAction && QMetaObject::invokeMethod(infoAction, "click");
