@@ -6466,6 +6466,37 @@ QtObject {
         }
         QMetaObject::invokeMethod(attachmentMenu, "close");
 
+        // A picked photo opens in the preview first, as in WhatsApp's apps;
+        // sending it leaves the reader's own file where it was. A video goes
+        // at once.
+        {
+            const auto pickedPath = QDir(QDir::tempPath()).filePath(QStringLiteral("whatsappgo-picked-photo-test.png"));
+            QImage pickedImage(32, 24, QImage::Format_RGB32);
+            pickedImage.fill(QColor(QStringLiteral("#25D366")));
+            auto *pickedPreview = root->findChild<QObject *>(QStringLiteral("mediaPreviewOverlay"));
+            if (!pickedImage.save(pickedPath, "PNG") || !pickedPreview)
+                return WHATSAPPGO_TEST_FAILURE();
+            const QString pickedUrl = QUrl::fromLocalFile(pickedPath).toString();
+            QMetaObject::invokeMethod(root, "attachPickedMedia", Q_ARG(QVariant, pickedUrl));
+            QCoreApplication::processEvents();
+            const bool pickedOpened = pickedPreview->property("previewActive").toBool()
+                && pickedPreview->property("picked").toBool();
+            QMetaObject::invokeMethod(pickedPreview, "sendRequested", Q_ARG(QUrl, QUrl(pickedUrl)),
+                                      Q_ARG(QString, QStringLiteral("A caption")), Q_ARG(int, 0));
+            QCoreApplication::processEvents();
+            const bool pickedSent = !pickedPreview->property("previewActive").toBool() && QFileInfo::exists(pickedPath);
+            QMetaObject::invokeMethod(root, "attachPickedMedia",
+                                      Q_ARG(QVariant, QUrl::fromLocalFile(QDir(QDir::tempPath()).filePath(QStringLiteral("whatsappgo-picked-video-test.mp4"))).toString()));
+            QCoreApplication::processEvents();
+            const bool videoSkipped = !pickedPreview->property("previewActive").toBool();
+            if (!pickedOpened || !pickedSent || !videoSkipped) {
+                qWarning() << "a picked photo: opened its preview" << pickedOpened << "sent and kept its file" << pickedSent
+                           << "a video skipped the preview" << videoSkipped;
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+            QFile::remove(pickedPath);
+        }
+
         const bool invoked = QMetaObject::invokeMethod(root, "prepareClipboardPaste");
         QCoreApplication::processEvents();
         auto *preview = root->findChild<QObject *>(QStringLiteral("mediaPreviewOverlay"));

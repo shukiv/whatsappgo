@@ -50,6 +50,11 @@ use them; a rebuild does not replace an already running process.
 
 ## Changed
 
+- A photo chosen with Photos & videos opens in the preview first, as in
+  WhatsApp's apps, so it can get a caption or a turn, or be put back. Before,
+  it was sent at once. The photo file itself is left where it was. Videos
+  still go at once.
+
 - New chat's search box sits right under the header with WhatsApp Web's
   spacing, and the "(You)" row's default picture takes Web's colour from this
   account's LID, which `status.get` now gives as `user_lid`.

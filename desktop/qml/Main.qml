@@ -740,8 +740,24 @@ ApplicationWindow {
             return
         if (mediaPreview.previewActive)
             backend.discardClipboardImage(mediaPreview.imageUrl)
+        mediaPreview.picked = false
         mediaPreview.ownerKey = window.draftHeldKey
         mediaPreview.openImage(imageUrl)
+    }
+
+    // A picked photo opens in the preview first, for a caption or a turn, as
+    // in WhatsApp's apps and WhatsApp Web. A video or any other file goes at
+    // once, as before.
+    function attachPickedMedia(fileUrl) {
+        if (mediaPreview.sending || !/\.(jpe?g|png|webp|bmp)$/i.test(String(fileUrl))) {
+            window.sendAttachment(fileUrl)
+            return
+        }
+        if (mediaPreview.previewActive)
+            backend.discardClipboardImage(mediaPreview.imageUrl)
+        mediaPreview.picked = true
+        mediaPreview.ownerKey = window.draftHeldKey
+        mediaPreview.openImage(fileUrl)
     }
 
     function localMediaUrl(path) {
@@ -3393,10 +3409,20 @@ ApplicationWindow {
                     const replyTo = window.replyTargetId
                     window.rememberDraft()
                     pendingUrl = backend.rotatedImage(imageUrl, rotation)
+                    // A picked photo left as it was is the reader's own file:
+                    // it goes as any attachment does, and stays where it is.
+                    // A turned one is a copy, which goes the clipboard's way.
+                    if (picked && pendingUrl === String(imageUrl)) {
+                        pendingUrl = ""
+                        sending = false
+                        mediaPreview.imageUrl = ""
+                        window.sendAttachment(String(imageUrl), caption)
+                        return
+                    }
                     backend.sendClipboardImage(pendingUrl, caption, replyTo, settingsPane.photoQuality)
                 }
                 onCanceled: imageUrl => backend.discardClipboardImage(imageUrl)
-                onAddRequested: window.prepareClipboardPaste()
+                onAddRequested: picked ? photosVideosFileDialog.open() : window.prepareClipboardPaste()
             }
 
             ChatSearchPanel {
@@ -3942,7 +3968,7 @@ ApplicationWindow {
             qsTr("Photos and videos (*.jpg *.jpeg *.png *.gif *.webp *.bmp *.heic *.heif *.mp4 *.mov *.mkv *.webm *.avi *.3gp)"),
             qsTr("All files (*)")
         ]
-        onAccepted: { const picked = backend.pickedFile(String(selectedFile)); if (picked) window.sendAttachment(picked) }
+        onAccepted: { const picked = backend.pickedFile(String(selectedFile)); if (picked) window.attachPickedMedia(picked) }
     }
     FileDialog {
         id: audioFileDialog

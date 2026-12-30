@@ -10,6 +10,9 @@ Item {
     property url imageUrl: ""
     property real imageRotation: 0
     property bool sending: false
+    // A photo the reader picked, not one pasted from the clipboard: it is
+    // their own file, which nothing here may delete.
+    property bool picked: false
     property bool sendAllowed: true
     property bool enterIsSend: false
     property bool replaceEmoticons: true
@@ -291,7 +294,7 @@ Item {
                 text: "+"
                 font.pixelSize: 28
                 font.weight: Font.Light
-                Accessible.name: qsTr("Replace with clipboard image")
+                Accessible.name: root.picked ? qsTr("Choose another photo") : qsTr("Replace with clipboard image")
                 onClicked: root.addRequested()
                 contentItem: Label {
                     text: parent.text
