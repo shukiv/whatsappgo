@@ -324,6 +324,7 @@ Rectangle {
                                 Layout.fillWidth: true
                                 horizontalAlignment: Text.AlignLeft
                                 text: selfRow.title
+                                textFormat: Text.PlainText
                                 color: Theme.text
                                 font.pixelSize: 16
                                 elide: Text.ElideRight
@@ -371,6 +372,7 @@ Rectangle {
                     height: visible ? 72 : 0
                     leftPadding: 30
                     text: contactRow.letter
+                    textFormat: Text.PlainText
                     color: Theme.textMuted
                     font.pixelSize: 14
                     verticalAlignment: Text.AlignVCenter
@@ -411,6 +413,7 @@ Rectangle {
                                 Layout.fillWidth: true
                                 horizontalAlignment: Text.AlignLeft
                                 text: root.displayTitle(contactRow.modelData)
+                                textFormat: Text.PlainText
                                 color: Theme.text
                                 font.pixelSize: 16
                                 elide: Text.ElideRight
@@ -423,6 +426,7 @@ Rectangle {
                                 Layout.fillWidth: true
                                 horizontalAlignment: Text.AlignLeft
                                 text: contactRow.modelData.is_group ? qsTr("Group") : (contactRow.modelData.last_message || qsTr("WhatsApp contact"))
+                                textFormat: Text.PlainText
                                 color: Theme.textMuted
                                 font.pixelSize: 14
                                 elide: Text.ElideRight
