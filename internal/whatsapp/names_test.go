@@ -73,7 +73,7 @@ func TestAChatUnderItsLIDIsTitledByTheLinkedNumber(t *testing.T) {
 	lid := types.NewJID("100000000000099", types.HiddenUserServer)
 	saved := types.NewJID("573001112233", types.DefaultUserServer)
 	// Saved by the phone under its number, known here by its LID.
-	savedLID := types.NewJID("201850896818406", types.HiddenUserServer)
+	savedLID := types.NewJID("100000000000098", types.HiddenUserServer)
 	savedPN := types.NewJID("573004445566", types.DefaultUserServer)
 	if err := st.UpsertMessage(ctx, model.Message{ID: "m1", ChatJID: lid.String(), Timestamp: 1, Kind: "text", Body: "hola", Status: "received"}, "NIGHTOWL", true); err != nil {
 		t.Fatal(err)
