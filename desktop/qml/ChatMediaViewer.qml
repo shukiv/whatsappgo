@@ -575,6 +575,13 @@ FocusScope {
             property point initialPan
             property bool panned: false
             onPressed: mouse => {
+                // A finger belongs to the touch handlers below. Taken here as
+                // a mouse, the first finger of a pinch ended as a click and
+                // opened the actions menu instead of zooming.
+                if (mouse.source !== Qt.MouseEventNotSynthesized) {
+                    mouse.accepted = false
+                    return
+                }
                 pressPoint = Qt.point(mouse.x, mouse.y)
                 initialPan = Qt.point(root.panX, root.panY)
                 panned = false
@@ -590,6 +597,97 @@ FocusScope {
                 root.clampPan()
             }
             onClicked: mouse => { if (!panned) root.openActionMenu(mouse.x, mouse.y) }
+        }
+
+        // A touch screen works as a phone's gallery does: two fingers pinch
+        // to zoom, a double tap zooms in or back out, one finger drags a
+        // zoomed photo and otherwise swipes to the next or previous one.
+        // The actions are behind the toolbar's button, so a tap or a hold
+        // opens nothing.
+        Item {
+            objectName: "chatMediaViewerTouchSurface"
+            anchors.fill: parent
+            // Sibling PointHandlers each take a different finger, so both
+            // active is two fingers down: a pinch, never a swipe.
+            readonly property bool twoFingers: firstFinger.active && secondFinger.active
+            property bool pinched: false
+            onTwoFingersChanged: if (twoFingers) pinched = true
+
+            PointHandler { id: firstFinger; acceptedDevices: PointerDevice.TouchScreen }
+            PointHandler { id: secondFinger; acceptedDevices: PointerDevice.TouchScreen }
+
+            PinchHandler {
+                id: photoPinch
+                objectName: "chatMediaViewerPinch"
+                target: null
+                acceptedDevices: PointerDevice.TouchScreen | PointerDevice.TouchPad
+                property real startZoom: 1
+                property point lastCentroid
+                onActiveChanged: {
+                    if (!active)
+                        return
+                    startZoom = root.zoomFactor
+                    lastCentroid = centroid.position
+                }
+                onActiveScaleChanged: {
+                    if (active)
+                        root.setZoomAt(startZoom * activeScale, centroid.position.x, centroid.position.y)
+                }
+                onCentroidChanged: {
+                    if (!active)
+                        return
+                    root.panBy(centroid.position.x - lastCentroid.x, centroid.position.y - lastCentroid.y)
+                    lastCentroid = centroid.position
+                }
+            }
+
+            DragHandler {
+                objectName: "chatMediaViewerSwipe"
+                target: null
+                acceptedDevices: PointerDevice.TouchScreen
+                maximumPointCount: 1
+                property point startPan
+                property vector2d travel
+                onActiveChanged: {
+                    if (active) {
+                        startPan = Qt.point(root.panX, root.panY)
+                        travel = Qt.vector2d(0, 0)
+                        parent.pinched = parent.twoFingers
+                        return
+                    }
+                    if (parent.pinched)
+                        return
+                    // Lifted: an unzoomed photo swiped sideways gives way to
+                    // its neighbour, the way the phone's viewer does.
+                    if (root.zoomFactor > root.minimumZoom || Math.abs(travel.x) < 60
+                            || Math.abs(travel.x) < Math.abs(travel.y) * 1.5)
+                        return
+                    const next = root.galleryIndex + (travel.x < 0 ? 1 : -1)
+                    if (next >= 0 && next < root.gallery.length)
+                        root.selectPhoto(next)
+                }
+                onTranslationChanged: {
+                    if (!active)
+                        return
+                    travel = activeTranslation
+                    if (root.zoomFactor <= root.minimumZoom)
+                        return
+                    root.panX = startPan.x + activeTranslation.x
+                    root.panY = startPan.y + activeTranslation.y
+                    root.clampPan()
+                }
+            }
+
+            TapHandler {
+                objectName: "chatMediaViewerDoubleTap"
+                acceptedDevices: PointerDevice.TouchScreen
+                onDoubleTapped: eventPoint => {
+                    if (root.zoomFactor > root.minimumZoom)
+                        root.setZoomAt(root.minimumZoom, 0, 0)
+                    else
+                        root.setZoomAt(2.5, eventPoint.position.x, eventPoint.position.y)
+                }
+            }
         }
 
         ThemedToolButton {

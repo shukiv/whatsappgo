@@ -2020,11 +2020,17 @@ Item {
     Item {
         anchors.fill: parent
         z: 1000
+        // Sibling PointHandlers each take a different finger. Two down is a
+        // pinch, not a hold, and opens no menu.
+        PointHandler { id: firstFinger; acceptedDevices: PointerDevice.TouchScreen | PointerDevice.Stylus }
+        PointHandler { id: secondFinger; acceptedDevices: PointerDevice.TouchScreen | PointerDevice.Stylus }
         TapHandler {
             objectName: "messageLongPressHandler"
 			enabled: root.actionsEnabled && !root.selectionActive && root.modelData.kind !== "system"
             acceptedDevices: PointerDevice.TouchScreen | PointerDevice.Stylus
             onLongPressed: {
+                if (firstFinger.active && secondFinger.active)
+                    return
                 // The link or picture under the finger lets go of it, so
                 // lifting the finger opens the menu and nothing else.
                 root.heldForMenu = true

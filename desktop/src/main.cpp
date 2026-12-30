@@ -1793,6 +1793,20 @@ int main(int argc, char *argv[])
             : EXIT_FAILURE;
     }
     if (voiceSeekTest) {
+        // The recorder makes its microphone at the first recording, not when
+        // it is created: on Android it is created just before the permission
+        // is asked, and an input made then never records.
+        {
+            QQmlComponent recorderComponent(&engine, QUrl(QStringLiteral("qrc:/qt/qml/org/whatsappgo/qml/VoiceRecorder.qml")));
+            std::unique_ptr<QObject> recorder(recorderComponent.create());
+            if (!recorder || recorder->property("microphone").value<QObject *>() != nullptr)
+                return WHATSAPPGO_TEST_FAILURE();
+            if (!QMetaObject::invokeMethod(recorder.get(), "begin")
+                    || recorder->property("microphone").value<QObject *>() == nullptr)
+                return WHATSAPPGO_TEST_FAILURE();
+            QMetaObject::invokeMethod(recorder.get(), "cancel");
+            QCoreApplication::processEvents();
+        }
         // Dragging the handle of a recording that is not playing asks for a
         // position before the player has a length to measure it against. The
         // position is kept and placed once it does, and placing it makes the
@@ -6377,6 +6391,79 @@ QtObject {
                            << "clamped" << clampedAtEdge << limitX << limitY
                            << "gap" << noEmptyGapAtLimit << "click" << clickStillOpensMenu;
         }
+        // A finger zooms as on a phone: two fingers spread the photo, a double
+        // tap zooms in and back out, and neither opens the actions menu. The
+        // first finger of a pinch used to end as a click on the menu.
+        bool touchZoomReady = false;
+        if (nativeViewer && stageItem && viewerWindow && imageActionMenu) {
+            struct ViewerFinger : QTest::QTouchEventSequence {
+                ViewerFinger(QWindow *window, QPointingDevice *device) : QTest::QTouchEventSequence(window, device, false) {}
+            };
+            QPointingDevice *viewerTouch = QTest::createTouchDevice();
+            // The menu the mouse checks opened is still closing; under load
+            // its exit transition outlasts a few event loops.
+            for (int waited = 0; waited < 40 && imageActionMenu->property("visible").toBool(); ++waited) {
+                QEventLoop pause;
+                QTimer::singleShot(50, &pause, &QEventLoop::quit);
+                pause.exec();
+            }
+            const bool menuClosedBeforeTouch = !imageActionMenu->property("visible").toBool();
+            const QPointF centre(stageItem->width() / 2.0, stageItem->height() / 2.0);
+            const auto at = [&](qreal dx) { return stageItem->mapToScene(centre + QPointF(dx, 0)).toPoint(); };
+            ViewerFinger(viewerWindow, viewerTouch).press(0, at(-40), viewerWindow).press(1, at(40), viewerWindow).commit();
+            QCoreApplication::processEvents();
+            for (int step = 1; step <= 10; ++step) {
+                ViewerFinger(viewerWindow, viewerTouch).move(0, at(-40 - 8 * step), viewerWindow)
+                    .move(1, at(40 + 8 * step), viewerWindow).commit();
+                QCoreApplication::processEvents();
+            }
+            ViewerFinger(viewerWindow, viewerTouch).release(0, at(-120), viewerWindow).release(1, at(120), viewerWindow).commit();
+            QCoreApplication::processEvents();
+            const qreal pinchedZoom = nativeViewer->property("zoomFactor").toReal();
+            const bool pinchOpenedNoMenu = !imageActionMenu->property("visible").toBool();
+            const auto tapAt = [&](QPoint where) {
+                ViewerFinger(viewerWindow, viewerTouch).press(0, where, viewerWindow).commit();
+                QCoreApplication::processEvents();
+                ViewerFinger(viewerWindow, viewerTouch).release(0, where, viewerWindow).commit();
+                QCoreApplication::processEvents();
+            };
+            const auto doubleTapAt = [&](QPoint where) {
+                tapAt(where);
+                tapAt(where);
+                // Past the double-tap interval, so the next taps start afresh.
+                {
+                    QEventLoop pause;
+                    QTimer::singleShot(QGuiApplication::styleHints()->mouseDoubleClickInterval() + 50, &pause, &QEventLoop::quit);
+                    pause.exec();
+                }
+            };
+            doubleTapAt(at(0));
+            const qreal afterFirstDoubleTap = nativeViewer->property("zoomFactor").toReal();
+            doubleTapAt(at(30));
+            const qreal afterSecondDoubleTap = nativeViewer->property("zoomFactor").toReal();
+            doubleTapAt(at(30));
+            const qreal afterThirdDoubleTap = nativeViewer->property("zoomFactor").toReal();
+            tapAt(at(0));
+            {
+                    QEventLoop pause;
+                    QTimer::singleShot(QGuiApplication::styleHints()->mouseDoubleClickInterval() + 50, &pause, &QEventLoop::quit);
+                    pause.exec();
+                }
+            const bool tapOpenedNoMenu = !imageActionMenu->property("visible").toBool();
+            touchZoomReady = menuClosedBeforeTouch && pinchedZoom > 1.3 && pinchOpenedNoMenu
+                && qFuzzyCompare(afterFirstDoubleTap, 1.0)
+                && qAbs(afterSecondDoubleTap - 2.5) < 0.01
+                && qFuzzyCompare(afterThirdDoubleTap, 1.0) && tapOpenedNoMenu;
+            if (!touchZoomReady)
+                qWarning() << "Image viewer touch zoom failed: menu closed first" << menuClosedBeforeTouch
+                           << "pinched" << pinchedZoom << "menu after pinch"
+                           << !pinchOpenedNoMenu << "double taps" << afterFirstDoubleTap << afterSecondDoubleTap
+                           << afterThirdDoubleTap << "menu after tap" << !tapOpenedNoMenu;
+            QMetaObject::invokeMethod(imageActionMenu, "close");
+            QMetaObject::invokeMethod(nativeViewer, "setZoomAt", Q_ARG(QVariant, 1.0),
+                                      Q_ARG(QVariant, centre.x()), Q_ARG(QVariant, centre.y()));
+            QCoreApplication::processEvents();
+        }
         // A preview the full file has not replaced says so, and says when the
         // full file could not be fetched, instead of passing for the photo.
         bool fullStateReady = false;
@@ -6442,7 +6529,7 @@ QtObject {
         QFile::remove(avatarPath);
         if (!nativeViewerReady || !startedWithThumbnail || !completedDownload || !upgradedToFullImage
                 || !imageActionsReady || !viewerCopyWorked || !viewerSaveWorked || !fullStateReady
-                || !nativeZoomReady || !wheelLimitsReady || !dragPanReady || !nativeViewerClosed
+                || !nativeZoomReady || !wheelLimitsReady || !dragPanReady || !touchZoomReady || !nativeViewerClosed
                 || nativeViewer->property("previewActive").toBool())
             return WHATSAPPGO_TEST_FAILURE();
         if (screenshotPath.isEmpty())
@@ -7638,6 +7725,17 @@ QtObject {
                 pressAt(bubble->mapToScene(QPointF(4, bubble->height() / 2)).toPoint(), 40);
             require(messageMenu && !messageMenu->property("visible").toBool(),
                     QStringLiteral("tapping a message opened its menu"));
+            // Two fingers held on a message are a pinch, not a hold.
+            if (auto *bubble = qobject_cast<QQuickItem *>(longMessage->findChild<QObject *>(QStringLiteral("messageBubble")))) {
+                const QPoint first = bubble->mapToScene(QPointF(bubble->width() / 3, bubble->height() / 2)).toPoint();
+                const QPoint second = bubble->mapToScene(QPointF(bubble->width() * 2 / 3, bubble->height() / 2)).toPoint();
+                Finger(mainWindow, touchscreen).press(0, first, mainWindow).press(1, second, mainWindow).commit();
+                settle(held);
+                Finger(mainWindow, touchscreen).release(0, first, mainWindow).release(1, second, mainWindow).commit();
+                settle(300);
+            }
+            require(messageMenu && !messageMenu->property("visible").toBool(),
+                    QStringLiteral("holding a message with two fingers opened its menu"));
         }
 
         // The arrow and Escape both go back to the list, and the half-typed

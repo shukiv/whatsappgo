@@ -40,6 +40,8 @@ Item {
     }
 
     function begin() {
+        if (!microphone)
+            microphone = microphoneComponent.createObject(root)
         recorder.outputLocation = StandardPaths.writableLocation(StandardPaths.TempLocation)
                 + "/whatsappgo-voice-" + Date.now() + ".ogg"
         recorder.record()
@@ -71,7 +73,15 @@ Item {
         }
     }
 
-    AudioInput { id: microphone }
+    // Made at the first recording, once the microphone is allowed. An input
+    // made before that holds a device Android described without the
+    // permission, with no valid format, and every recording from it failed
+    // ("Audio device has invalid preferred format") until the app restarted.
+    property AudioInput microphone: null
+    Component {
+        id: microphoneComponent
+        AudioInput {}
+    }
 
     MediaRecorder {
         id: recorder
@@ -89,7 +99,7 @@ Item {
     }
 
     CaptureSession {
-        audioInput: microphone
+        audioInput: root.microphone
         recorder: recorder
     }
 }
