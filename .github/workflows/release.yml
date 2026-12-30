@@ -54,6 +54,16 @@ jobs:
       version: ${{ needs.draft.outputs.tag }}
       release: ${{ needs.draft.outputs.tag }}
 
+  # Built the same way as on every push (android.yml), then signed with the
+  # release key and uploaded; the secrets are passed to that one workflow.
+  android:
+    needs: draft
+    uses: ./.github/workflows/android.yml
+    with:
+      version: ${{ needs.draft.outputs.tag }}
+      release: ${{ needs.draft.outputs.tag }}
+    secrets: inherit
+
   windows:
     needs: draft
     runs-on: windows-latest
@@ -121,7 +131,7 @@ jobs:
   # click. It is written after the three builds have uploaded, from the assets
   # the release actually carries.
   checksums:
-    needs: [draft, linux, windows, macos]
+    needs: [draft, linux, windows, macos, android]
     # One platform failing must not leave the others unverifiable: without
     # this file the updater refuses to install anything at all.
     if: ${{ !cancelled() && needs.draft.result == 'success' }}

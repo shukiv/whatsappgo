@@ -1,0 +1,1 @@
+First Android release, as a beta: the WhatsAppGo window and its background service in one app, for arm64 phones with Android 9 or newer. Notifications come from its own service, with no Google services needed. Contacts' status updates are now received, contact info shows a person's About, and many screens follow WhatsApp Web's layout more closely.

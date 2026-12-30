@@ -187,7 +187,9 @@ variable precisely so the tests cannot race it.
 ## Android
 
 The Android app is the same window, built with Qt for Android, and the same
-daemon. It is not in a release yet.
+daemon. Releases carry it as a beta, `WhatsAppGo-android-arm64.apk`, for arm64
+phones with Android 9 or newer, signed with the project's release key (see
+"Android (beta)" in the README for its certificate).
 
 - **The daemon runs inside the app.** An app may not start a program it wrote,
   and Android kills the processes an app starts. So `cmd/whatsappd` is built

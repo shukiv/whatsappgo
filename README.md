@@ -102,13 +102,14 @@ in a light and a dark theme. Every name, number and message shown is made up.</s
 ## Install
 
 Every tagged version publishes a build for each system: an AppImage for Linux,
-an installer and a portable ZIP for Windows, and a disk image for Apple silicon
-Macs. All of them are on the
+an installer and a portable ZIP for Windows, a disk image for Apple silicon
+Macs, and, as a beta, an APK for Android phones. All of them are on the
 [latest release](https://github.com/shukiv/whatsappgo/releases/latest) beside
 `SHA256SUMS`.
 
-The published binaries are **unsigned**: the checksum confirms that the download
-arrived intact, not who built it. Building from source avoids the question.
+The desktop binaries are **unsigned**: the checksum confirms that the download
+arrived intact, not who built it. Building from source avoids the question. The
+Android APK is signed; see below.
 
 ### Linux (AppImage)
 
@@ -151,6 +152,30 @@ WhatsAppGo is running. The daemon and the client talk over a named pipe.
 because the Intel runner that produced one no longer exists. It is unsigned and
 not notarised, so Gatekeeper refuses it until it is allowed through explicitly.
 Notifications appear only while the application is running, as on Windows.
+
+### Android (beta)
+
+`WhatsAppGo-android-arm64.apk` is for 64-bit ARM phones with Android 9 or newer.
+It needs no Google services, so it suits de-Googled systems such as GrapheneOS
+too, though it has not been tried there yet. Install it as any downloaded APK.
+
+Every release is signed with the same key, so later versions install over the
+first; an APK signed with any other key cannot, and installing it would mean
+removing WhatsAppGo, which unlinks the account. The certificate's SHA-256 is:
+
+```
+d0cf6a5747e2c99a5e3a6572db7f52fda74390aa54804a71bc7cf7efd79ec43e
+```
+
+`apksigner verify --print-certs WhatsAppGo-android-arm64.apk` prints it as the
+"certificate SHA-256 digest", and AppVerifier checks it on the phone.
+
+WhatsAppGo is a linked device there as on a computer: link it from WhatsApp on
+your main phone, with the [pairing code](docs/USER_GUIDE.md#phone-pairing-code)
+when the QR code is on the same screen. It stays connected in the background
+with a notification of its own, and asks once to be left out of battery
+optimisation so the system does not stop it. It is a beta: what is still
+missing is listed under [Android](docs/CROSS_PLATFORM.md#android).
 
 ### Build from source
 
