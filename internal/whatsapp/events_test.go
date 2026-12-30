@@ -491,8 +491,8 @@ func TestSyncDirectoryContactMergesPhoneAndLIDHistory(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	ctx := context.Background()
-	pn := types.NewJID("573112522689", types.DefaultUserServer)
-	lid := types.NewJID("201850896818405", types.HiddenUserServer)
+	pn := types.NewJID("573001234567", types.DefaultUserServer)
+	lid := types.NewJID("100000000000099", types.HiddenUserServer)
 	for _, message := range []model.Message{
 		{ID: "old-phone", ChatJID: pn.String(), Timestamp: 1, Kind: "text", Body: "older history", Status: "received"},
 		{ID: "new-lid", ChatJID: lid.String(), Timestamp: 2, Kind: "text", Body: "newer history", Status: "received"},
@@ -525,7 +525,7 @@ func TestAuthoritativeContactNameDoesNotUsePushName(t *testing.T) {
 	if got := authoritativeContactName(types.ContactInfo{PushName: "zone yalo"}); got != "" {
 		t.Fatalf("push-only contact name was treated as authoritative: %q", got)
 	}
-	if got := authoritativeContactName(types.ContactInfo{FullName: "Adony Robles Lopez", PushName: "zone yalo"}); got != "Adony Robles Lopez" {
+	if got := authoritativeContactName(types.ContactInfo{FullName: "Jamie Doe Lopez", PushName: "zone yalo"}); got != "Jamie Doe Lopez" {
 		t.Fatalf("full contact name was not preferred: %q", got)
 	}
 }
@@ -651,7 +651,7 @@ func TestHistorySyncDoesNotReplaceResolvedContactNameWithPushName(t *testing.T) 
 	t.Cleanup(func() { _ = st.Close() })
 	ctx := context.Background()
 	const jid = "alice@s.whatsapp.net"
-	if err := st.UpsertChat(ctx, model.Chat{JID: jid, Title: "Adony Robles Lopez"}); err != nil {
+	if err := st.UpsertChat(ctx, model.Chat{JID: jid, Title: "Jamie Doe Lopez"}); err != nil {
 		t.Fatal(err)
 	}
 	c := &Client{store: st}
@@ -666,7 +666,7 @@ func TestHistorySyncDoesNotReplaceResolvedContactNameWithPushName(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if chat.Title != "Adony Robles Lopez" {
+	if chat.Title != "Jamie Doe Lopez" {
 		t.Fatalf("history push name replaced resolved contact name: %q", chat.Title)
 	}
 }
@@ -773,12 +773,12 @@ func TestCachedLinkPreviewStoresSenderPicture(t *testing.T) {
 }
 
 func TestVCardParsing(t *testing.T) {
-	const card = "BEGIN:VCARD\r\nVERSION:3.0\r\nN:Robles;Adony;;;\r\nFN:Adony Robles\r\n" +
-		"TEL;type=CELL;type=VOICE;waid=573112522689:+57 311 2522689\r\nEND:VCARD"
-	if got := phoneFromVCard(card); got != "+57 311 2522689" {
+	const card = "BEGIN:VCARD\r\nVERSION:3.0\r\nN:Doe;Jamie;;;\r\nFN:Jamie Doe\r\n" +
+		"TEL;type=CELL;type=VOICE;waid=573001234567:+57 300 1234567\r\nEND:VCARD"
+	if got := phoneFromVCard(card); got != "+57 300 1234567" {
 		t.Fatalf("phone = %q", got)
 	}
-	if got := nameFromVCard(card); got != "Adony Robles" {
+	if got := nameFromVCard(card); got != "Jamie Doe" {
 		t.Fatalf("name = %q", got)
 	}
 	if phoneFromVCard("BEGIN:VCARD\r\nFN:No Number\r\nEND:VCARD") != "" {
@@ -861,12 +861,12 @@ func TestMessageFromEventReadsSharedContact(t *testing.T) {
 	evt := &waEvents.Message{
 		Info: types.MessageInfo{MessageSource: types.MessageSource{Chat: types.NewJID("1", types.DefaultUserServer)}, ID: "c1", Timestamp: time.Unix(1, 0)},
 		Message: &waE2E.Message{ContactMessage: &waE2E.ContactMessage{
-			DisplayName: proto.String("Adony Robles"),
-			Vcard:       proto.String("BEGIN:VCARD\r\nFN:Adony Robles\r\nTEL;waid=573112522689:+57 311 2522689\r\nEND:VCARD"),
+			DisplayName: proto.String("Jamie Doe"),
+			Vcard:       proto.String("BEGIN:VCARD\r\nFN:Jamie Doe\r\nTEL;waid=573001234567:+57 300 1234567\r\nEND:VCARD"),
 		}},
 	}
 	m := messageFromEvent(evt)
-	if m.Kind != "contact" || m.ContactName != "Adony Robles" || m.ContactPhone != "+57 311 2522689" || m.ContactCount != 1 {
+	if m.Kind != "contact" || m.ContactName != "Jamie Doe" || m.ContactPhone != "+57 300 1234567" || m.ContactCount != 1 {
 		t.Fatalf("shared contact not read: %#v", m)
 	}
 }

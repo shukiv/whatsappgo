@@ -67,14 +67,14 @@ type Chat struct {
 	ScheduledCount int `json:"scheduled_count,omitempty"`
 	// UnsavedNumber and PushName are set only for a direct chat with someone
 	// this phone has not saved and who is not a business. WhatsApp titles
-	// such a chat by the number, as UnsavedNumber writes it ("+57 310
-	// 8863302"), and shows the name they gave themselves as "~PushName".
+	// such a chat by the number, as UnsavedNumber writes it ("+57 300
+	// 7654321"), and shows the name they gave themselves as "~PushName".
 	// Title keeps the name it had, which callers that match chats by name
 	// rely on.
 	UnsavedNumber string `json:"unsaved_number,omitempty"`
 	PushName      string `json:"push_name,omitempty"`
 	// DisplayPhone is a direct chat's number as WhatsApp writes it, saved
-	// or not, when it is known ("+57 311 2000000").
+	// or not, when it is known ("+57 300 2000000").
 	DisplayPhone string `json:"display_phone,omitempty"`
 }
 

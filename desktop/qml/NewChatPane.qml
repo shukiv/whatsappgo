@@ -11,7 +11,7 @@ Rectangle {
     // that cannot read it, the chats are offered instead.
     property var contacts: []
     property string ownJid: ""
-    // This account's number as WhatsApp writes it ("+57 311 2522689").
+    // This account's number as WhatsApp writes it ("+57 300 1234567").
     property string ownPhone: ""
     // Its LID, which picks the default picture's colour as on Web.
     property string ownLid: ""
