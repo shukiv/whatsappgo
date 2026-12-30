@@ -43,14 +43,19 @@ static void whatsappgo_set_notify_handler(void *handler) {
 	__atomic_store_n(&whatsappgo_notify_handler, (whatsappgo_notify_fn)handler, __ATOMIC_RELEASE);
 }
 
+// Without the window, ConnectionService started the daemon and the
+// notification goes through Java instead (jni_android.c).
+int whatsappgo_java_ready(void);
+int whatsappgo_java_notify(const char *chat, const char *title, const char *body, const char *icon, int silent);
+
 static int whatsappgo_has_notify_handler(void) {
-	return __atomic_load_n(&whatsappgo_notify_handler, __ATOMIC_ACQUIRE) != NULL;
+	return __atomic_load_n(&whatsappgo_notify_handler, __ATOMIC_ACQUIRE) != NULL || whatsappgo_java_ready();
 }
 
 static int whatsappgo_notify(const char *chat, const char *title, const char *body, const char *icon, int silent) {
 	whatsappgo_notify_fn handler = __atomic_load_n(&whatsappgo_notify_handler, __ATOMIC_ACQUIRE);
 	if (handler == NULL)
-		return 0;
+		return whatsappgo_java_notify(chat, title, body, icon, silent);
 	handler(chat, title, body, icon, silent);
 	return 1;
 }

@@ -111,6 +111,16 @@ public final class Notifications
         manager(app).notify(chatJid, 1, builder.build());
     }
 
+    // The same, from the daemon when the window is not running
+    // (cmd/whatsappd/jni_android.c). The texts come as UTF-8: JNI's own
+    // strings are modified UTF-8, which an emoji is not.
+    public static void postUtf8(Context context, byte[] chatJid, byte[] title, byte[] body, byte[] iconPath,
+                                boolean silent)
+    {
+        post(context, new String(chatJid, StandardCharsets.UTF_8), new String(title, StandardCharsets.UTF_8),
+             new String(body, StandardCharsets.UTF_8), new String(iconPath, StandardCharsets.UTF_8), silent);
+    }
+
     // A secret of this install's, which only this app's notifications carry.
     // The activity is exported, as a launcher's must be, so any app can start
     // it with a chat extra; one without the secret is ignored.

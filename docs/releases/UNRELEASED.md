@@ -31,6 +31,12 @@ use them; a rebuild does not replace an already running process.
   With a Hebrew keyboard, contact info showed "+57 311 2522689" as
   "2522689 311 57+", and a message that was only a number was reversed the
   same way. Its copy button and menu copy the number alone.
+- On Android, messages and their notifications keep coming after the app
+  is swiped away from the recent apps. Qt ends the app's process with its
+  window; Android starts the connection service again, and the service now
+  starts the WhatsApp connection itself. Before, nothing arrived until the
+  app was opened again. Android 12 and later allow this only when the app
+  may run in the background, which it asks for at the first start.
 - On Android, Back closes the photo viewer, the video player, the status
   viewer and the photo preview before sending. Before, it sent the app to
   the home screen with the viewer still open.
@@ -57,8 +63,3 @@ use them; a rebuild does not replace an already running process.
 - On Android, `adb shell setprop debug.whatsappgo.logs 1` before the app
   starts now also sends the WhatsApp library's own log to logcat, at INFO,
   and the daemon logs how many conversations each history sync brought.
-
-## Known issues
-
-- On Android, swiping the app away from the recent apps stops its connection,
-  and its notifications, until it is opened again.

@@ -614,6 +614,15 @@ void RpcClient::startBackendForProfile(const QString &profile)
         emit errorOccurred(tr("Could not start the bundled WhatsApp backend for account '%1'.").arg(profile));
         return;
     }
+    // Qt ends this process when the window is swiped away; the connection
+    // service, started again by Android, starts the daemon from these.
+    QJniObject::callStaticMethod<void>(
+        "org/whatsappgo/app/ConnectionService", "remember",
+        "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
+        QNativeInterface::QAndroidApplication::context().object(), QJniObject::fromString(profile).object<jstring>(),
+        QJniObject::fromString(QString::fromLocal8Bit(dataHome)).object<jstring>(),
+        QJniObject::fromString(QString::fromLocal8Bit(cacheHome)).object<jstring>(),
+        QJniObject::fromString(QString::fromLocal8Bit(runtimeDir)).object<jstring>());
     m_reconnectTimer.start(50);
     return;
 #endif
@@ -4161,6 +4170,10 @@ void RpcClient::removeProfile(const QString &profile)
         emit errorOccurred(tr("The account's background service did not stop, so its files were kept."));
         return;
     }
+    QJniObject::callStaticMethod<void>("org/whatsappgo/app/ConnectionService", "forget",
+                                       "(Landroid/content/Context;Ljava/lang/String;)V",
+                                       QNativeInterface::QAndroidApplication::context().object(),
+                                       QJniObject::fromString(profile).object<jstring>());
 #endif
     if (process == nullptr || process->state() == QProcess::NotRunning) {
         deleteFiles();

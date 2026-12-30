@@ -213,11 +213,19 @@ phones with Android 9 or newer, signed with the project's release key (see
   posts through `Notifications.java` straight from the daemon's thread. It
   posts nothing while the app is on screen, keeps one notification per chat,
   opens the chat when tapped, and clears them all when the app is opened.
-  `ConnectionService.java` is a foreground service that does nothing but keep
-  the process, and the connection in it, from being frozen; it shows a
-  "Connection" notification that its channel can hide. The first launch asks
-  for the notification permission, the next one asks to be let off battery
+  `ConnectionService.java` is a foreground service that keeps the process,
+  and the connection in it, from being frozen; it shows a "Connection"
+  notification that its channel can hide. The first launch asks for the
+  notification permission, the next one asks to be let off battery
   optimisation, which keeps the connection open while the phone sleeps.
+  Qt 6.9's activity ends the process when it is destroyed (`System.exit` in
+  `QtActivityBase.onDestroy`), as when the app is swiped away. The service
+  is sticky, so Android starts it again in a new process without the window,
+  and it starts the daemon for each account the window last ran, saved by
+  `ConnectionService.remember` (`cmd/whatsappd/jni_android.c`). With no
+  window to register a handler, the daemon posts through
+  `Notifications.postUtf8` over JNI. `packaging/android/smoke.sh` crashes the
+  app's process and checks that the daemon comes back and notifies.
 - **No arguments.** Qt turns the `applicationArguments` extra of the intent that
   starts the app into its arguments, and any app can start it with one. So on
   Android `main.cpp` reads none: the desktop's options remove accounts and run
@@ -255,10 +263,6 @@ phones with Android 9 or newer, signed with the project's release key (see
 
 Not done yet:
 
-- Staying connected after the app is swiped away from the recent apps. Qt
-  6.9's activity ends the process when it is destroyed (`System.exit` in
-  `QtActivityBase.onDestroy`), daemon and service with it, so notifications
-  stop until the app is opened again.
 - Voice messages on Android 9. Qt's FFmpeg for Android has no Opus encoder,
   so from Android 10 on, Android's own recorder (`VoiceRecording.java`)
   writes the Ogg Opus WhatsApp's apps require. Android 9's recorder cannot,

@@ -96,6 +96,37 @@ adb logcat -d > "${out}/logcat.txt"
 # A native crash or a seccomp kill shows here, not as an exit status.
 grep -E 'Fatal signal|FATAL EXCEPTION|SYS_SECCOMP|Undefined instruction' "${out}/logcat.txt" || true
 
+# Qt ends the app's process when its window is swiped away from the recent
+# apps. Android starts the connection service again in a new process, and the
+# service brings the daemon back, notifications included, without the window
+# (ConnectionService.java). A crash ends the process the same way.
+first_pid="$(adb shell pidof "${package}" || true)"
+adb shell input keyevent KEYCODE_HOME
+sleep 3
+adb logcat -c
+adb shell am crash "${package}" || true
+restarted=0
+for _ in $(seq 120); do
+    pid="$(adb shell pidof "${package}" || true)"
+    if [ -n "${pid}" ] && [ "${pid}" != "${first_pid}" ] && adb logcat -d -s whatsappd:I | grep -q 'listening on'; then
+        restarted=1
+        break
+    fi
+    sleep 1
+done
+adb shell setprop debug.whatsappgo.notify_test 1
+reposted=0
+for _ in $(seq 20); do
+    if adb shell dumpsys notification --noredact | grep -qF "${test_key}"; then
+        reposted=1
+        break
+    fi
+    sleep 1
+done
+adb shell setprop debug.whatsappgo.notify_test 0
+adb logcat -d > "${out}/logcat-restarted.txt"
+grep -E 'restarted without the window|connection service|whatsappd|Fatal signal|FATAL EXCEPTION' "${out}/logcat-restarted.txt" | head -20 || true
+
 if [ "${listening}" -ne 1 ]; then
     echo "The daemon inside the app never said it was listening; see ${out}/logcat.txt" >&2
     exit 1
@@ -114,6 +145,14 @@ if [ "${posted}" -ne 1 ]; then
 fi
 if [ "${cleared}" -ne 1 ]; then
     echo "Opening the app did not clear its message notifications; see ${out}/logcat.txt" >&2
+    exit 1
+fi
+if [ "${restarted}" -ne 1 ]; then
+    echo "After the app's process ended, the daemon did not come back without the window; see ${out}/logcat-restarted.txt" >&2
+    exit 1
+fi
+if [ "${reposted}" -ne 1 ]; then
+    echo "Without the window, the daemon's test notification never showed; see ${out}/logcat-restarted.txt" >&2
     exit 1
 fi
 # A window Qt never draws is one flat colour, and the app is still alive with
@@ -137,4 +176,4 @@ if len(colours) < 8:
     sys.exit("The window is blank: Qt drew nothing in it. See logcat.txt and screen-60s.png.")
 EOF
 grep 'whatsappd' "${out}/logcat.txt" | head -20
-echo "The daemon is listening, the app is still running, its window is drawn and it notifies; the screens are in ${out}"
+echo "The daemon is listening, the app is still running, its window is drawn, it notifies, and after its process ended the daemon came back and notified without the window; the screens are in ${out}"
