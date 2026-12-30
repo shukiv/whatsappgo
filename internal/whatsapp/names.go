@@ -86,7 +86,9 @@ func unsavedName(title, user, phone string, contacts []types.ContactInfo) (numbe
 // AddressBook lists the people saved in this phone's address book, A to Z, as
 // WhatsApp Web's New chat does. An entry is saved when the phone gave it a
 // name; one that only carries the name a person chose for themselves is not.
-// A person appears once, under their phone number when it is known.
+// A person appears once, under the address their chat is filed under: the
+// LID when it is known, as WhatsApp Web files it, which also picks the colour
+// of their default picture.
 func (c *Client) AddressBook(ctx context.Context) ([]model.Contact, error) {
 	all := c.allContacts
 	if all == nil {
@@ -109,8 +111,17 @@ func (c *Client) AddressBook(ctx context.Context) ([]model.Contact, error) {
 	listed := make(map[string]bool)
 	add := func(jid types.JID, name, phone string) {
 		contact := model.Contact{JID: jid.String(), Name: name, Phone: phone}
-		if chat, err := c.store.GetChat(ctx, contact.JID); err == nil {
-			contact.AvatarPath = chat.AvatarPath
+		if jid.Server == types.DefaultUserServer {
+			if lid := c.mappedIdentity(ctx, jid); lid.Server == types.HiddenUserServer {
+				contact.JID = lid.ToNonAD().String()
+			}
+		}
+		// A chat may still be filed under the phone number.
+		for _, address := range []string{contact.JID, jid.String()} {
+			if chat, err := c.store.GetChat(ctx, address); err == nil {
+				contact.JID, contact.AvatarPath = chat.JID, chat.AvatarPath
+				break
+			}
 		}
 		result = append(result, contact)
 	}

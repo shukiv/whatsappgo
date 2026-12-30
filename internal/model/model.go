@@ -3,10 +3,12 @@ package model
 import "time"
 
 type ConnectionStatus struct {
-	State      string `json:"state"`
-	LoggedIn   bool   `json:"logged_in"`
-	Connected  bool   `json:"connected"`
-	UserJID    string `json:"user_jid,omitempty"`
+	State     string `json:"state"`
+	LoggedIn  bool   `json:"logged_in"`
+	Connected bool   `json:"connected"`
+	UserJID   string `json:"user_jid,omitempty"`
+	// UserPhone is this account's number as WhatsApp writes it.
+	UserPhone  string `json:"user_phone,omitempty"`
 	UserName   string `json:"user_name,omitempty"`
 	LastError  string `json:"last_error,omitempty"`
 	LastChange int64  `json:"last_change"`

@@ -1078,6 +1078,7 @@ ApplicationWindow {
             window.completeChatImageDownload(messageId, path)
         }
         function onChatAvatarFetched(jid, path, error) {
+            newChatPane.noteAvatar(jid, path)
             if (!chatMediaViewer.previewActive || jid !== chatMediaViewer.avatarJid)
                 return
             if (path)
@@ -1889,6 +1890,7 @@ ApplicationWindow {
             }
 
             NewChatPane {
+                id: newChatPane
                 objectName: "newChatPane"
                 anchors.fill: parent
                 visible: window.newChatOpen
@@ -1896,6 +1898,8 @@ ApplicationWindow {
                 chats: backend.chats
                 contacts: backend.addressBook
                 ownJid: String(backend.status.user_jid || "")
+                ownPhone: String(backend.status.user_phone || "")
+                onAvatarRequested: jid => backend.refreshChatAvatar(jid)
                 // Asked for each time it opens: a contact saved on the phone
                 // since shows up without a restart.
                 onVisibleChanged: if (visible) backend.refreshAddressBook()

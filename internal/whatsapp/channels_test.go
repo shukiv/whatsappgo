@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shukiv/whatsappgo/internal/model"
 	"go.mau.fi/whatsmeow"
 	waE2E "go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
@@ -410,17 +411,44 @@ func TestTheAddressBookListsSavedPeopleOnce(t *testing.T) {
 		}, nil
 	}
 	c.lookupIdentity = func(_ context.Context, jid types.JID) types.JID {
-		if jid == anaLID {
+		switch jid {
+		case anaLID:
 			return ana
+		case ana:
+			return anaLID
 		}
 		return types.EmptyJID
 	}
-	book, err := c.AddressBook(context.Background())
+	// Ana's chat is filed under her LID and has her picture; Bruno has none.
+	ctx := context.Background()
+	if err := c.store.UpdateChatAvatar(ctx, anaLID.String(), "/avatars/ana.jpg"); err != nil {
+		t.Fatal(err)
+	}
+	book, err := c.AddressBook(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(book) != 2 || book[0].Name != "ana Ruiz" || book[0].JID != ana.String() || book[0].Phone != "573001111111" ||
-		book[1].Name != "Bruno" || book[1].JID != bruno.String() || book[1].Phone != "" {
+	if len(book) != 2 || book[0].Name != "ana Ruiz" || book[0].JID != anaLID.String() || book[0].Phone != "573001111111" ||
+		book[0].AvatarPath != "/avatars/ana.jpg" ||
+		book[1].Name != "Bruno" || book[1].JID != bruno.String() || book[1].Phone != "" || book[1].AvatarPath != "" {
 		t.Fatalf("the address book is %+v", book)
+	}
+}
+
+func TestTheStatusCarriesThisAccountsNumberAsWhatsAppWritesIt(t *testing.T) {
+	for jid, want := range map[string]string{
+		"573112522689:3@s.whatsapp.net": "+57 311 2522689",
+		"573112522689@s.whatsapp.net":   "+57 311 2522689",
+		"100000000000001@lid":           "",
+		"":                              "",
+	} {
+		if got := ownPhone(jid); got != want {
+			t.Errorf("ownPhone(%q) = %q, want %q", jid, got, want)
+		}
+	}
+	c := newConflictClient(t)
+	c.setStatus(func(s *model.ConnectionStatus) { s.UserJID = "573112522689:3@s.whatsapp.net" })
+	if got := c.Status().UserPhone; got != "+57 311 2522689" {
+		t.Fatalf("the status gives the number as %q", got)
 	}
 }

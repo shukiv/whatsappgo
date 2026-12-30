@@ -1176,7 +1176,8 @@ int main(int argc, char *argv[])
                     if (narrowLayoutTest && method == QStringLiteral("status.get"))
                         result = QJsonObject{{QStringLiteral("logged_in"), true},
                                              {QStringLiteral("state"), QStringLiteral("connected")},
-                                             {QStringLiteral("user_jid"), QStringLiteral("15550000099:3@s.whatsapp.net")}};
+                                             {QStringLiteral("user_jid"), QStringLiteral("15550000099:3@s.whatsapp.net")},
+                                             {QStringLiteral("user_phone"), QStringLiteral("+1 555-000-0099")}};
                     // The address book, A to Z as the daemon sends it.
                     if (narrowLayoutTest && method == QStringLiteral("contacts.all")) {
                         QJsonArray contacts;
@@ -7742,8 +7743,13 @@ QtObject {
             auto *listHeader = contactList ? contactList->property("headerItem").value<QQuickItem *>() : nullptr;
             auto *selfRow = listHeader ? qobject_cast<QQuickItem *>(listHeader->findChild<QObject *>(QStringLiteral("newChatSelfRow"))) : nullptr;
             require(selfRow && selfRow->isVisible() && selfRow->height() == 72
-                        && selfRow->property("title").toString() == QStringLiteral("+15550000099 (You)"),
-                    QStringLiteral("New chat has no 72 px row for this account titled by its number"));
+                        && selfRow->property("title").toString() == QStringLiteral("+1 555-000-0099 (You)"),
+                    QStringLiteral("New chat has no 72 px row for this account titled by its number as WhatsApp writes it"));
+            // It opens at the top, New group whole under the search box,
+            // though the self row arrived after it opened.
+            require(contactList && qAbs(contactList->property("contentY").toReal() - contactList->property("originY").toReal()) < 0.5,
+                    QStringLiteral("New chat opens scrolled %1 px down")
+                        .arg(contactList ? contactList->property("contentY").toReal() - contactList->property("originY").toReal() : -1));
             QStringList shown;
             if (contactList) {
                 QMetaObject::invokeMethod(contactList, "forceLayout");

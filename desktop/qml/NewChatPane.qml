@@ -11,10 +11,24 @@ Rectangle {
     // that cannot read it, the chats are offered instead.
     property var contacts: []
     property string ownJid: ""
+    // This account's number as WhatsApp writes it ("+57 311 2522689").
+    property string ownPhone: ""
+    // Pictures fetched while the pane is open, by address: the list itself
+    // is not replaced for each one, which would scroll it back to the top.
+    property var fetchedAvatars: ({})
+    function noteAvatar(jid, path) {
+        if (!jid || !path || root.fetchedAvatars[jid] === path)
+            return
+        const next = Object.assign({}, root.fetchedAvatars)
+        next[jid] = path
+        root.fetchedAvatars = next
+    }
     readonly property bool addressBookMode: contacts.length > 0
     // The phone-number entry, opened by the dial pad or by New contact.
     property bool phoneEntryOpen: false
     readonly property string ownNumber: {
+        if (root.ownPhone)
+            return root.ownPhone
         const user = String(root.ownJid || "").split(/[:@]/)[0]
         return user ? "+" + user : ""
     }
@@ -25,6 +39,8 @@ Rectangle {
     signal joinRequested()
     signal communityRequested()
     signal unavailableRequested(string feature)
+    // A contact's picture is fetched once its row is shown without one.
+    signal avatarRequested(string jid)
 
     readonly property var filteredChats: {
         const source = root.addressBookMode ? root.contacts : root.chats
@@ -66,7 +82,9 @@ Rectangle {
         searchField.text = ""
         root.phoneEntryOpen = false
         searchField.forceActiveFocus()
+        Qt.callLater(contactsList.positionViewAtBeginning)
     }
+
 
     color: Theme.surface
     border.color: Theme.border
@@ -196,6 +214,16 @@ Rectangle {
 
             header: Column {
                 width: contactsList.width
+                // A ListView keeps its first contact in place when the header
+                // grows, as it does when the address book adds the self row
+                // after the pane opened: that half hid New group.
+                onHeightChanged: if (root.visible && !contactsList.moving) Qt.callLater(contactsList.positionViewAtBeginning)
+
+                // Web leaves a gap under the search box.
+                Item {
+                    width: parent.width
+                    height: 26
+                }
 
                 Repeater {
                     model: [
@@ -391,6 +419,14 @@ Rectangle {
                     && (index === 0 || root.sectionLetter(root.filteredChats[index - 1]) !== letter)
                 width: contactsList.width
 
+                function requestAvatar() {
+                    const jid = String(contactRow.modelData.jid || "")
+                    if (root.addressBookMode && jid && !contactRow.modelData.avatar_path && !root.fetchedAvatars[jid])
+                        root.avatarRequested(jid)
+                }
+                Component.onCompleted: Qt.callLater(contactRow.requestAvatar)
+                onModelDataChanged: Qt.callLater(contactRow.requestAvatar)
+
                 Label {
                     objectName: "newChatSectionLetter"
                     visible: contactRow.firstOfLetter
@@ -427,7 +463,7 @@ Rectangle {
                             title: root.displayTitle(contactRow.modelData)
                             fallbackIdentity: root.addressBookMode
                             jid: String(contactRow.modelData.jid || "")
-                            source: Theme.fileUrl(contactRow.modelData.avatar_path)
+                            source: Theme.fileUrl(root.fetchedAvatars[String(contactRow.modelData.jid || "")] || contactRow.modelData.avatar_path)
                         }
                         ColumnLayout {
                             Layout.fillWidth: true

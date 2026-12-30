@@ -391,7 +391,7 @@ The sticker fields are display metadata, not upload paths accepted from a peer.
 | Method | Parameters | Result/action |
 | --- | --- | --- |
 | `rpc.discover` | `{}` | API metadata |
-| `status.get` | `{}` | Connection status. After WhatsApp logs the device out, `state` is `logged_out` and `last_error` carries WhatsApp's reason code, until the profile is linked again |
+| `status.get` | `{}` | Connection status: `user_jid` is the linked account and `user_phone` its number as WhatsApp writes it (`+57 311 2522689`). After WhatsApp logs the device out, `state` is `logged_out` and `last_error` carries WhatsApp's reason code, until the profile is linked again |
 | `bugreport.environment` | `{}` | Safe environment `fields`, `rendered` text, fixed `program: "whatsappgo"`, intake `endpoint`, public `public_url`, and `authenticated_available` (local key present and readable, not server-validated) |
 | `bugreport.submit` | `subject`, `body` | Submit to Jabali Bugs Intake and return `{ "url": "..." }`; requires a daemon-side intake key. See [bug reporting](BUG_REPORTING.md) |
 | `update.status` | `{}` | The installed version, any newer release, and whether this build can install one |
@@ -425,7 +425,7 @@ The sticker fields are display metadata, not upload paths accepted from a peer.
 | `statuses.list` | `{}` | Active (last 24 hours) status stories grouped by sender; each group contains resolved identity fields and chronologically ordered `items` |
 | `calls.list` | `{}` | Locally synchronized call records |
 | `contact.about` | `jid` | The About text a person (`@s.whatsapp.net` or `@lid`) shows on their profile; empty when they have none or keep it from this account. Needs a connection. |
-| `contacts.all` | `{}` | The people saved in the phone's address book, A to Z, each once: `jid` (the phone-number address when known), `name`, `phone`, `avatar_path` when a picture is kept. Not this account itself. |
+| `contacts.all` | `{}` | The people saved in the phone's address book, A to Z, each once: `jid` (the address the person's chat is filed under: the LID when known, as in WhatsApp Web), `name`, `phone`, `avatar_path` when a picture is kept. Not this account itself. |
 | `channels.list` | `{}` | Followed channels, each with its `role`, `avatar_path` (the channel's picture, when it has one), and the newest post kept here: `last_message_preview`, `last_message_at` and `unread_count` |
 | `communities.list` | `{}` | Joined communities |
 | `community.create` | `name` | Create a community and return its metadata; trimmed name 1–100 Unicode characters, no controls, requires a connected WhatsApp session |
