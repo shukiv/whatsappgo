@@ -3001,9 +3001,12 @@ ApplicationWindow {
                             // Web draws a soft shadow (0 1px 6px, 12% black)
                             // rather than a border. Faint layers, each a pixel
                             // wider, add up to its falloff without an effects
-                            // module: about 7 px below, 4 above, 6% at the edge.
+                            // module: about 7 px below and 4 above. Opacities
+                            // are whole 255ths, the steps a colour is stored
+                            // in, so a change between two of them is not lost
+                            // to rounding; fitted to a pixel comparison.
                             Repeater {
-                                model: Theme.dark ? [] : [0.018, 0.011, 0.012, 0.007, 0.007, 0.004, 0.004]
+                                model: Theme.dark ? [] : [4, 2, 2, 2, 1, 1, 1]
                                 Rectangle {
                                     required property int index
                                     required property real modelData
@@ -3015,7 +3018,7 @@ ApplicationWindow {
                                     anchors.topMargin: -Math.max(0, reach - 2)
                                     anchors.bottomMargin: -reach
                                     radius: parent.radius + reach - 1
-                                    color: Qt.rgba(0, 0, 0, modelData)
+                                    color: Qt.rgba(0, 0, 0, modelData / 255)
                                 }
                             }
 

@@ -557,7 +557,7 @@ Rectangle {
                     contentItem: RowLayout {
                         spacing: 14
                         TintedIcon { Layout.preferredWidth: 24; Layout.preferredHeight: 24; Layout.leftMargin: 16; source: Qt.resolvedUrl("icons/star.svg"); tint: Theme.icon }
-                        Label { Layout.fillWidth: true; text: qsTr("Starred messages"); color: Theme.text; font.pixelSize: 15 }
+                        Label { objectName: "drawerStarredLabel"; Layout.fillWidth: true; text: qsTr("Starred messages"); color: Theme.text; font.pixelSize: 15 }
                     }
                 }
 
@@ -569,12 +569,15 @@ Rectangle {
                     onClicked: root.disappearingRequested()
                     contentItem: RowLayout {
                         spacing: 14
-                        TintedIcon { Layout.preferredWidth: 24; Layout.preferredHeight: 24; Layout.leftMargin: 16; source: Qt.resolvedUrl("icons/mute.svg"); tint: Theme.icon }
+                        TintedIcon { Layout.preferredWidth: 24; Layout.preferredHeight: 24; Layout.leftMargin: 16; source: Qt.resolvedUrl("icons/disappearing.svg"); tint: Theme.icon }
                         ColumnLayout {
                             Layout.fillWidth: true
                             spacing: 1
-                            Label { text: qsTr("Disappearing messages"); color: Theme.text; font.pixelSize: 15 }
+                            // Filling the column keeps it from shrinking to
+                            // its text, which the row then centred.
+                            Label { objectName: "drawerDisappearingLabel"; Layout.fillWidth: true; text: qsTr("Disappearing messages"); color: Theme.text; font.pixelSize: 15 }
                             Label {
+                                Layout.fillWidth: true
                                 readonly property int seconds: Number(root.chat && root.chat.disappearing_seconds || 0)
                                 text: seconds === 0 ? qsTr("Off")
                                     : seconds === 86400 ? qsTr("24 hours")

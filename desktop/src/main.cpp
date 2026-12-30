@@ -7485,6 +7485,12 @@ QtObject {
             auto *about = item("contactInfoAboutText");
             require(about && about->isVisible() && about->property("text").toString() == QStringLiteral("Out walking the dog"),
                     QStringLiteral("contact information does not show the person's About"));
+            // Every row's label starts at the same place.
+            auto *disappearing = item("drawerDisappearingLabel");
+            auto *starred = item("drawerStarredLabel");
+            require(disappearing && starred
+                        && qAbs(disappearing->mapToScene(QPointF(0, 0)).x() - starred->mapToScene(QPointF(0, 0)).x()) <= 1.0,
+                    QStringLiteral("the Disappearing messages label does not line up with the others"));
             snap(QStringLiteral("contact-info"));
             QMetaObject::invokeMethod(mainRoot, "navigateBack");
             settle(200);
