@@ -358,6 +358,17 @@ bool styleModuleInstalled(const QString &module, const QStringList &roots)
     return false;
 }
 
+// Whether a style named in QT_QUICK_CONTROLS_STYLE can load: a module such as
+// org.kde.breeze, one of Qt's own (Fusion is QtQuick.Controls.Fusion), or a
+// path, which is left to Qt.
+bool quickStyleAvailable(const QString &style, const QStringList &roots)
+{
+    if (style.contains(QLatin1Char('/')) || style.contains(QLatin1Char('\\')))
+        return true;
+    return styleModuleInstalled(style, roots)
+        || styleModuleInstalled(QStringLiteral("QtQuick.Controls.") + style, roots);
+}
+
 // Which platform theme to force on Linux, or an empty value to leave Qt's own
 // detection alone. Separated from main so the choice can be tested: get it
 // wrong and the program draws its own file dialog instead of the desktop's.
@@ -646,7 +657,14 @@ int main(int argc, char *argv[])
     // qqc2-desktop-style, which is not installed everywhere and does not exist
     // on Windows or macOS, so it is chosen only when it is actually available
     // and Qt's own default is left alone otherwise. QT_QUICK_CONTROLS_STYLE
-    // still overrides both.
+    // still overrides both, when it can load: Plasma Mobile sets
+    // org.kde.breeze, which an AppImage does not carry, and naming a style
+    // that is missing stops Main.qml from loading at all.
+    if (const auto named = qEnvironmentVariable("QT_QUICK_CONTROLS_STYLE");
+        !named.isEmpty() && !quickStyleAvailable(named, qmlImportRoots())) {
+        qWarning().noquote() << QStringLiteral("The Qt Quick Controls style %1 is not installed; using the default style.").arg(named);
+        qunsetenv("QT_QUICK_CONTROLS_STYLE");
+    }
     if (qEnvironmentVariableIsEmpty("QT_QUICK_CONTROLS_STYLE")) {
 #ifdef Q_OS_LINUX
         // Fusion is named as the fallback so a Linux desktop without
@@ -2925,6 +2943,23 @@ QtObject {
             return WHATSAPPGO_TEST_FAILURE();
         // A module directory without a qmldir is not an importable module.
         if (styleModuleInstalled(QStringLiteral("org.kde.plasma"), roots))
+            return WHATSAPPGO_TEST_FAILURE();
+        // A style named in the environment: Plasma Mobile names
+        // org.kde.breeze, which an AppImage does not carry. Qt's own styles
+        // are modules under QtQuick.Controls; a path is left to Qt.
+        if (quickStyleAvailable(QStringLiteral("org.kde.breeze"), roots)
+                || !quickStyleAvailable(QStringLiteral("org.kde.desktop"), roots)
+                || quickStyleAvailable(QStringLiteral("Fusion"), roots)
+                || !quickStyleAvailable(QStringLiteral("/opt/styles/Custom"), roots))
+            return WHATSAPPGO_TEST_FAILURE();
+        if (!QDir(importRoot.path()).mkpath(QStringLiteral("QtQuick/Controls/Fusion")))
+            return WHATSAPPGO_TEST_FAILURE();
+        QFile fusion(QDir(importRoot.path()).filePath(QStringLiteral("QtQuick/Controls/Fusion/qmldir")));
+        if (!fusion.open(QIODevice::WriteOnly))
+            return WHATSAPPGO_TEST_FAILURE();
+        fusion.write("module QtQuick.Controls.Fusion\n");
+        fusion.close();
+        if (!quickStyleAvailable(QStringLiteral("Fusion"), roots))
             return WHATSAPPGO_TEST_FAILURE();
         return EXIT_SUCCESS;
     }

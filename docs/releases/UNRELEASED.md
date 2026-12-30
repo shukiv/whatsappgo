@@ -33,6 +33,11 @@ use them; a rebuild does not replace an already running process.
   exported chat to a place the picker gives also works now.
 - On Android, a video shows its picture. Before, its sound played over a
   black screen on some phones.
+- The window opens on Plasma Mobile. Plasma Mobile names its own Qt Quick
+  Controls style, `org.kde.breeze`, in `QT_QUICK_CONTROLS_STYLE`; the
+  AppImage does not carry it, and the window failed with `module
+  "org.kde.breeze" is not installed`. A style named there that is not
+  installed is now skipped with a warning, and the default style is used.
 - Contact info no longer shows an empty About heading with a copy button
   when the person's About is only spaces or invisible marks.
 

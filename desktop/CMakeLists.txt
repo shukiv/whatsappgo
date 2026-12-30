@@ -707,6 +707,13 @@ if(BUILD_TESTING)
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
         TIMEOUT 10
     )
+    # Plasma Mobile names its own style, org.kde.breeze, which an AppImage
+    # does not carry. A style that is not installed must not stop the window.
+    add_test(NAME desktop-missing-style COMMAND whatsappgo --smoke-test)
+    set_tests_properties(desktop-missing-style PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_CONTROLS_STYLE=org.example.notinstalled"
+        TIMEOUT 10
+    )
     # The menus are measured on a window that has been laid out, so this one
     # shows a window. There is no display on CI, hence the offscreen platform.
     set_tests_properties(desktop-menu-placement PROPERTIES
