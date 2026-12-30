@@ -199,7 +199,8 @@ phones with Android 9 or newer, signed with the project's release key (see
   on the account's socket, so nothing else in the window changes. Its log
   names chats and contacts, so like the desktop's it is thrown away unless
   asked for: `adb shell setprop debug.whatsappgo.logs 1` before the app starts
-  sends it to logcat under the tag `whatsappd`.
+  sends it to logcat under the tag `whatsappd`, with the WhatsApp library's
+  own log at INFO (its stdout goes nowhere on Android otherwise).
 - **What stays on the phone.** An account's files hold its linked-device keys,
   and a copy restored on another phone is the same device twice, which
   WhatsApp unlinks. `packaging/android/package/AndroidManifest.xml` turns off

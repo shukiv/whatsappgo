@@ -58,6 +58,7 @@ static int whatsappgo_notify(const char *chat, const char *title, const char *bo
 import "C"
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"io"
@@ -193,6 +194,21 @@ func WhatsAppGoStartDaemon(profile, dataHome, cacheHome, runtimeDir *C.char) C.i
 	logOnce.Do(func() {
 		if C.whatsappgo_logs_wanted() != 0 {
 			log.SetOutput(logcat{})
+			// The WhatsApp library writes to stdout, which Android drops. At
+			// INFO it says what it receives, history and app state included,
+			// without the messages' contents.
+			if reader, writer, err := os.Pipe(); err == nil {
+				os.Stdout = writer
+				go func() {
+					lines := bufio.NewScanner(reader)
+					for lines.Scan() {
+						_, _ = logcat{}.Write(lines.Bytes())
+					}
+				}()
+				if os.Getenv("WHATSAPPGO_LOG_LEVEL") == "" {
+					os.Setenv("WHATSAPPGO_LOG_LEVEL", "INFO")
+				}
+			}
 			go notificationSelfTest()
 		} else {
 			log.SetOutput(io.Discard)

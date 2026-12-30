@@ -1110,6 +1110,10 @@ func (c *Client) handleHistorySync(evt *waEvents.HistorySync) {
 	if evt.Data == nil {
 		return
 	}
+	// Counts only: whether the phone sent any history is the first question
+	// when a newly linked device shows no chats.
+	log.Printf("whatsapp: history sync %s: %d conversations, %d status updates",
+		evt.Data.GetSyncType(), len(evt.Data.GetConversations()), len(evt.Data.GetStatusV3Messages()))
 	if evt.Data.GetSyncType() == waHistorySync.HistorySync_PUSH_NAME {
 		c.applyHistoryPushNames(evt.Data.GetPushnames())
 	}
