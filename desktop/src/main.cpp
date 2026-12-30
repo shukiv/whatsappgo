@@ -7765,6 +7765,14 @@ QtObject {
                     QStringLiteral("New chat shows %1, not the address book under its letters").arg(shown.join(QLatin1Char(' '))));
             nothingCutOff(QStringLiteral("New chat"));
             snap(QStringLiteral("new-chat"));
+            // The dial pad opens the number entry, ready for typing.
+            auto *dialPad = item("newChatDialPadButton");
+            auto *phoneEntry = listHeader ? qobject_cast<QQuickItem *>(listHeader->findChild<QObject *>(QStringLiteral("newChatPhoneField"))) : nullptr;
+            require(dialPad && phoneEntry && QMetaObject::invokeMethod(dialPad, "clicked"),
+                    QStringLiteral("New chat has no dial pad that opens a number entry"));
+            settle(200);
+            require(phoneEntry && phoneEntry->isVisible() && phoneEntry->hasActiveFocus(),
+                    QStringLiteral("the dial pad did not open the number entry with the cursor in it"));
             mainRoot->setProperty("newChatOpen", false);
             settle(200);
         }

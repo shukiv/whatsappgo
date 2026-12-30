@@ -12,6 +12,8 @@ Rectangle {
     property var contacts: []
     property string ownJid: ""
     readonly property bool addressBookMode: contacts.length > 0
+    // The phone-number entry, opened by the dial pad or by New contact.
+    property bool phoneEntryOpen: false
     readonly property string ownNumber: {
         const user = String(root.ownJid || "").split(/[:@]/)[0]
         return user ? "+" + user : ""
@@ -62,6 +64,7 @@ Rectangle {
     // Web focuses the search as the pane opens and starts it empty.
     onVisibleChanged: if (visible) {
         searchField.text = ""
+        root.phoneEntryOpen = false
         searchField.forceActiveFocus()
     }
 
@@ -104,6 +107,28 @@ Rectangle {
                     color: Theme.text
                     font.pixelSize: 16
                     font.weight: Font.Medium
+                }
+
+                // Web's dial pad: a chat with a number nobody saved.
+                ThemedToolButton {
+                    objectName: "newChatDialPadButton"
+                    Layout.preferredWidth: 40
+                    Layout.preferredHeight: 40
+                    iconSource: "dialpad.svg"
+                    iconSize: 24
+                    Accessible.name: qsTr("Phone number")
+                    ToolTip.visible: hovered
+                    ToolTip.text: Accessible.name
+                    onClicked: {
+                        root.phoneEntryOpen = true
+                        contactsList.positionViewAtBeginning()
+                    }
+                    background: Rectangle {
+                        radius: width / 2
+                        color: parent.down ? Theme.pressedRow : parent.hovered || parent.activeFocus ? Theme.hoverRow : "transparent"
+                        border.width: parent.activeFocus ? 2 : 0
+                        border.color: Theme.primary
+                    }
                 }
             }
 
@@ -219,8 +244,7 @@ Rectangle {
                         Accessible.name: modelData.title
                         onClicked: {
                             if (modelData.action === "contact") {
-                                phoneEditor.visible = true
-                                phoneField.forceActiveFocus()
+                                root.phoneEntryOpen = true
                             } else if (modelData.action === "group") {
                                 root.groupRequested()
                             } else if (modelData.action === "join") {
@@ -239,7 +263,8 @@ Rectangle {
                     id: phoneEditor
                     width: parent.width
                     height: visible ? 74 : 0
-                    visible: false
+                    visible: root.phoneEntryOpen
+                    onVisibleChanged: if (visible) phoneField.forceActiveFocus()
                     color: Theme.surface
                     clip: true
                     RowLayout {
@@ -256,6 +281,7 @@ Rectangle {
                             border.color: phoneField.activeFocus ? Theme.primary : Theme.border
                             TextField {
                                 id: phoneField
+                                objectName: "newChatPhoneField"
                                 anchors.fill: parent
                                 leftPadding: 16
                                 rightPadding: 16
