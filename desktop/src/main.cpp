@@ -1173,6 +1173,20 @@ int main(int argc, char *argv[])
                     }
                     if (narrowLayoutTest && method == QStringLiteral("contact.about"))
                         result = QJsonObject{{QStringLiteral("about"), QStringLiteral("Out walking the dog")}};
+                    if (narrowLayoutTest && method == QStringLiteral("status.get"))
+                        result = QJsonObject{{QStringLiteral("logged_in"), true},
+                                             {QStringLiteral("state"), QStringLiteral("connected")},
+                                             {QStringLiteral("user_jid"), QStringLiteral("15550000099:3@s.whatsapp.net")}};
+                    // The address book, A to Z as the daemon sends it.
+                    if (narrowLayoutTest && method == QStringLiteral("contacts.all")) {
+                        QJsonArray contacts;
+                        for (const auto &[jid, name] : {std::pair{"15550000001", "Alice"}, std::pair{"15550000003", "Bob"},
+                                                        std::pair{"15550000004", "Bruno"}})
+                            contacts.append(QJsonObject{{QStringLiteral("jid"), QString::fromLatin1(jid) + QStringLiteral("@s.whatsapp.net")},
+                                                        {QStringLiteral("name"), QString::fromLatin1(name)},
+                                                        {QStringLiteral("phone"), QString::fromLatin1(jid)}});
+                        result = contacts;
+                    }
                     // Two chats, one named far wider than a phone, and a
                     // conversation with a message long enough to be cut short
                     // behind "Read more".
@@ -4810,8 +4824,8 @@ QtObject {
         if (reusedBubble == nullptr)
             return WHATSAPPGO_TEST_FAILURE();
         const auto outgoingWidth = reusedBubble->width();
-        for (int round = 0; round < 4; ++round) {
-            QVariantMap rebound{
+        const auto twoLetterMessage = [](int round) {
+            return QVariantMap{
                 {QStringLiteral("id"), QStringLiteral("reuse-%1").arg(round + 2)},
                 {QStringLiteral("kind"), QStringLiteral("text")},
                 {QStringLiteral("body"), QStringLiteral("ok")},
@@ -4819,15 +4833,33 @@ QtObject {
                 {QStringLiteral("timestamp"), 0},
                 {QStringLiteral("status"), QStringLiteral("received")},
             };
-            reused->setProperty("modelData", rebound);
+        };
+        // The same message drawn by a fresh delegate is the width to match.
+        // A fixed number would depend on the clock: "7:00 PM" is wider than
+        // "19:00", and macOS and Windows runners use a 12-hour clock. Without
+        // a window nothing polishes the meta row, so the reused one keeps the
+        // first message's ticks: allow those few pixels, not a stretch.
+        qreal freshWidth[2] = {0, 0};
+        for (int side = 0; side < 2; ++side) {
+            std::unique_ptr<QObject> fresh(component.createWithInitialProperties({
+                {QStringLiteral("width"), paneWidth},
+                {QStringLiteral("modelData"), twoLetterMessage(side)},
+            }));
             QCoreApplication::processEvents();
-            qInfo().noquote() << QStringLiteral("reuse round %1 from_me=%2 bubble=%3")
-                                     .arg(round).arg(round % 2 == 0).arg(reusedBubble->width());
-            require(reusedBubble->width() <= 120.0,
-                    QStringLiteral("after reuse the bubble is %1 px wide for a two-letter message")
-                        .arg(reusedBubble->width()));
+            auto *freshBubble = fresh ? qobject_cast<QQuickItem *>(fresh->findChild<QObject *>(QStringLiteral("messageBubble"))) : nullptr;
+            if (freshBubble == nullptr)
+                return WHATSAPPGO_TEST_FAILURE();
+            freshWidth[side] = freshBubble->width();
         }
-        Q_UNUSED(outgoingWidth);
+        for (int round = 0; round < 4; ++round) {
+            reused->setProperty("modelData", twoLetterMessage(round));
+            QCoreApplication::processEvents();
+            qInfo().noquote() << QStringLiteral("reuse round %1 from_me=%2 bubble=%3 fresh=%4")
+                                     .arg(round).arg(round % 2 == 0).arg(reusedBubble->width()).arg(freshWidth[round % 2]);
+            require(reusedBubble->width() <= qMax(freshWidth[0], freshWidth[1]) + 8.0 && freshWidth[round % 2] < outgoingWidth,
+                    QStringLiteral("after reuse the bubble is %1 px wide for a two-letter message; fresh it is %2")
+                        .arg(reusedBubble->width()).arg(freshWidth[round % 2]));
+        }
 
         // A photo that has only its inline thumbnail must still be shown,
         // rather than reduced to a download row.
@@ -7491,6 +7523,29 @@ QtObject {
             require(disappearing && starred
                         && qAbs(disappearing->mapToScene(QPointF(0, 0)).x() - starred->mapToScene(QPointF(0, 0)).x()) <= 1.0,
                     QStringLiteral("the Disappearing messages label does not line up with the others"));
+            // WhatsApp Web's measurements: row text 84 in from the panel's
+            // edge, and the Call/Video/Search tiles 60 x 48 pills.
+            if (starred) {
+                const auto textAt = starred->mapToItem(contactInfo, QPointF(0, 0)).x();
+                require(qAbs(textAt - 84) <= 1.0, QStringLiteral("contact info row text starts at %1, not 84").arg(textAt));
+            }
+            // A Repeater's tiles are not QObject children, so they are found
+            // through the row that holds them.
+            QQuickItem *tile = nullptr;
+            if (auto *actionRow = item("contactInfoActionRow")) {
+                for (auto *column : actionRow->childItems()) {
+                    for (auto *child : column->childItems()) {
+                        if (!tile && child->objectName() == QStringLiteral("contactInfoActionTile"))
+                            tile = child;
+                    }
+                }
+            }
+            auto *tileBackground = tile ? qvariant_cast<QQuickItem *>(tile->property("background")) : nullptr;
+            require(tile && qFuzzyCompare(tile->width(), 60.0) && qFuzzyCompare(tile->height(), 48.0)
+                        && tileBackground && qFuzzyCompare(tileBackground->property("radius").toReal(), 24.0),
+                    QStringLiteral("the contact info action tiles are not 60 x 48 pills: %1 %2x%3 radius %4")
+                        .arg(tile != nullptr).arg(tile ? tile->width() : 0).arg(tile ? tile->height() : 0)
+                        .arg(tileBackground ? tileBackground->property("radius").toReal() : -1));
             snap(QStringLiteral("contact-info"));
             QMetaObject::invokeMethod(mainRoot, "navigateBack");
             settle(200);
@@ -7668,6 +7723,50 @@ QtObject {
             }
             mainWindow->resize(fullSize);
             settle(300);
+        }
+
+        // New chat lists the address book A to Z under its letters, after a
+        // row for this account, with the search ready for typing.
+        {
+            mainRoot->setProperty("newChatOpen", true);
+            QElapsedTimer loading;
+            loading.start();
+            while (backend.addressBook().size() < 3 && loading.elapsed() < 2000)
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+            settle(300);
+            auto *newChatSearch = item("newChatSearchField");
+            auto *contactList = item("newChatContactList");
+            require(newChatSearch && newChatSearch->hasActiveFocus()
+                        && newChatSearch->property("placeholderText").toString() == QStringLiteral("Search name, number or username"),
+                    QStringLiteral("New chat's search is not focused, or its placeholder is not Web's"));
+            auto *listHeader = contactList ? contactList->property("headerItem").value<QQuickItem *>() : nullptr;
+            auto *selfRow = listHeader ? qobject_cast<QQuickItem *>(listHeader->findChild<QObject *>(QStringLiteral("newChatSelfRow"))) : nullptr;
+            require(selfRow && selfRow->isVisible() && selfRow->height() == 72
+                        && selfRow->property("title").toString() == QStringLiteral("+15550000099 (You)"),
+                    QStringLiteral("New chat has no 72 px row for this account titled by its number"));
+            QStringList shown;
+            if (contactList) {
+                QMetaObject::invokeMethod(contactList, "forceLayout");
+                for (int index = 0; index < contactList->property("count").toInt(); ++index) {
+                    QQuickItem *row = nullptr;
+                    QMetaObject::invokeMethod(contactList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, index));
+                    auto *letter = row ? qobject_cast<QQuickItem *>(row->findChild<QObject *>(QStringLiteral("newChatSectionLetter"))) : nullptr;
+                    auto *person = row ? qobject_cast<QQuickItem *>(row->findChild<QObject *>(QStringLiteral("newChatContactRow"))) : nullptr;
+                    if (letter && letter->isVisible())
+                        shown << letter->property("text").toString();
+                    auto *name = row ? row->findChild<QObject *>(QStringLiteral("newChatContactName")) : nullptr;
+                    if (person && name)
+                        shown << QStringLiteral("%1:%2").arg(name->property("text").toString()).arg(person->height());
+                }
+            }
+            qInfo().noquote() << QStringLiteral("New chat shows %1").arg(shown.join(QLatin1Char(' ')));
+            require(shown == QStringList{QStringLiteral("A"), QStringLiteral("Alice:72"), QStringLiteral("B"),
+                                         QStringLiteral("Bob:72"), QStringLiteral("Bruno:72")},
+                    QStringLiteral("New chat shows %1, not the address book under its letters").arg(shown.join(QLatin1Char(' '))));
+            nothingCutOff(QStringLiteral("New chat"));
+            snap(QStringLiteral("new-chat"));
+            mainRoot->setProperty("newChatOpen", false);
+            settle(200);
         }
 
         // At 760 the panes sit side by side again, with the least room the

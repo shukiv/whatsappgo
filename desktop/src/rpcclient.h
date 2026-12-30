@@ -103,6 +103,8 @@ class RpcClient final : public QObject
     // waiting for their time.
     Q_PROPERTY(QVariantList scheduledMessages READ scheduledMessages NOTIFY scheduledMessagesChanged)
     Q_PROPERTY(QVariantList channels READ channels NOTIFY channelsChanged)
+    // The people saved in the phone's address book, A to Z, for New chat.
+    Q_PROPERTY(QVariantList addressBook READ addressBook NOTIFY addressBookChanged)
     Q_PROPERTY(QVariantList communities READ communities NOTIFY communitiesChanged)
     Q_PROPERTY(bool clipboardHasImage READ clipboardHasImage NOTIFY clipboardChanged)
     Q_PROPERTY(QVariantMap composerLinkPreview READ composerLinkPreview NOTIFY composerLinkPreviewChanged)
@@ -238,6 +240,7 @@ public:
     Q_INVOKABLE void cancelScheduledMessage(const QString &id);
     Q_INVOKABLE void refreshScheduledMessages();
     QVariantList channels() const { return m_channels; }
+    QVariantList addressBook() const { return m_addressBook; }
     QVariantList communities() const { return m_communities; }
     bool clipboardHasImage() const;
     QVariantMap composerLinkPreview() const { return m_composerLinkPreview; }
@@ -416,6 +419,7 @@ public:
     Q_INVOKABLE void ensureStatusMedia(const QString &messageId);
     Q_INVOKABLE void refreshCalls();
     Q_INVOKABLE void refreshChannels();
+    Q_INVOKABLE void refreshAddressBook();
     Q_INVOKABLE void refreshCommunities();
 
 signals:
@@ -488,6 +492,7 @@ signals:
     void callLogsChanged();
     void scheduledMessagesChanged();
     void channelsChanged();
+    void addressBookChanged();
     void communitiesChanged();
     void clipboardChanged();
     void composerLinkPreviewChanged();
@@ -715,6 +720,7 @@ private:
     QVariantList m_callLogs;
     QVariantList m_scheduledMessages;
     QVariantList m_channels;
+    QVariantList m_addressBook;
     QVariantList m_communities;
     QVariantMap m_composerLinkPreview;
     QString m_linkPreviewRequestText;

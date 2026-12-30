@@ -1894,6 +1894,11 @@ ApplicationWindow {
                 visible: window.newChatOpen
                 z: 10
                 chats: backend.chats
+                contacts: backend.addressBook
+                ownJid: String(backend.status.user_jid || "")
+                // Asked for each time it opens: a contact saved on the phone
+                // since shows up without a restart.
+                onVisibleChanged: if (visible) backend.refreshAddressBook()
                 onCloseRequested: window.newChatOpen = false
                 onGroupRequested: newGroupDialog.open()
                 onJoinRequested: joinGroupDialog.open()

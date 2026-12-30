@@ -56,12 +56,22 @@ use them; a rebuild does not replace an already running process.
 - A channel's Mute and Leave moved from its row in the Channels list into the
   open channel's ⋮ menu, as in WhatsApp Web: "Mute notifications" there mutes
   the channel, and "Unfollow channel" leaves it (not offered to its owner).
+- New chat lists the people saved in the phone's address book, A to Z under
+  their letters, as in WhatsApp Web, after a row for this account ("Message
+  yourself"); before, it listed recent chats. The search is ready for typing
+  as it opens. Web's About line under each name is left out: it would take a
+  request per person. `contacts.all` reads the list from the API.
+- Contact info is laid out as in WhatsApp Web: rounder action tiles without a
+  border, row icons and text at Web's positions, and wider section gaps.
 - The Chats menu matches WhatsApp Web's: "Mark all as read" appears only while
   a chat is unread, "Join group with link" moved to New chat, and a menu opened
   with the mouse shows no focus ring until an arrow key is pressed.
-- The source builds an Android app (`packaging/android/build.sh`), with the
-  background service running inside it. No release carries it yet; see
-  "Android" in docs/CROSS_PLATFORM.md for what is missing.
+- An Android app, as a beta: `WhatsAppGo-android-arm64.apk`, for arm64 phones
+  with Android 9 or newer, with the background service running inside it. It
+  needs no Google services. It is signed with the project's release key, whose
+  certificate's SHA-256 the README gives; every later version is signed with
+  the same key, so it installs over this one. See "Android" in
+  docs/CROSS_PLATFORM.md for what is still missing.
 - The Android app notifies new messages, and stays connected in the
   background for them. A tap on one opens its chat.
 

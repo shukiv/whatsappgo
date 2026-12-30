@@ -353,7 +353,7 @@ Rectangle {
                         copyLabel: qsTr("Copy phone number")
                         onCopyRequested: value => root.copyRequested(value)
                         color: Theme.textMuted
-                        font.pixelSize: 15
+                        font.pixelSize: 16
                     }
 
                     CopyableInfoText {
@@ -372,9 +372,10 @@ Rectangle {
                         font.pixelSize: 14
                     }
                     Row {
+                        objectName: "contactInfoActionRow"
                         anchors.horizontalCenter: parent.horizontalCenter
                         topPadding: 8
-                        spacing: 22
+                        spacing: 16
 
                         Repeater {
                             model: [
@@ -382,23 +383,24 @@ Rectangle {
                                 { label: qsTr("Video"), icon: "icons/video.svg", enabled: false },
                                 { label: qsTr("Search"), icon: "icons/search.svg", enabled: true }
                             ]
+                            // Web's tiles: 60 x 48 pills, a faint warm grey, no border.
                             delegate: Column {
-                                width: 68
+                                width: 60
                                 spacing: 6
                                 ThemedToolButton {
+                                    objectName: "contactInfoActionTile"
                                     anchors.horizontalCenter: parent.horizontalCenter
-                                    width: 52
-                                    height: 52
+                                    width: 60
+                                    height: 48
                                     enabled: modelData.enabled
                                     iconSource: Qt.resolvedUrl(modelData.icon)
-                                    iconSize: 23
+                                    iconSize: 24
                                     Accessible.name: modelData.enabled ? modelData.label : qsTr("%1 is unavailable in the linked-device API").arg(modelData.label)
                                     onClicked: root.searchRequested()
                                     background: Rectangle {
-                                        radius: 26
-                                        color: parent.hovered ? Theme.hoverRow : Theme.surfaceMuted
-                                        border.width: 1
-                                        border.color: Theme.border
+                                        radius: height / 2
+                                        color: parent.hovered ? Theme.hoverRow
+                                            : Theme.dark ? Theme.surfaceMuted : Qt.rgba(194 / 255, 189 / 255, 184 / 255, 0.15)
                                     }
                                     ToolTip.visible: hovered
                                     ToolTip.text: Accessible.name
@@ -415,7 +417,7 @@ Rectangle {
                     }
                 }
 
-                Rectangle { width: parent.width; height: 8; color: Theme.surfaceMuted }
+                WhatsAppMenuDivider { inset: 20; height: 21 }
 
                 // What the person shows on their profile, as Web shows it
                 // under the photo: a label, then their words.
@@ -426,8 +428,8 @@ Rectangle {
                     width: parent.width
                     topPadding: 14
                     bottomPadding: 14
-                    leftPadding: 24
-                    rightPadding: 24
+                    leftPadding: 20
+                    rightPadding: 20
                     spacing: 6
                     Label {
                         text: qsTr("About")
@@ -446,11 +448,10 @@ Rectangle {
                         font.pixelSize: 16
                     }
                 }
-                Rectangle {
+                WhatsAppMenuDivider {
                     visible: !root.isGroup && root.info && String(root.info.about || "") !== ""
-                    width: parent.width
-                    height: 8
-                    color: Theme.surfaceMuted
+                    inset: 20
+                    height: 21
                 }
 
                 ItemDelegate {
@@ -460,9 +461,9 @@ Rectangle {
                     onClicked: root.showShared("media")
                     background: Rectangle { color: parent.hovered ? Theme.hoverRow : Theme.surface }
                     contentItem: RowLayout {
-                        spacing: 14
-                        TintedIcon { Layout.preferredWidth: 24; Layout.preferredHeight: 24; Layout.leftMargin: 16; source: Qt.resolvedUrl("icons/gallery.svg"); tint: Theme.icon }
-                        Label { Layout.fillWidth: true; text: qsTr("Media, links and documents"); color: Theme.text; font.pixelSize: 15 }
+                        spacing: 22
+                        TintedIcon { Layout.preferredWidth: 24; Layout.preferredHeight: 24; Layout.leftMargin: 38 - parent.parent.leftPadding; source: Qt.resolvedUrl("icons/gallery.svg"); tint: Theme.iconMuted }
+                        Label { Layout.fillWidth: true; text: qsTr("Media, links and documents"); color: Theme.text; font.pixelSize: 16; elide: Text.ElideRight }
                         Label { text: root.sharedCount; color: Theme.textMuted; font.pixelSize: 14 }
                         TintedIcon { Layout.preferredWidth: 20; Layout.preferredHeight: 20; Layout.rightMargin: 14; source: Qt.resolvedUrl("icons/chevron-right.svg"); tint: Theme.icon }
                     }
@@ -518,7 +519,7 @@ Rectangle {
                     }
                 }
 
-                Rectangle { width: parent.width; height: 8; color: Theme.surfaceMuted }
+                WhatsAppMenuDivider { inset: 20; height: 21 }
 
                 GroupInfoContent {
                     width: parent.width
@@ -542,9 +543,9 @@ Rectangle {
                     Accessible.name: root.chat && root.chat.favorite ? qsTr("Remove from Favorites") : qsTr("Add to Favorites")
                     onClicked: root.favoriteChanged(!(root.chat && root.chat.favorite))
                     contentItem: RowLayout {
-                        spacing: 14
-                        TintedIcon { Layout.preferredWidth: 24; Layout.preferredHeight: 24; Layout.leftMargin: 16; source: Qt.resolvedUrl("icons/heart.svg"); tint: root.chat && root.chat.favorite ? Theme.primary : Theme.icon }
-                        Label { Layout.fillWidth: true; text: root.chat && root.chat.favorite ? qsTr("Remove from Favorites") : qsTr("Add to Favorites"); color: Theme.text; font.pixelSize: 15 }
+                        spacing: 22
+                        TintedIcon { Layout.preferredWidth: 24; Layout.preferredHeight: 24; Layout.leftMargin: 38 - parent.parent.leftPadding; source: Qt.resolvedUrl("icons/heart.svg"); tint: root.chat && root.chat.favorite ? Theme.primary : Theme.icon }
+                        Label { Layout.fillWidth: true; text: root.chat && root.chat.favorite ? qsTr("Remove from Favorites") : qsTr("Add to Favorites"); color: Theme.text; font.pixelSize: 16; elide: Text.ElideRight }
                     }
                 }
 
@@ -555,9 +556,9 @@ Rectangle {
                     Accessible.name: qsTr("Starred messages")
                     onClicked: root.starredRequested()
                     contentItem: RowLayout {
-                        spacing: 14
-                        TintedIcon { Layout.preferredWidth: 24; Layout.preferredHeight: 24; Layout.leftMargin: 16; source: Qt.resolvedUrl("icons/star.svg"); tint: Theme.icon }
-                        Label { objectName: "drawerStarredLabel"; Layout.fillWidth: true; text: qsTr("Starred messages"); color: Theme.text; font.pixelSize: 15 }
+                        spacing: 22
+                        TintedIcon { Layout.preferredWidth: 24; Layout.preferredHeight: 24; Layout.leftMargin: 38 - parent.parent.leftPadding; source: Qt.resolvedUrl("icons/star.svg"); tint: Theme.iconMuted }
+                        Label { objectName: "drawerStarredLabel"; Layout.fillWidth: true; text: qsTr("Starred messages"); color: Theme.text; font.pixelSize: 16; elide: Text.ElideRight }
                     }
                 }
 
@@ -568,14 +569,14 @@ Rectangle {
                     Accessible.name: qsTr("Disappearing messages")
                     onClicked: root.disappearingRequested()
                     contentItem: RowLayout {
-                        spacing: 14
-                        TintedIcon { Layout.preferredWidth: 24; Layout.preferredHeight: 24; Layout.leftMargin: 16; source: Qt.resolvedUrl("icons/disappearing.svg"); tint: Theme.icon }
+                        spacing: 24
+                        TintedIcon { Layout.preferredWidth: 20; Layout.preferredHeight: 20; Layout.leftMargin: 40 - parent.parent.leftPadding; source: Qt.resolvedUrl("icons/disappearing.svg"); tint: Theme.iconMuted }
                         ColumnLayout {
                             Layout.fillWidth: true
                             spacing: 1
                             // Filling the column keeps it from shrinking to
                             // its text, which the row then centred.
-                            Label { objectName: "drawerDisappearingLabel"; Layout.fillWidth: true; text: qsTr("Disappearing messages"); color: Theme.text; font.pixelSize: 15 }
+                            Label { objectName: "drawerDisappearingLabel"; Layout.fillWidth: true; text: qsTr("Disappearing messages"); color: Theme.text; font.pixelSize: 16; elide: Text.ElideRight }
                             Label {
                                 Layout.fillWidth: true
                                 readonly property int seconds: Number(root.chat && root.chat.disappearing_seconds || 0)
@@ -585,7 +586,7 @@ Rectangle {
                                     : seconds === 7776000 ? qsTr("90 days")
                                     : qsTr("On")
                                 color: Theme.textMuted
-                                font.pixelSize: 12
+                                font.pixelSize: 14
                             }
                         }
                     }
@@ -597,9 +598,9 @@ Rectangle {
                     Accessible.name: qsTr("Mute notifications")
                     onClicked: root.muteChanged(!root.isMuted)
                     contentItem: RowLayout {
-                        spacing: 14
-                        TintedIcon { Layout.preferredWidth: 24; Layout.preferredHeight: 24; Layout.leftMargin: 16; source: Qt.resolvedUrl("icons/mute.svg"); tint: Theme.icon }
-                        Label { Layout.fillWidth: true; text: qsTr("Mute notifications"); color: Theme.text; font.pixelSize: 15 }
+                        spacing: 22
+                        TintedIcon { Layout.preferredWidth: 24; Layout.preferredHeight: 24; Layout.leftMargin: 38 - parent.parent.leftPadding; source: Qt.resolvedUrl("icons/mute.svg"); tint: Theme.iconMuted }
+                        Label { Layout.fillWidth: true; text: qsTr("Mute notifications"); color: Theme.text; font.pixelSize: 16; elide: Text.ElideRight }
                         Switch {
                             id: muteSwitch
                             checked: root.isMuted
@@ -610,20 +611,20 @@ Rectangle {
                     }
                 }
 
-                Rectangle { width: parent.width; height: 8; color: Theme.surfaceMuted }
+                WhatsAppMenuDivider { inset: 20; height: 21 }
 
                 ItemDelegate {
                     width: parent.width
                     height: 72
                     enabled: false
                     contentItem: RowLayout {
-                        spacing: 14
-                        TintedIcon { Layout.preferredWidth: 24; Layout.preferredHeight: 24; Layout.leftMargin: 16; source: Qt.resolvedUrl("icons/lock.svg"); tint: Theme.icon }
+                        spacing: 22
+                        TintedIcon { Layout.preferredWidth: 24; Layout.preferredHeight: 24; Layout.leftMargin: 38 - parent.parent.leftPadding; source: Qt.resolvedUrl("icons/lock.svg"); tint: Theme.iconMuted }
                         ColumnLayout {
                             Layout.fillWidth: true
                             spacing: 2
-                            Label { text: qsTr("Encryption"); color: Theme.text; font.pixelSize: 15 }
-                            Label { Layout.fillWidth: true; text: qsTr("Messages are end-to-end encrypted."); color: Theme.textMuted; font.pixelSize: 12; wrapMode: Text.Wrap }
+                            Label { text: qsTr("Encryption"); color: Theme.text; font.pixelSize: 16 }
+                            Label { Layout.fillWidth: true; text: qsTr("Messages are end-to-end encrypted."); color: Theme.textMuted; font.pixelSize: 14; wrapMode: Text.Wrap }
                         }
                     }
                 }
@@ -634,9 +635,9 @@ Rectangle {
                     Accessible.name: root.chat && root.chat.archived ? qsTr("Restore chat from archive") : qsTr("Archive chat")
                     onClicked: root.archiveChanged(!(root.chat && root.chat.archived))
                     contentItem: RowLayout {
-                        spacing: 14
-                        TintedIcon { Layout.preferredWidth: 24; Layout.preferredHeight: 24; Layout.leftMargin: 16; source: Qt.resolvedUrl("icons/archive.svg"); tint: Theme.icon }
-                        Label { Layout.fillWidth: true; text: root.chat && root.chat.archived ? qsTr("Restore from archive") : qsTr("Archive chat"); color: Theme.text; font.pixelSize: 15 }
+                        spacing: 22
+                        TintedIcon { Layout.preferredWidth: 24; Layout.preferredHeight: 24; Layout.leftMargin: 38 - parent.parent.leftPadding; source: Qt.resolvedUrl("icons/archive.svg"); tint: Theme.iconMuted }
+                        Label { Layout.fillWidth: true; text: root.chat && root.chat.archived ? qsTr("Restore from archive") : qsTr("Archive chat"); color: Theme.text; font.pixelSize: 16; elide: Text.ElideRight }
                     }
                 }
 
@@ -647,13 +648,13 @@ Rectangle {
                     Accessible.name: qsTr("Export chat")
                     onClicked: root.exportRequested()
                     contentItem: RowLayout {
-                        spacing: 14
-                        TintedIcon { Layout.preferredWidth: 24; Layout.preferredHeight: 24; Layout.leftMargin: 16; source: Qt.resolvedUrl("icons/document.svg"); tint: Theme.icon }
-                        Label { Layout.fillWidth: true; text: qsTr("Export chat"); color: Theme.text; font.pixelSize: 15 }
+                        spacing: 22
+                        TintedIcon { Layout.preferredWidth: 24; Layout.preferredHeight: 24; Layout.leftMargin: 38 - parent.parent.leftPadding; source: Qt.resolvedUrl("icons/document.svg"); tint: Theme.iconMuted }
+                        Label { Layout.fillWidth: true; text: qsTr("Export chat"); color: Theme.text; font.pixelSize: 16; elide: Text.ElideRight }
                     }
                 }
 
-                Rectangle { width: parent.width; height: 8; color: Theme.surfaceMuted }
+                WhatsAppMenuDivider { inset: 20; height: 21 }
 
                 ItemDelegate {
                     id: blockRow
@@ -671,9 +672,9 @@ Rectangle {
                     Accessible.name: blocked ? qsTr("Unblock") : qsTr("Block")
                     onClicked: root.blockChanged(!blocked)
                     contentItem: RowLayout {
-                        spacing: 14
-                        TintedIcon { Layout.preferredWidth: 24; Layout.preferredHeight: 24; Layout.leftMargin: 16; source: Qt.resolvedUrl("icons/block.svg"); tint: Theme.danger }
-                        Label { Layout.fillWidth: true; text: blockRow.blocked ? qsTr("Unblock") : qsTr("Block"); color: Theme.danger; font.pixelSize: 15 }
+                        spacing: 22
+                        TintedIcon { Layout.preferredWidth: 24; Layout.preferredHeight: 24; Layout.leftMargin: 38 - parent.parent.leftPadding; source: Qt.resolvedUrl("icons/block.svg"); tint: Theme.danger }
+                        Label { Layout.fillWidth: true; text: blockRow.blocked ? qsTr("Unblock") : qsTr("Block"); color: Theme.danger; font.pixelSize: 16; elide: Text.ElideRight }
                     }
                 }
 
@@ -684,9 +685,9 @@ Rectangle {
                     Accessible.name: qsTr("Clear chat")
                     onClicked: root.clearRequested()
                     contentItem: RowLayout {
-                        spacing: 14
-                        TintedIcon { Layout.preferredWidth: 24; Layout.preferredHeight: 24; Layout.leftMargin: 16; source: Qt.resolvedUrl("icons/block.svg"); tint: Theme.danger }
-                        Label { Layout.fillWidth: true; text: qsTr("Clear chat"); color: Theme.danger; font.pixelSize: 15 }
+                        spacing: 22
+                        TintedIcon { Layout.preferredWidth: 24; Layout.preferredHeight: 24; Layout.leftMargin: 38 - parent.parent.leftPadding; source: Qt.resolvedUrl("icons/block.svg"); tint: Theme.danger }
+                        Label { Layout.fillWidth: true; text: qsTr("Clear chat"); color: Theme.danger; font.pixelSize: 16; elide: Text.ElideRight }
                     }
                 }
 
@@ -697,9 +698,9 @@ Rectangle {
                     Accessible.name: qsTr("Delete chat")
                     onClicked: root.deleteRequested()
                     contentItem: RowLayout {
-                        spacing: 14
-                        TintedIcon { Layout.preferredWidth: 24; Layout.preferredHeight: 24; Layout.leftMargin: 16; source: Qt.resolvedUrl("icons/delete.svg"); tint: Theme.danger }
-                        Label { Layout.fillWidth: true; text: qsTr("Delete chat"); color: Theme.danger; font.pixelSize: 15 }
+                        spacing: 22
+                        TintedIcon { Layout.preferredWidth: 24; Layout.preferredHeight: 24; Layout.leftMargin: 38 - parent.parent.leftPadding; source: Qt.resolvedUrl("icons/delete.svg"); tint: Theme.danger }
+                        Label { Layout.fillWidth: true; text: qsTr("Delete chat"); color: Theme.danger; font.pixelSize: 16; elide: Text.ElideRight }
                     }
                 }
 

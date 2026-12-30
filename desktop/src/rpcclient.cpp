@@ -3945,6 +3945,8 @@ void RpcClient::switchProfile(const QString &profile)
     m_requestedStatusMedia.clear();
     m_callLogs.clear();
     m_channels.clear();
+    m_addressBook.clear();
+    m_contactAbout.clear();
     m_communities.clear();
     m_pairingQr.clear();
     m_pairingCode.clear();
@@ -3960,6 +3962,7 @@ void RpcClient::switchProfile(const QString &profile)
     emit statusUpdatesChanged();
     emit callLogsChanged();
     emit channelsChanged();
+    emit addressBookChanged();
     emit communitiesChanged();
     emit pairingQrChanged();
     emit pairingCodeChanged();
@@ -5066,6 +5069,16 @@ void RpcClient::refreshChannels()
         m_channels = result.toArray().toVariantList();
         emit channelsChanged();
     });
+}
+
+void RpcClient::refreshAddressBook()
+{
+    sendRequest(QStringLiteral("contacts.all"), {}, [this](const QJsonValue &result, const QJsonObject &error) {
+        if (!error.isEmpty())
+            return;
+        m_addressBook = result.toArray().toVariantList();
+        emit addressBookChanged();
+    }, OnFailure::StayQuiet);
 }
 
 void RpcClient::refreshCommunities()
