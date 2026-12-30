@@ -2258,7 +2258,8 @@ Item {
                     if (typeof popupType !== "undefined" && typeof Popup.Item !== "undefined")
                         popupType = Popup.Item
                 }
-                closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+                // Beside the menu, the menu closes both on a press outside.
+                closePolicy: pairedWithMenu ? Popup.CloseOnEscape : Popup.CloseOnEscape | Popup.CloseOnPressOutside
                 onClosed: {
                     if (pairedWithMenu) {
                         pairedWithMenu = false
@@ -2289,6 +2290,7 @@ Item {
                         model: ["👍", "❤️", "😂", "😮", "😢", "🙏"]
                         ToolButton {
                             required property string modelData
+                            objectName: "quickReactionButton"
                             width: 32
                             height: 32
                             focusPolicy: Qt.TabFocus
@@ -2346,7 +2348,15 @@ Item {
                 touchFirst: root.touchFirst
                 width: 196
                 property string capturedSelection: ""
-                closePolicy: Popup.CloseOnEscape
+                // The menu, not the reaction row beside it, closes the pair on
+                // a press outside both. With the row doing it, Qt 6.9 took a
+                // press on a menu row as one outside the reaction row: both
+                // closed under the finger and the row's action never ran.
+                closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+                onClosed: {
+                    if (root.quickReactionPopup && root.quickReactionPopup.pairedWithMenu)
+                        root.quickReactionPopup.close()
+                }
                 // Qt 6.8 added Popup.popupType, and 6.9 opens a plain Popup in its own
                 // window by default. This one is positioned by clamping it inside the
                 // application window - see clampPopupX and clampPopupY - so it has to
