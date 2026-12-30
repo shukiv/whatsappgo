@@ -55,14 +55,17 @@ jobs:
       release: ${{ needs.draft.outputs.tag }}
 
   # Built the same way as on every push (android.yml), then signed with the
-  # release key and uploaded; the secrets are passed to that one workflow.
+  # release key and uploaded. Only the two signing secrets are passed, and only
+  # android.yml's sign job reads them.
   android:
     needs: draft
     uses: ./.github/workflows/android.yml
     with:
       version: ${{ needs.draft.outputs.tag }}
       release: ${{ needs.draft.outputs.tag }}
-    secrets: inherit
+    secrets:
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
 
   windows:
     needs: draft

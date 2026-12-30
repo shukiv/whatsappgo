@@ -2,10 +2,10 @@ name: Android
 
 # Builds the Android app: the window with Qt for Android, and the daemon as a
 # Go library inside it (cmd/whatsappd/android.go), for arm64 phones. The APK
-# CI keeps is unsigned. For a release it is signed with the release key, from
-# the repository's secrets, and uploaded to the draft release; every release
-# must use that key, because a phone can take an update signed with another
-# key only by uninstalling, which unlinks WhatsApp.
+# CI keeps is unsigned. For a release the sign job signs it with the release
+# key, from the secrets the caller passes, and uploads it to the draft release;
+# every release must use that key, because a phone can take an update signed
+# with another key only by uninstalling, which unlinks WhatsApp.
 #
 # An emulator is the only Android CI can run, and GitHub's are x86_64. An
 # x86_64 build of the app does not run (see packaging/android/build.sh), so
@@ -22,14 +22,23 @@ on:
         description: 'Release tag to upload the signed APK to; empty keeps the unsigned APK as a workflow artifact'
         type: string
         default: ''
+    secrets:
+      ANDROID_KEYSTORE_BASE64:
+        required: false
+      ANDROID_KEYSTORE_PASSWORD:
+        required: false
 
 jobs:
   apk:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
     env:
       WHATSAPPGO_VERSION: ${{ inputs.version }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@v6
         with:
           go-version: '1.26.x'
@@ -60,30 +69,6 @@ jobs:
           name: WhatsAppGo-android-arm64-v8a-unsigned
           path: desktop/build-android-arm64-v8a/android-build/whatsappgo.apk
           if-no-files-found: error
-      # The key only ever exists on the runner, for this step. The upload is
-      # refused unless the APK carries the release certificate, whose SHA-256
-      # the documentation publishes for anyone checking a download.
-      - name: Sign with the release key and upload
-        if: inputs.release != ''
-        env:
-          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.release }}
-          RELEASE_CERT_SHA256: d0cf6a5747e2c99a5e3a6572db7f52fda74390aa54804a71bc7cf7efd79ec43e
-        run: |
-          set -euo pipefail
-          test -n "${KEYSTORE_BASE64}" && test -n "${KEYSTORE_PASSWORD}"
-          keystore="${RUNNER_TEMP}/release.keystore"
-          trap 'rm -f "${keystore}"' EXIT
-          printf '%s' "${KEYSTORE_BASE64}" | base64 -d > "${keystore}"
-          apksigner="$(ls -d "${ANDROID_HOME}"/build-tools/* | sort -V | tail -n 1)/apksigner"
-          "${apksigner}" sign --ks "${keystore}" --ks-key-alias whatsappgo \
-                  --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEYSTORE_PASSWORD \
-                  --out WhatsAppGo-android-arm64.apk desktop/build-android-arm64-v8a/android-build/whatsappgo.apk
-          "${apksigner}" verify --print-certs WhatsAppGo-android-arm64.apk \
-                  | grep -qx "Signer #1 certificate SHA-256 digest: ${RELEASE_CERT_SHA256}"
-          gh release upload "${TAG}" WhatsAppGo-android-arm64.apk --repo "${{ github.repository }}" --clobber
 
   emulator:
     needs: apk
@@ -95,8 +80,12 @@ jobs:
       matrix:
         api-level: [35, 36]
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           name: WhatsAppGo-android-arm64-v8a-unsigned
@@ -127,3 +116,39 @@ jobs:
         with:
           name: android-smoke-api${{ matrix.api-level }}
           path: android-smoke
+
+  # Signing runs on a fresh runner that builds nothing: it takes the APK the
+  # apk job uploaded and runs only the SDK's own apksigner and gh, so nothing
+  # a build downloads shares a machine with the release key. The key exists
+  # there for this one step. The upload is refused unless the APK carries the
+  # release certificate, whose SHA-256 the README publishes for anyone
+  # checking a download.
+  sign:
+    needs: apk
+    if: inputs.release != ''
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: WhatsAppGo-android-arm64-v8a-unsigned
+          path: apk
+      - name: Sign with the release key and upload
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release }}
+          RELEASE_CERT_SHA256: d0cf6a5747e2c99a5e3a6572db7f52fda74390aa54804a71bc7cf7efd79ec43e
+        run: |
+          set -euo pipefail
+          test -n "${KEYSTORE_BASE64}" && test -n "${KEYSTORE_PASSWORD}"
+          keystore="${RUNNER_TEMP}/release.keystore"
+          trap 'rm -f "${keystore}"' EXIT
+          printf '%s' "${KEYSTORE_BASE64}" | base64 -d > "${keystore}"
+          apksigner="$(ls -d "${ANDROID_HOME}"/build-tools/* | sort -V | tail -n 1)/apksigner"
+          "${apksigner}" sign --ks "${keystore}" --ks-key-alias whatsappgo \
+                  --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEYSTORE_PASSWORD \
+                  --out WhatsAppGo-android-arm64.apk apk/whatsappgo.apk
+          "${apksigner}" verify --print-certs WhatsAppGo-android-arm64.apk \
+                  | grep -qx "Signer #1 certificate SHA-256 digest: ${RELEASE_CERT_SHA256}"
+          gh release upload "${TAG}" WhatsAppGo-android-arm64.apk --repo "${GITHUB_REPOSITORY}" --clobber
