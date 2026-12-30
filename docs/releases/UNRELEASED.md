@@ -10,6 +10,8 @@ use them; a rebuild does not replace an already running process.
   app never asked, so nothing could be recorded until the microphone was
   allowed by hand in Android's settings; refused, it now says where to allow
   it.
+- Contact info no longer shows an empty About heading with a copy button
+  when the person's About is only spaces or invisible marks.
 
 ## Changed
 

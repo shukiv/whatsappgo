@@ -7525,6 +7525,14 @@ QtObject {
             auto *about = item("contactInfoAboutText");
             require(about && about->isVisible() && about->property("text").toString() == QStringLiteral("Out walking the dog"),
                     QStringLiteral("contact information does not show the person's About"));
+            // An About of spaces and direction marks is no About: Web shows no section.
+            for (const auto &[raw, shown] : {std::pair{QStringLiteral(" \u200f\u200e "), QString()},
+                                             std::pair{QStringLiteral(" Hola "), QStringLiteral("Hola")}}) {
+                QVariant visible;
+                require(QMetaObject::invokeMethod(contactInfo, "visibleText", Q_RETURN_ARG(QVariant, visible), Q_ARG(QVariant, raw))
+                            && visible.toString() == shown,
+                        QStringLiteral("contact information reads the About \"%1\" as \"%2\"").arg(raw, visible.toString()));
+            }
             // The number under the name is written as WhatsApp writes it.
             auto *phone = item("contactInfoPhone");
             require(phone && phone->property("text").toString() == QStringLiteral("+1 555-000-0001"),
