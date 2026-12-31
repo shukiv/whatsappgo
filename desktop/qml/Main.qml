@@ -6093,57 +6093,48 @@ ApplicationWindow {
         objectName: "disappearingMessagesDialog"
         title: qsTr("Disappearing messages")
         subtitle: qsTr("New messages in this chat disappear after the chosen time. Messages already sent are not affected.")
-        acceptText: qsTr("Save")
-        // Whatever WhatsApp currently keeps for the chat is what the dialog
-        // opens on, so saving without touching anything changes nothing.
+        // As in WhatsApp's app and on the Web, a tap on a timer applies it:
+        // there is no Save.
+        showAccept: false
+        cancelText: qsTr("Close")
+        readonly property int current: Number(backend.selectedChat.disappearing_seconds || 0)
+        // The chat's timer is marked on each opening; a timer the app does
+        // not offer shows as Off.
         onOpened: {
-            const current = Number(backend.selectedChat.disappearing_seconds || 0)
-            disappearingOff.checked = current === 0
-            disappearingDay.checked = current === 86400
-            disappearingWeek.checked = current === 604800
-            disappearingQuarter.checked = current === 7776000
-            if (!disappearingOff.checked && !disappearingDay.checked
-                    && !disappearingWeek.checked && !disappearingQuarter.checked)
-                disappearingOff.checked = true
+            const offered = [86400, 604800, 7776000].indexOf(current) >= 0
+            for (let i = 0; i < disappearingOptions.count; ++i) {
+                const option = disappearingOptions.itemAt(i)
+                option.checked = offered ? option.modelData.seconds === current : option.modelData.seconds === 0
+            }
         }
-        onAccepted: {
-            let seconds = 0
-            if (disappearingDay.checked)
-                seconds = 86400
-            else if (disappearingWeek.checked)
-                seconds = 604800
-            else if (disappearingQuarter.checked)
-                seconds = 7776000
-            backend.setChatDisappearing(backend.selectedChat.jid, seconds)
+        function choose(seconds) {
+            if (!visible || !confirmationMatches)
+                return
+            if (seconds !== current)
+                backend.setChatDisappearing(confirmationChat, seconds)
+            close()
         }
         ColumnLayout {
             Layout.fillWidth: true
             spacing: 8
             ButtonGroup { id: disappearingGroup }
-            DialogRadioButton {
-                id: disappearingQuarter
-                Layout.fillWidth: true
-                text: qsTr("90 days")
-                ButtonGroup.group: disappearingGroup
-            }
-            DialogRadioButton {
-                id: disappearingWeek
-                Layout.fillWidth: true
-                text: qsTr("7 days")
-                ButtonGroup.group: disappearingGroup
-            }
-            DialogRadioButton {
-                id: disappearingDay
-                Layout.fillWidth: true
-                text: qsTr("24 hours")
-                ButtonGroup.group: disappearingGroup
-            }
-            DialogRadioButton {
-                id: disappearingOff
-                Layout.fillWidth: true
-                checked: true
-                text: qsTr("Off")
-                ButtonGroup.group: disappearingGroup
+            Repeater {
+                id: disappearingOptions
+                // The app's order: shortest first, Off last.
+                model: [
+                    { seconds: 86400, label: qsTr("24 hours") },
+                    { seconds: 604800, label: qsTr("7 days") },
+                    { seconds: 7776000, label: qsTr("90 days") },
+                    { seconds: 0, label: qsTr("Off") }
+                ]
+                DialogRadioButton {
+                    required property var modelData
+                    objectName: "disappearingOption_" + modelData.seconds
+                    Layout.fillWidth: true
+                    text: modelData.label
+                    ButtonGroup.group: disappearingGroup
+                    onClicked: disappearingDialog.choose(modelData.seconds)
+                }
             }
         }
     }

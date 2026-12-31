@@ -67,6 +67,7 @@
 #include <QTemporaryDir>
 #include <QtMath>
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -1179,6 +1180,8 @@ int main(int argc, char *argv[])
     // The narrow run's poll: votes from others for Pizza, and the stub's
     // connection, so the test can push the daemon's poll.updated event.
     static int lunchOthers = 1;
+    // The disappearing-timer requests the narrow run's stub received.
+    static QStringList narrowDisappearing;
     static QPointer<QLocalSocket> narrowStubSocket;
     if (searchResultsTest || composerDraftTest || messageScrollTest || bugReportTest
             || channelPostsTest || channelRowTest || archivedListTest || videoDownloadTest || narrowLayoutTest
@@ -1476,6 +1479,11 @@ int main(int argc, char *argv[])
                                     ? QJsonArray{firstPost} : QJsonArray{}},
                                 {QStringLiteral("has_more"), false}};
                         }
+                    }
+                    if (narrowLayoutTest && method == QStringLiteral("chat.disappearing")) {
+                        const auto params = request.value(QStringLiteral("params")).toObject();
+                        narrowDisappearing << params.value(QStringLiteral("chat_jid")).toString() + QLatin1Char('=')
+                                + QString::number(params.value(QStringLiteral("duration_seconds")).toInt());
                     }
                     // This account's choices in the polls.
                     static QHash<QString, QStringList> pollChoices{{QStringLiteral("poll-1"), {QStringLiteral("Sushi")}},
@@ -10211,6 +10219,61 @@ QtObject {
                         && closed.startsWith(QStringLiteral("0101 ")) && closed.endsWith(QLatin1Char(' ')),
                     QStringLiteral("the phone's chat search (bar, header, panel, chat; date, older, newer): opened \"%1\", found \"%2\", "
                                    "Enter went to %3, up to %4, Back left \"%5\"").arg(opened, found, newest, olderHit, closed));
+        }
+        // The disappearing timer, as in WhatsApp's app: shortest first, Off
+        // last, the chat's own timer marked, and a tap applies it at once.
+        {
+            backend.openChat(alice, QStringLiteral("Alice"));
+            settle(300);
+            auto *dialog = mainRoot->findChild<QObject *>(QStringLiteral("disappearingMessagesDialog"));
+            std::function<void(QQuickItem *, QList<QQuickItem *> &)> collect = [&collect](QQuickItem *from, QList<QQuickItem *> &found) {
+                if (!from)
+                    return;
+                if (from->objectName().startsWith(QStringLiteral("disappearingOption_")))
+                    found << from;
+                const auto children = from->childItems();
+                for (auto *child : children)
+                    collect(child, found);
+            };
+            const auto options = [&] {
+                QList<QQuickItem *> found;
+                if (dialog)
+                    collect(qvariant_cast<QQuickItem *>(dialog->property("contentItem")), found);
+                std::sort(found.begin(), found.end(), [](QQuickItem *a, QQuickItem *b) {
+                    return a->mapToScene(QPointF()).y() < b->mapToScene(QPointF()).y();
+                });
+                return found;
+            };
+            const auto shownOptions = [&] {
+                QStringList shown;
+                for (auto *option : options())
+                    shown << option->property("text").toString() + (option->property("checked").toBool() ? QStringLiteral("*") : QString());
+                return shown.join(QLatin1Char(','));
+            };
+            if (dialog)
+                QMetaObject::invokeMethod(dialog, "open");
+            settle(300);
+            const QString opened = shownOptions();
+            narrowDisappearing.clear();
+            for (auto *option : options())
+                if (option->property("text").toString() == QStringLiteral("7 days")) {
+                    QMetaObject::invokeMethod(option, "toggle");
+                    QMetaObject::invokeMethod(option, "clicked");
+                }
+            settle(300);
+            const bool closed = dialog && !dialog->property("visible").toBool();
+            const QString sent = narrowDisappearing.join(QLatin1Char(' '));
+            if (dialog)
+                QMetaObject::invokeMethod(dialog, "open");
+            settle(300);
+            const QString reopened = shownOptions();
+            if (dialog)
+                QMetaObject::invokeMethod(dialog, "close");
+            settle(200);
+            require(opened == QStringLiteral("24 hours,7 days,90 days,Off*") && closed
+                        && sent == QStringLiteral("15550000001@s.whatsapp.net=604800") && reopened == opened,
+                    QStringLiteral("the disappearing timer: opened \"%1\", a tap on 7 days sent \"%2\" and closed it %3, reopened \"%4\"")
+                        .arg(opened, sent).arg(closed).arg(reopened));
         }
         // A poll is drawn in its bubble, as in WhatsApp's app: the question,
         // how many may be chosen, each option with its count and a bar
