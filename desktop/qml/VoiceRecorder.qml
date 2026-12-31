@@ -78,10 +78,17 @@ Item {
         failed(qsTr("Voice messages need the microphone. Allow it for WhatsAppGo in Android's settings, under Permissions."))
     }
 
-    function begin() {
+    // Cleared when a recording ends as well as when one begins: the next
+    // one starts a moment after its press, and showed the last one's time
+    // and waveform until then.
+    function clearShown() {
         paused = false
         elapsed = 0
         levels = []
+    }
+
+    function begin() {
+        clearShown()
         const file = StandardPaths.writableLocation(StandardPaths.TempLocation)
                 + "/whatsappgo-voice-" + Date.now() + ".ogg"
         if (nativeRecorder) {
@@ -116,6 +123,7 @@ Item {
     }
 
     function stop() {
+        clearShown()
         if (nativeRecording)
             finishNative()
         else
@@ -126,6 +134,7 @@ Item {
         // Set this before stop(): a stop can synchronously emit the state change.
         sendWhenStopped = false
         waitingForPermission = false
+        clearShown()
         if (nativeRecording)
             finishNative()
         else
