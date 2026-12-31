@@ -958,6 +958,66 @@ ApplicationWindow {
         else
             next.push(value)
         selectedChatJids = next
+        // A phone leaves picking when the last chat is dropped, as the app does.
+        if (touchFirst && next.length === 0)
+            endChatSelection()
+    }
+
+    // The picked chats' own rows, for the phone bar's toggles.
+    readonly property var selectedChatRows: {
+        const rows = []
+        const lists = [backend.chats, backend.archivedChats]
+        for (let l = 0; l < lists.length; ++l)
+            for (let i = 0; i < lists[l].length; ++i)
+                if (selectedChatJids.indexOf(String(lists[l][i].jid || "")) >= 0)
+                    rows.push(lists[l][i])
+        return rows
+    }
+    readonly property bool selectedChatsAllPinned: selectedChatRows.length > 0 && selectedChatRows.every(chat => Boolean(chat.pinned))
+    readonly property bool selectedChatsAllMuted: selectedChatRows.length > 0
+        && selectedChatRows.every(chat => Number(chat.muted_until || 0) > Date.now())
+    readonly property bool selectedChatsAnyUnread: selectedChatRows.some(chat => Number(chat.unread_count || 0) > 0)
+    readonly property bool selectedChatsAllFavorite: selectedChatRows.length > 0 && selectedChatRows.every(chat => Boolean(chat.favorite))
+
+    function pinSelectedChats() {
+        const pin = !selectedChatsAllPinned
+        const chosen = selectedChatJids
+        for (let i = 0; i < chosen.length; ++i)
+            backend.setChatPinned(chosen[i], pin)
+        endChatSelection()
+    }
+
+    function muteSelectedChats() {
+        if (selectedChatsAllMuted) {
+            const chosen = selectedChatJids
+            for (let i = 0; i < chosen.length; ++i)
+                backend.setChatMuted(chosen[i], false)
+            endChatSelection()
+            return
+        }
+        muteDialog.bulkJids = selectedChatJids.slice()
+        muteDialog.open()
+    }
+
+    function favoriteSelectedChats() {
+        const favorite = !selectedChatsAllFavorite
+        const chosen = selectedChatJids
+        for (let i = 0; i < chosen.length; ++i)
+            backend.setChatFavorite(chosen[i], favorite)
+        endChatSelection()
+    }
+
+    function markSelectedChats() {
+        const read = selectedChatsAnyUnread
+        const chosen = selectedChatJids
+        for (let i = 0; i < chosen.length; ++i)
+            backend.setChatRead(chosen[i], read)
+        endChatSelection()
+    }
+
+    function selectAllChats() {
+        const all = (window.showArchived ? backend.archivedChats : backend.chats).map(chat => String(chat.jid || ""))
+        selectedChatJids = all.filter(jid => jid !== "")
     }
 
     function archiveSelectedChats() {
@@ -1772,7 +1832,8 @@ ApplicationWindow {
                             objectName: "chatSelectionCancelButton"
                             Layout.preferredWidth: 40
                             Layout.preferredHeight: 40
-                            iconSource: Qt.resolvedUrl("icons/close.svg")
+                            // A back arrow on a phone, as in WhatsApp's app.
+                            iconSource: Qt.resolvedUrl(window.touchFirst ? "icons/back.svg" : "icons/close.svg")
                             iconSize: 20
                             Accessible.name: qsTr("Cancel selection")
                             onClicked: window.endChatSelection()
@@ -1783,13 +1844,40 @@ ApplicationWindow {
                         Label {
                             objectName: "chatSelectionCountLabel"
                             Layout.fillWidth: true
-                            text: qsTr("%1 selected").arg(window.selectedChatJids.length)
+                            text: window.touchFirst ? String(window.selectedChatJids.length)
+                                : qsTr("%1 selected").arg(window.selectedChatJids.length)
                             color: Theme.text
                             font.pixelSize: 16
                             font.weight: Font.Medium
                         }
+                        // The app's bar: Pin, Delete, Mute, Archive, then a menu.
+                        Repeater {
+                            model: window.touchFirst ? [
+                                { name: "chatSelectionPinButton", icon: "icons/pin.svg",
+                                  label: window.selectedChatsAllPinned ? qsTr("Unpin chats") : qsTr("Pin chats") },
+                                { name: "chatSelectionDeleteButton", icon: "icons/delete.svg", label: qsTr("Delete chats") },
+                                { name: "chatSelectionMuteButton", icon: window.selectedChatsAllMuted ? "icons/volume.svg" : "icons/mute.svg",
+                                  label: window.selectedChatsAllMuted ? qsTr("Unmute chats") : qsTr("Mute chats") }
+                            ] : []
+                            ThemedToolButton {
+                                required property var modelData
+                                objectName: modelData.name
+                                Layout.preferredWidth: 40
+                                Layout.preferredHeight: 40
+                                iconSource: Qt.resolvedUrl(modelData.icon)
+                                iconSize: 20
+                                Accessible.name: modelData.label
+                                onClicked: {
+                                    if (modelData.name === "chatSelectionPinButton") window.pinSelectedChats()
+                                    else if (modelData.name === "chatSelectionDeleteButton") deleteChatsDialog.open()
+                                    else window.muteSelectedChats()
+                                }
+                                background: Rectangle { radius: 20; color: parent.down ? Theme.pressedRow : "transparent" }
+                            }
+                        }
                         ThemedToolButton {
                             objectName: "chatSelectionReadButton"
+                            visible: !window.touchFirst
                             Layout.preferredWidth: 40
                             Layout.preferredHeight: 40
                             enabled: window.selectedChatJids.length > 0
@@ -1813,6 +1901,39 @@ ApplicationWindow {
                             background: Rectangle { radius: 20; color: parent.hovered ? Theme.hoverRow : "transparent" }
                             ToolTip.visible: hovered
                             ToolTip.text: Accessible.name
+                        }
+                        ThemedToolButton {
+                            id: chatSelectionMenuButton
+                            objectName: "chatSelectionMenuButton"
+                            visible: window.touchFirst
+                            Layout.preferredWidth: 40
+                            Layout.preferredHeight: 40
+                            iconSource: Qt.resolvedUrl("icons/menu.svg")
+                            iconSize: 20
+                            Accessible.name: qsTr("More options")
+                            onClicked: chatSelectionMenu.toggleUnder(chatSelectionMenuButton)
+                            background: Rectangle { radius: 20; color: parent.down ? Theme.pressedRow : "transparent" }
+                        }
+                    }
+
+                    WhatsAppMenuPopup {
+                        id: chatSelectionMenu
+                        objectName: "chatSelectionMenu"
+                        parent: Overlay.overlay
+                        WhatsAppMenuItem {
+                            objectName: "chatSelectionMarkItem"
+                            text: window.selectedChatsAnyUnread ? qsTr("Mark as read") : qsTr("Mark as unread")
+                            onClicked: { chatSelectionMenu.close(); window.markSelectedChats() }
+                        }
+                        WhatsAppMenuItem {
+                            objectName: "chatSelectionAllItem"
+                            text: qsTr("Select all")
+                            onClicked: { chatSelectionMenu.close(); window.selectAllChats() }
+                        }
+                        WhatsAppMenuItem {
+                            objectName: "chatSelectionFavoriteItem"
+                            text: window.selectedChatsAllFavorite ? qsTr("Remove from Favorites") : qsTr("Add to Favorites")
+                            onClicked: { chatSelectionMenu.close(); window.favoriteSelectedChats() }
                         }
                     }
                 }
@@ -2176,6 +2297,11 @@ ApplicationWindow {
                             selected: window.chatSelectionActive
                                 && window.selectedChatJids.indexOf(String(modelData.jid || "")) >= 0
                             onSelectionToggled: jid => window.toggleChatSelection(jid)
+                            holdSelects: window.touchFirst
+                            onSelectionStarted: jid => {
+                                window.beginChatSelection()
+                                window.toggleChatSelection(jid)
+                            }
                             statusGroupIndex: window.statusGroupIndexForJid(modelData.jid)
                             statusItemCount: statusGroupIndex >= 0
                                 ? (backend.statusUpdates[statusGroupIndex].items || []).length : 0
@@ -5712,15 +5838,24 @@ ApplicationWindow {
     }
     WhatsAppDialog {
         id: muteDialog
-        chatScoped: true
+        // Chats picked in the list name themselves; otherwise it is the open chat.
+        property var bulkJids: []
+        chatScoped: bulkJids.length === 0
         objectName: "muteNotificationsDialog"
         title: qsTr("Mute message notifications")
         subtitle: qsTr("Other members will not see that you muted this chat. You will still be notified if you are mentioned.")
         acceptText: qsTr("OK")
         onOpened: muteEightHours.checked = true
+        onClosed: bulkJids = []
         // Zero is "Always" to the daemon.
-        onAccepted: backend.setChatMuted(confirmationChat, true,
-                                         muteEightHours.checked ? 8 * 60 * 60 : muteWeek.checked ? 7 * 24 * 60 * 60 : 0)
+        onAccepted: {
+            const seconds = muteEightHours.checked ? 8 * 60 * 60 : muteWeek.checked ? 7 * 24 * 60 * 60 : 0
+            const targets = bulkJids.length > 0 ? bulkJids : [confirmationChat]
+            for (let i = 0; i < targets.length; ++i)
+                backend.setChatMuted(targets[i], true, seconds)
+            if (bulkJids.length > 0)
+                window.endChatSelection()
+        }
         ColumnLayout {
             Layout.fillWidth: true
             spacing: 8
@@ -5747,6 +5882,21 @@ ApplicationWindow {
                 text: qsTr("Always")
                 ButtonGroup.group: muteGroup
             }
+        }
+    }
+    WhatsAppDialog {
+        id: deleteChatsDialog
+        objectName: "deleteChatsDialog"
+        readonly property int count: window.selectedChatJids.length
+        title: count === 1 ? qsTr("Delete this chat?") : qsTr("Delete %1 chats?").arg(count)
+        subtitle: qsTr("The conversation is removed from %1 and from your other devices. This cannot be undone.").arg(Theme.thisDevice)
+        acceptText: qsTr("Delete")
+        destructive: true
+        onAccepted: {
+            const chosen = window.selectedChatJids
+            for (let i = 0; i < chosen.length; ++i)
+                backend.deleteChat(chosen[i])
+            window.endChatSelection()
         }
     }
     WhatsAppDialog {

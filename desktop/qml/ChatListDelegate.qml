@@ -167,6 +167,10 @@ ItemDelegate {
     property bool selectionActive: false
     property bool selected: false
     signal selectionToggled(string jid)
+    // On a phone a hold picks the chat, as in WhatsApp's app, instead of
+    // opening the row's menu.
+    property bool holdSelects: false
+    signal selectionStarted(string jid)
 
     Keys.onPressed: event => {
         if (!root.selectionActive && (event.key === Qt.Key_Menu
@@ -230,12 +234,21 @@ ItemDelegate {
     }
     // Holding a row opens its menu: a touch screen has no right button and no
     // hover for the row's menu arrow. A row held this way is not opened.
-    onPressAndHold: root.openChatMenuAt(root, root.pressX, root.pressY)
+    onPressAndHold: {
+        const jid = String(modelData.jid || "")
+        if (!root.holdSelects)
+            root.openChatMenuAt(root, root.pressX, root.pressY)
+        else if (root.selectionActive)
+            root.selectionToggled(jid)
+        else
+            root.selectionStarted(jid)
+    }
 
     background: Rectangle {
         objectName: "chatRowBackground"
         radius: 12
-        color: root.down ? Theme.pressedRow : root.current ? Theme.selectedRow : root.hovered ? Theme.hoverRow : Theme.surface
+        color: root.holdSelects && root.selected ? Theme.touchSelection
+            : root.down ? Theme.pressedRow : root.current ? Theme.selectedRow : root.hovered ? Theme.hoverRow : Theme.surface
         Rectangle {
             visible: root.activeFocus
             anchors.fill: parent
@@ -293,6 +306,28 @@ ItemDelegate {
                     fallbackIdentity: root.fallbackIdentity
                     letterName: String(root.modelData.push_name || "")
                     source: Theme.fileUrl(root.modelData.avatar_path)
+                }
+                // A picked chat on a phone: a green tick on the picture.
+                Rectangle {
+                    objectName: "chatSelectedBadge"
+                    visible: root.holdSelects && root.selected
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    anchors.rightMargin: 2
+                    anchors.bottomMargin: 2
+                    width: 20
+                    height: 20
+                    radius: 10
+                    color: Theme.primary
+                    border.width: 2
+                    border.color: Theme.surface
+                    TintedIcon {
+                        anchors.centerIn: parent
+                        width: 12
+                        height: 12
+                        source: Qt.resolvedUrl("icons/check.svg")
+                        tint: Theme.primaryText
+                    }
                 }
             }
             HoverHandler { cursorShape: Qt.PointingHandCursor }
@@ -474,7 +509,7 @@ ItemDelegate {
 
                 Rectangle {
                     objectName: "chatSelectionMark"
-                    visible: root.selectionActive
+                    visible: root.selectionActive && !root.holdSelects
                     Layout.preferredWidth: visible ? 22 : 0
                     Layout.preferredHeight: 22
                     radius: 11

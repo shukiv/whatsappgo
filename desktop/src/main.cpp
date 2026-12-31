@@ -9882,6 +9882,78 @@ QtObject {
         require(!mainRoot->property("narrow").toBool() && sidebar->isVisible() && pane->isVisible()
                     && rail->isVisible() && !back->isVisible(),
                 QStringLiteral("a wide window does not show the list and the conversation side by side"));
+        // On a phone a hold on a chat picks it, as in WhatsApp's app: the bar
+        // counts the picks and offers Pin, Delete, Mute, Archive and a menu;
+        // a tap adds a chat, and dropping the last one ends the picking.
+        {
+            const bool wasTouch = mainRoot->property("touchFirst").toBool();
+            mainRoot->setProperty("touchFirst", true);
+            backend.closeChat();
+            settle(300);
+            QMetaObject::invokeMethod(chatList, "forceLayout");
+            const auto listRow = [&](int index) {
+                QQuickItem *row = nullptr;
+                QMetaObject::invokeMethod(chatList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, index));
+                return row;
+            };
+            std::function<QQuickItem *(QQuickItem *, const QString &)> findItem = [&](QQuickItem *at, const QString &name) -> QQuickItem * {
+                if (!at)
+                    return nullptr;
+                if (at->objectName() == name)
+                    return at;
+                for (auto *child : at->childItems())
+                    if (auto *found = findItem(child, name))
+                        return found;
+                return nullptr;
+            };
+            const auto bar = [&] {
+                QStringList shown;
+                for (const char *name : {"chatSelectionPinButton", "chatSelectionDeleteButton", "chatSelectionMuteButton",
+                                         "chatSelectionReadButton", "chatSelectionArchiveButton", "chatSelectionMenuButton"}) {
+                    auto *button = findItem(mainWindow->contentItem(), QLatin1String(name));
+                    if (button && button->isVisible())
+                        shown << QString::fromLatin1(name).mid(13).chopped(6);
+                }
+                auto *count = findItem(mainWindow->contentItem(), QStringLiteral("chatSelectionCountLabel"));
+                return QStringLiteral("%1 %2 %3").arg(mainRoot->property("chatSelectionActive").toBool())
+                    .arg(count ? count->property("text").toString() : QStringLiteral("-"), shown.join(QLatin1Char(',')));
+            };
+            auto *first = listRow(0);
+            auto *firstMenu = first ? first->findChild<QObject *>(QStringLiteral("chatContextMenu")) : nullptr;
+            if (first)
+                QMetaObject::invokeMethod(first, "pressAndHold");
+            settle(150);
+            const QString held = bar() + (firstMenu && firstMenu->property("visible").toBool() ? QStringLiteral(" menu") : QString())
+                + (selectedJid().isEmpty() ? QString() : QStringLiteral(" opened"));
+            auto *badge = first ? findItem(first, QStringLiteral("chatSelectedBadge")) : nullptr;
+            const bool ticked = badge && badge->isVisible();
+            if (auto *second = listRow(1))
+                QMetaObject::invokeMethod(second, "clicked");
+            settle(150);
+            const QString two = bar() + (selectedJid().isEmpty() ? QString() : QStringLiteral(" opened"));
+            auto *deleteChats = mainRoot->findChild<QObject *>(QStringLiteral("deleteChatsDialog"));
+            const QString deleteTitle = deleteChats ? deleteChats->property("title").toString() : QString();
+            QMetaObject::invokeMethod(mainRoot, "muteSelectedChats");
+            settle(200);
+            auto *mute = mainRoot->findChild<QObject *>(QStringLiteral("muteNotificationsDialog"));
+            const QString muteState = mute ? QStringLiteral("%1 %2 %3").arg(mute->property("visible").toBool())
+                .arg(mute->property("bulkJids").toList().size()).arg(mute->property("confirmationMatches").toBool()) : QStringLiteral("-");
+            if (mute)
+                QMetaObject::invokeMethod(mute, "reject");
+            settle(150);
+            for (int index : {1, 0})
+                if (auto *row = listRow(index))
+                    QMetaObject::invokeMethod(row, "clicked");
+            settle(150);
+            const QString dropped = bar() + (selectedJid().isEmpty() ? QString() : QStringLiteral(" opened"));
+            mainRoot->setProperty("touchFirst", wasTouch);
+            settle(150);
+            require(held == QStringLiteral("1 1 Pin,Delete,Mute,Archive,Menu") && ticked
+                        && two == QStringLiteral("1 2 Pin,Delete,Mute,Archive,Menu") && deleteTitle == QStringLiteral("Delete 2 chats?")
+                        && muteState == QStringLiteral("1 2 1") && dropped.startsWith(QStringLiteral("0 ")),
+                    QStringLiteral("picking chats on a phone: held \"%1\" ticked %2, two \"%3\", delete asks \"%4\", mute %5, all dropped \"%6\"")
+                        .arg(held).arg(ticked).arg(two, deleteTitle, muteState, dropped));
+        }
         // On a phone, as in WhatsApp's app, the oldest message of a chat
         // whose whole history is here has the encryption notice under its
         // date; no other row has it, and the desktop shows none.
