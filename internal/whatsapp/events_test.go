@@ -2063,11 +2063,11 @@ func TestAGroupNotificationCarriesItsWriterApart(t *testing.T) {
 		}
 	}
 	inGroup := receive(group, true, "group-1")
-	if inGroup.Body != "Carl: see you at eight" || inGroup.Sender != "Carl" || inGroup.Text != "see you at eight" || !inGroup.Group {
+	if inGroup.Body != "Carl: see you at eight" || inGroup.Sender != "Carl" || inGroup.SenderJID == "" || inGroup.Text != "see you at eight" || !inGroup.Group {
 		t.Fatalf("a group's notification: %#v", inGroup)
 	}
 	direct := receive(writer, false, "direct-1")
-	if direct.Body != "see you at eight" || direct.Sender != "" || direct.Text != "see you at eight" || direct.Group {
+	if direct.Body != "see you at eight" || direct.Sender != "" || direct.SenderJID != "" || direct.Text != "see you at eight" || direct.Group {
 		t.Fatalf("a one-to-one notification: %#v", direct)
 	}
 }

@@ -993,9 +993,9 @@ func (c *Client) handleMessage(evt *waEvents.Message) {
 				body = "New message"
 				text = body
 			}
-			sender := ""
+			sender, senderJID := "", ""
 			if evt.Info.IsGroup {
-				sender = msg.SenderName
+				sender, senderJID = msg.SenderName, msg.SenderJID
 			}
 			// handled tells the desktop client whether this daemon already put
 			// the message on screen. On Linux the freedesktop service does it
@@ -1027,7 +1027,7 @@ func (c *Client) handleMessage(evt *waEvents.Message) {
 					c.notificationFailed(notification)
 				}
 			}(notify.Message{ChatJID: msg.ChatJID, Title: notifyTitle, Body: body, IconPath: chatInfo.AvatarPath,
-				Silent: !preferences["sounds"] || !preferences[category+"_sound"], Sender: sender, Text: text, Group: evt.Info.IsGroup})
+				Silent: !preferences["sounds"] || !preferences[category+"_sound"], Sender: sender, SenderJID: senderJID, Text: text, Group: evt.Info.IsGroup})
 		}
 	}
 	if downloadable := downloadableFromMessage(evt.Message); downloadable != nil && !evt.IsViewOnce {

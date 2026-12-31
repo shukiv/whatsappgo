@@ -62,9 +62,16 @@ public final class Notifications
     private static final class Line
     {
         final String sender;
+        final String key;
         final String text;
         final long when;
-        Line(String sender, String text, long when) { this.sender = sender; this.text = text; this.when = when; }
+        Line(String sender, String key, String text, long when)
+        {
+            this.sender = sender;
+            this.key = key;
+            this.text = text;
+            this.when = when;
+        }
     }
     private static final Map<String, List<Line>> unread = new HashMap<>();
 
@@ -113,7 +120,7 @@ public final class Notifications
     // message beside its writer, the latest few kept, replaced as more come.
     // Called from the daemon's thread.
     public static void post(Context context, String chatJid, String title, String body, String iconPath,
-                            boolean silent, String sender, String text, boolean group)
+                            boolean silent, String sender, String senderJid, String text, boolean group)
     {
         if (appVisible || chatJid == null || chatJid.isEmpty())
             return;
@@ -126,8 +133,11 @@ public final class Notifications
         PendingIntent pending = PendingIntent.getActivity(app, chatJid.hashCode(), open,
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         long now = System.currentTimeMillis();
-        String said = text == null || text.isEmpty() ? body : text;
-        String writer = group && sender != null && !sender.isEmpty() ? sender : title;
+        // Bounded, so seven of them stay well under Binder's limit.
+        String said = clip(text == null || text.isEmpty() ? body : text, 1024);
+        String writer = clip(group && sender != null && !sender.isEmpty() ? sender : title, 128);
+        // Two writers may share a name; their addresses tell them apart.
+        String key = group && senderJid != null && !senderJid.isEmpty() ? senderJid : chatJid;
         List<Line> lines;
         int waiting = 0;
         synchronized (unread) {
@@ -136,7 +146,7 @@ public final class Notifications
                 kept = new ArrayList<>();
                 unread.put(chatJid, kept);
             }
-            kept.add(new Line(writer, said, now));
+            kept.add(new Line(writer, key, said, now));
             while (kept.size() > KEPT)
                 kept.remove(0);
             lines = new ArrayList<>(kept);
@@ -151,7 +161,7 @@ public final class Notifications
             .setConversationTitle(group ? title : null)
             .setGroupConversation(group);
         for (Line line : lines) {
-            Person.Builder writerBuilder = new Person.Builder().setName(line.sender).setKey(group ? line.sender : chatJid);
+            Person.Builder writerBuilder = new Person.Builder().setName(line.sender).setKey(line.key);
             // A one-to-one chat's picture is its writer's.
             if (!group && pictureIcon != null)
                 writerBuilder.setIcon(pictureIcon);
@@ -190,6 +200,17 @@ public final class Notifications
             .setAutoCancel(true)
             .build();
         manager.notify(SUMMARY_TAG, 1, summary);
+    }
+
+    // At most max characters, not splitting a character in two.
+    private static String clip(String text, int max)
+    {
+        if (text == null)
+            return "";
+        if (text.length() <= max)
+            return text;
+        int end = Character.isHighSurrogate(text.charAt(max - 1)) ? max - 1 : max;
+        return text.substring(0, end) + "\u2026";
     }
 
     // A chat's picture, its middle square at most PICTURE pixels across;

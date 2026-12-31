@@ -290,18 +290,19 @@ extern "C" void WhatsAppGoSetNotificationHandler(void *handler);
 // Its parameters match whatsappgo_notify_fn in cmd/whatsappd/android.go,
 // which calls it through a bare pointer: change both together.
 static void postAndroidNotification(const char *chat, const char *title, const char *body, const char *icon,
-                                    int silent, const char *sender, const char *text, int group)
+                                    int silent, const char *sender, const char *senderJid, const char *text, int group)
 {
     const QJniObject context = QNativeInterface::QAndroidApplication::context();
     QJniObject::callStaticMethod<void>(
         "org/whatsappgo/app/Notifications", "post",
         "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Z"
-        "Ljava/lang/String;Ljava/lang/String;Z)V",
+        "Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Z)V",
         context.object(), QJniObject::fromString(QString::fromUtf8(chat)).object<jstring>(),
         QJniObject::fromString(QString::fromUtf8(title)).object<jstring>(),
         QJniObject::fromString(QString::fromUtf8(body)).object<jstring>(),
         QJniObject::fromString(QString::fromUtf8(icon)).object<jstring>(), jboolean(silent != 0),
         QJniObject::fromString(QString::fromUtf8(sender)).object<jstring>(),
+        QJniObject::fromString(QString::fromUtf8(senderJid)).object<jstring>(),
         QJniObject::fromString(QString::fromUtf8(text)).object<jstring>(), jboolean(group != 0));
 }
 

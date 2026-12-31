@@ -13,10 +13,12 @@ type Message struct {
 	Silent   bool
 	// For Android's conversation notification, which names the writer
 	// beside each message: who wrote it in a group (empty in a one-to-one
-	// chat), the message without that name, and whether the chat is a group.
-	Sender string
-	Text   string
-	Group  bool
+	// chat) and their address, which tells two writers of one name apart,
+	// the message without the name, and whether the chat is a group.
+	Sender    string
+	SenderJID string
+	Text      string
+	Group     bool
 }
 
 type Notifier interface {
