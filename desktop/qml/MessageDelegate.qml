@@ -1063,7 +1063,8 @@ Item {
                     width: 4
                     radius: 2
                     color: replySender.groupQuote ? replySender.writerColour
-                        : !root.modelData.reply_from_me && replySender.directChat ? Theme.replyOtherBar : Theme.primary
+                        : root.modelData.reply_from_me ? Theme.replyOwnBar
+                        : replySender.directChat ? Theme.replyOtherBar : Theme.primary
                 }
                 Column {
                     id: replyPreviewColumn
@@ -1141,7 +1142,7 @@ Item {
                             text: root.modelData.reply_view_once ? qsTr("View once message")
                                 : Theme.emojiRichText(Theme.quotedExcerpt(
                                     root.modelData.reply_preview || qsTr("Replied message")))
-                            color: root.modelData.from_me ? Theme.replyTextOutgoing : Theme.textMuted
+                            color: root.modelData.from_me ? Theme.replyTextOutgoing : Theme.replyTextIncoming
                             font.pixelSize: 12
                             elide: Text.ElideRight
                             // The text is already cut to an excerpt: RichText

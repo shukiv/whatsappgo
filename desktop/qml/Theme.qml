@@ -126,13 +126,19 @@ QtObject {
     readonly property color replyBackground: dark ? "#111B21" : "#F0EFED"
     // The quoted message inside a bubble. WhatsApp's Android app, dark, gives
     // each kind of bubble its own, measured off a phone; Web uses one.
-    readonly property color replyBackgroundIncoming: androidDark ? "#1D2429" : replyBackground
-    readonly property color replyBackgroundOutgoing: androidDark ? "#134333" : replyBackground
-    readonly property color replyTextOutgoing: androidDark ? "#A1B4AD" : textMuted
-    readonly property color replyOwnName: androidDark ? "#A6E5C0" : primary
+    // Quotes in the light theme, measured off WhatsApp Web and WhatsApp's
+    // Android app: "You" in Web's orange-red, the other person of a one-to-one
+    // chat in Web's blue; the app's own dark green and indigo.
+    readonly property bool androidLight: androidPalette && !dark
+    readonly property color replyBackgroundIncoming: androidDark ? "#1D2429" : dark ? replyBackground : "#F6F5F4"
+    readonly property color replyBackgroundOutgoing: androidDark ? "#134333" : androidLight ? "#D6F3CF" : replyBackground
+    readonly property color replyTextIncoming: androidLight ? "#5B6368" : dark ? textMuted : "#626262"
+    readonly property color replyTextOutgoing: androidDark ? "#A1B4AD" : androidLight ? "#4D5C56" : textMuted
+    readonly property color replyOwnName: androidDark ? "#A6E5C0" : androidLight ? "#144634" : dark ? primary : "#C4532D"
+    readonly property color replyOwnBar: androidPalette || dark ? primary : "#C4532D"
     // The other person quoted in a one-to-one chat: purple on Android, dark.
-    readonly property color replyOtherName: androidDark ? "#DBD3FF" : primary
-    readonly property color replyOtherBar: androidDark ? "#A791FF" : primary
+    readonly property color replyOtherName: androidDark ? "#DBD3FF" : androidLight ? "#28285A" : dark ? primary : "#027EB5"
+    readonly property color replyOtherBar: androidDark ? "#A791FF" : androidLight ? "#5E47DE" : dark ? primary : "#027EB5"
     // WhatsApp Web's `--icon-ack`, measured from the live client. It carries the
     // same value in both themes, which is why this one is not a light/dark pair.
     readonly property color readReceipt: "#007BFC"

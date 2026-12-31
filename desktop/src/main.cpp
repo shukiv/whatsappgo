@@ -2229,30 +2229,44 @@ ApplicationWindow {
                 const auto colours = [&] {
                     QStringList found;
                     for (const char *name : {"chatBackground", "surface", "incomingBubble", "composer", "outgoingBubble", "primary",
-                                             "daySeparator", "textMuted", "replyBackgroundIncoming", "replyBackgroundOutgoing",
-                                             "replyTextOutgoing", "replyOwnName", "replyOtherName", "replyOtherBar",
-                                             "unreadSeparator", "unreadSeparatorText"})
+                                             "daySeparator", "textMuted", "unreadSeparator", "unreadSeparatorText"})
+                        found << theme->property(name).value<QColor>().name();
+                    return found.join(QLatin1Char(' '));
+                };
+                // Quotes: box in and out, quoted words in and out, "You" name
+                // and bar, the other person's name and bar.
+                const auto quotes = [&] {
+                    QStringList found;
+                    for (const char *name : {"replyBackgroundIncoming", "replyBackgroundOutgoing", "replyTextIncoming", "replyTextOutgoing",
+                                             "replyOwnName", "replyOwnBar", "replyOtherName", "replyOtherBar"})
                         found << theme->property(name).value<QColor>().name();
                     return found.join(QLatin1Char(' '));
                 };
                 theme->setProperty("preferredMode", QStringLiteral("dark"));
                 theme->setProperty("androidPalette", true);
                 const QString androidDark = colours();
+                const QString androidDarkQuotes = quotes();
                 theme->setProperty("androidPalette", false);
                 const QString webDark = colours();
+                const QString webDarkQuotes = quotes();
                 theme->setProperty("preferredMode", QStringLiteral("light"));
                 theme->setProperty("androidPalette", true);
                 const QString androidLight = colours();
+                const QString androidLightQuotes = quotes();
                 theme->setProperty("androidPalette", false);
                 const QString webLight = colours();
+                const QString webLightQuotes = quotes();
                 theme->setProperty("preferredMode", previousMode);
-                if (androidDark != QStringLiteral("#0a1014 #0a1014 #20272b #20272b #144d37 #21c063 "
-                                                  "#12181c #8d9599 #1d2429 #134333 #a1b4ad #a6e5c0 #dbd3ff #a791ff #12181c #f7f8fa")
-                        || webDark != QStringLiteral("#0b141a #111b21 #202c33 #202c33 #005c4b #00a884 "
-                                                     "#202c33 #8696a0 #111b21 #111b21 #8696a0 #00a884 #00a884 #00a884 #202c33 #e9edef")
-                        || androidLight != webLight) {
+                if (androidDark != QStringLiteral("#0a1014 #0a1014 #20272b #20272b #144d37 #21c063 #12181c #8d9599 #12181c #f7f8fa")
+                        || webDark != QStringLiteral("#0b141a #111b21 #202c33 #202c33 #005c4b #00a884 #202c33 #8696a0 #202c33 #e9edef")
+                        || androidLight != webLight
+                        || androidDarkQuotes != QStringLiteral("#1d2429 #134333 #8d9599 #a1b4ad #a6e5c0 #21c063 #dbd3ff #a791ff")
+                        || webDarkQuotes != QStringLiteral("#111b21 #111b21 #8696a0 #8696a0 #00a884 #00a884 #00a884 #00a884")
+                        || androidLightQuotes != QStringLiteral("#f6f5f4 #d6f3cf #5b6368 #4d5c56 #144634 #1daa61 #28285a #5e47de")
+                        || webLightQuotes != QStringLiteral("#f6f5f4 #f0efed #626262 #54545a #c4532d #c4532d #027eb5 #027eb5")) {
                     qWarning() << "palettes: Android dark" << androidDark << "Web dark" << webDark
-                               << "Android light" << androidLight << "Web light" << webLight;
+                               << "Android light" << androidLight << "Web light" << webLight
+                               << "quotes" << androidDarkQuotes << "|" << webDarkQuotes << "|" << androidLightQuotes << "|" << webLightQuotes;
                     return WHATSAPPGO_TEST_FAILURE();
                 }
             }
