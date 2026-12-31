@@ -2184,6 +2184,35 @@ ApplicationWindow {
             auto *theme = engine.singletonInstance<QObject *>(QStringLiteral("org.whatsappgo"), QStringLiteral("Theme"));
             if (!theme)
                 return WHATSAPPGO_TEST_FAILURE();
+            // Android's dark theme is its own, measured off a phone; the
+            // desktop keeps Web's, and the light theme is unchanged.
+            {
+                const QString previousMode = theme->property("preferredMode").toString();
+                const auto colours = [&] {
+                    QStringList found;
+                    for (const char *name : {"chatBackground", "surface", "incomingBubble", "composer", "outgoingBubble", "primary"})
+                        found << theme->property(name).value<QColor>().name();
+                    return found.join(QLatin1Char(' '));
+                };
+                theme->setProperty("preferredMode", QStringLiteral("dark"));
+                theme->setProperty("androidPalette", true);
+                const QString androidDark = colours();
+                theme->setProperty("androidPalette", false);
+                const QString webDark = colours();
+                theme->setProperty("preferredMode", QStringLiteral("light"));
+                theme->setProperty("androidPalette", true);
+                const QString androidLight = colours();
+                theme->setProperty("androidPalette", false);
+                const QString webLight = colours();
+                theme->setProperty("preferredMode", previousMode);
+                if (androidDark != QStringLiteral("#0a1014 #0a1014 #20272b #20272b #144d37 #21c063")
+                        || webDark != QStringLiteral("#0b141a #111b21 #202c33 #202c33 #005c4b #00a884")
+                        || androidLight != webLight) {
+                    qWarning() << "palettes: Android dark" << androidDark << "Web dark" << webDark
+                               << "Android light" << androidLight << "Web light" << webLight;
+                    return WHATSAPPGO_TEST_FAILURE();
+                }
+            }
             theme->setProperty("touchLinks", true);
             const auto rich = [&](const QString &text) {
                 QVariant answer;

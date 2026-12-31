@@ -42,25 +42,31 @@ QtObject {
     readonly property string mode: requestedMode || preferredMode
     readonly property bool dark: mode === "dark" || (mode === "system" && Application.styleHints.colorScheme === Qt.Dark)
 
+    // WhatsApp's Android app is darker than Web in the dark theme, and its
+    // green brighter; these are its values, measured off a phone. Not
+    // read-only so a test can be a phone.
+    property bool androidPalette: Qt.platform.os === "android"
+    readonly property bool androidDark: dark && androidPalette
+
     readonly property color brand: "#25D366"
     // The light tokens follow the current WhatsApp Web surfaces rather than
     // the older blue-grey/teal palette. Dark mode retains the familiar
     // high-contrast linked-device palette until it is measured independently.
-    readonly property color primary: dark ? "#00A884" : "#1DAA61"
+    readonly property color primary: androidDark ? "#21C063" : dark ? "#00A884" : "#1DAA61"
     readonly property color primaryText: "#FFFFFF"
     readonly property color primaryContainer: dark ? "#005C4B" : "#D9FDD3"
     // QML reserves onXxx names for signal handlers.
     readonly property color primaryContainerText: dark ? "#E9EDEF" : "#0A0A0A"
-    readonly property color navigation: dark ? "#111B21" : "#F7F5F3"
+    readonly property color navigation: androidDark ? "#0A1014" : dark ? "#111B21" : "#F7F5F3"
     readonly property color navigationSelected: dark ? "#2A3942" : "#E4E2DF"
     readonly property color navigationHover: dark ? "#26343C" : "#ECEAE7"
     readonly property color navigationPressed: dark ? "#31414A" : "#DCDAD7"
-    readonly property color surface: dark ? "#111B21" : "#FFFFFF"
-    readonly property color surfaceRaised: dark ? "#202C33" : "#FFFFFF"
+    readonly property color surface: androidDark ? "#0A1014" : dark ? "#111B21" : "#FFFFFF"
+    readonly property color surfaceRaised: androidDark ? "#20272B" : dark ? "#202C33" : "#FFFFFF"
     readonly property color surfaceMuted: dark ? "#2A3942" : "#F6F5F4"
-    readonly property color chatBackground: dark ? "#0B141A" : "#F5F1EB"
-    readonly property color emptyBackground: dark ? "#0B141A" : "#F7F5F3"
-    readonly property color composer: dark ? "#202C33" : "#FFFFFF"
+    readonly property color chatBackground: androidDark ? "#0A1014" : dark ? "#0B141A" : "#F5F1EB"
+    readonly property color emptyBackground: androidDark ? "#0A1014" : dark ? "#0B141A" : "#F7F5F3"
+    readonly property color composer: androidDark ? "#20272B" : dark ? "#202C33" : "#FFFFFF"
     readonly property color input: dark ? "#2A3942" : "#FFFFFF"
     readonly property color text: dark ? "#E9EDEF" : "#0A0A0A"
     readonly property color textMuted: dark ? "#8696A0" : "#54545A"
@@ -113,8 +119,8 @@ QtObject {
         const colors = dark ? senderColorsDark : senderColorsLight
         return colors[hash % colors.length]
     }
-    readonly property color incomingBubble: dark ? "#202C33" : "#FFFFFF"
-    readonly property color outgoingBubble: dark ? "#005C4B" : "#D9FDD3"
+    readonly property color incomingBubble: androidDark ? "#20272B" : dark ? "#202C33" : "#FFFFFF"
+    readonly property color outgoingBubble: androidDark ? "#144D37" : dark ? "#005C4B" : "#D9FDD3"
     readonly property color bubbleBorder: dark ? "#00000000" : "#14000000"
     readonly property color replyBackground: dark ? "#111B21" : "#F0EFED"
     // WhatsApp Web's `--icon-ack`, measured from the live client. It carries the
