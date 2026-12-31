@@ -7023,19 +7023,23 @@ QtObject {
                 require(addedOne, QStringLiteral("one tap on another message did not add it (count %1, reply %2, menu %3, delete %4)")
                                       .arg(count->property("text").toString()).arg(shown("messageSelectionReplyButton"))
                                       .arg(shown("messageSelectionMenuButton")).arg(shown("messageSelectionPhoneDeleteButton")));
-                // The list still scrolls under a selection.
+                // The list still scrolls under a selection. The view shows the
+                // oldest messages here, so the drag goes towards newer ones:
+                // the other way has only a few pixels left before the bound.
                 const qreal before = messageList->property("contentY").toReal();
                 const QPoint from = centre(theirs);
                 Thumb(applicationWindow, thumb).press(0, from, applicationWindow).commit();
                 for (int step = 1; step <= 10; ++step) {
-                    Thumb(applicationWindow, thumb).move(0, from + QPoint(0, 20 * step), applicationWindow).commit();
+                    Thumb(applicationWindow, thumb).move(0, from - QPoint(0, 20 * step), applicationWindow).commit();
                     pump(20);
                 }
-                Thumb(applicationWindow, thumb).release(0, from + QPoint(0, 200), applicationWindow).commit();
+                Thumb(applicationWindow, thumb).release(0, from - QPoint(0, 200), applicationWindow).commit();
                 pump(400);
-                const qreal scrolled = before - messageList->property("contentY").toReal();
+                const qreal scrolled = messageList->property("contentY").toReal() - before;
                 require(scrolled > 60 && count->property("text").toString() == QStringLiteral("2"),
                         QStringLiteral("a drag over a selection scrolled %1 and left %2 selected").arg(scrolled).arg(count->property("text").toString()));
+                // The fling would carry on under the next taps.
+                QMetaObject::invokeMethod(messageList, "cancelFlick");
                 QMetaObject::invokeMethod(messageList, "positionViewAtEnd");
                 QMetaObject::invokeMethod(messageList, "forceLayout");
                 settle();
@@ -7182,6 +7186,56 @@ QtObject {
                 require(bubble && qFuzzyCompare(edge, 14.0) && widest >= row->width() * 0.79,
                         QStringLiteral("a phone's bubble sits %1 from the edge and may be %2 of %3 wide")
                             .arg(edge).arg(widest).arg(row ? row->width() : 0));
+            }
+            // WhatsApp's app keeps one writer's run tight, about 3 apart, and
+            // leaves about 12 before the next writer's run.
+            {
+                // Two in a row from the other side make a run at the bottom.
+                const qint64 now = QDateTime::currentMSecsSinceEpoch();
+                for (int index = 0; index < 2; ++index)
+                    messages->upsert(QVariantMap{
+                        {QStringLiteral("id"), QStringLiteral("scroll-run-%1").arg(index)},
+                        {QStringLiteral("kind"), QStringLiteral("text")},
+                        {QStringLiteral("body"), QStringLiteral("Same writer")},
+                        {QStringLiteral("from_me"), false},
+                        {QStringLiteral("timestamp"), now + index * 1000},
+                        {QStringLiteral("status"), QStringLiteral("read")},
+                    });
+                // The list grows upwards, so its beginning is the newest row.
+                QMetaObject::invokeMethod(messageList, "positionViewAtBeginning");
+                QMetaObject::invokeMethod(messageList, "forceLayout");
+                settle();
+                qreal widestInRun = -1;
+                qreal narrowestNewRun = -1;
+                QQuickItem *above = nullptr;
+                const auto plainRow = [](QQuickItem *row) {
+                    auto *badge = row ? row->findChild<QQuickItem *>(QStringLiteral("messageReactionBadge")) : nullptr;
+                    return row && row->property("modelData").toMap().value(QStringLiteral("kind")).toString() != QStringLiteral("system")
+                        && !(badge && badge->isVisible());
+                };
+                // The list grows upwards: the row above has the next index.
+                for (int index = messageList->property("count").toInt() - 1; index >= 0; --index) {
+                    auto *row = rowAt(index);
+                    const auto data = row ? row->property("modelData").toMap() : QVariantMap();
+                    if (plainRow(row) && plainRow(above) && !data.value(QStringLiteral("starts_day")).toBool()
+                        && row->property("unreadCount").toInt() == 0) {
+                        auto *bubble = row->findChild<QQuickItem *>(QStringLiteral("messageBubble"));
+                        auto *aboveBubble = above->findChild<QQuickItem *>(QStringLiteral("messageBubble"));
+                        const qreal gap = bubble->mapToScene(QPointF(0, 0)).y()
+                            - aboveBubble->mapToScene(QPointF(0, aboveBubble->height())).y();
+                        if (data.value(QStringLiteral("continues_run")).toBool())
+                            widestInRun = std::max(widestInRun, gap);
+                        else
+                            narrowestNewRun = narrowestNewRun < 0 ? gap : std::min(narrowestNewRun, gap);
+                    }
+                    above = row;
+                }
+                messages->remove(QStringLiteral("scroll-run-1"));
+                messages->remove(QStringLiteral("scroll-run-0"));
+                settle();
+                require(widestInRun >= 0 && widestInRun <= 4 && narrowestNewRun >= 10,
+                        QStringLiteral("a phone leaves up to %1 inside a run and at least %2 before a new one")
+                            .arg(widestInRun).arg(narrowestNewRun));
             }
             // WhatsApp's app: a small button with a double chevron, and a tap
             // only scrolls; it does not open the keyboard.

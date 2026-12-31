@@ -629,10 +629,13 @@ Item {
     readonly property real daySeparatorHeight: startsDay ? 42 : 0
     readonly property int unreadCount: actionsEnabled ? Number(modelData.unread_separator_count || 0) : 0
     readonly property real unreadSeparatorHeight: unreadCount > 0 ? 52 : 0
+    // WhatsApp's app keeps one writer's run about 3 apart and leaves about 12
+    // before the next writer's run.
+    readonly property real runGap: touchFirst && !continuesRun ? 9 : 0
 
     width: ListView.view ? ListView.view.width : 640
-    implicitHeight: root.daySeparatorHeight + root.unreadSeparatorHeight
-        + bubble.implicitHeight + (reactionsFlow.visible ? 24 : 4)
+    implicitHeight: root.daySeparatorHeight + root.unreadSeparatorHeight + root.runGap
+        + bubble.implicitHeight + (reactionsFlow.visible ? 24 : touchFirst ? 2 : 4)
 
     Rectangle {
         id: daySeparator
@@ -747,7 +750,7 @@ Item {
         // anchors are set for an instant. That stretches the bubble across the
         // conversation and discards its width binding for good.
         x: root.modelData.from_me ? Math.max(0, root.width - width - root.sideMargin) : root.sideMargin
-        y: root.daySeparatorHeight + root.unreadSeparatorHeight
+        y: root.daySeparatorHeight + root.unreadSeparatorHeight + root.runGap
         color: root.stickerKind
             ? "transparent"
             : (root.modelData.from_me ? Theme.outgoingBubble : Theme.incomingBubble)
