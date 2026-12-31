@@ -235,6 +235,10 @@ ApplicationWindow {
     property string chatFilter: "all"
     onChatFilterChanged: backend.setChatListFilter(chatFilter)
     property bool newChatOpen: false
+    // The phone's Starred page, and the chat a tap on it opened: Back from
+    // that chat comes back to the page, as in WhatsApp's app.
+    property bool starredOpen: false
+    property string starredReturnChat: ""
     property bool showArchived: false
     property bool infoDrawerOpen: false
     // WhatsApp Web searches inside the open conversation from a panel beside
@@ -975,6 +979,18 @@ ApplicationWindow {
         newChatOpen = true
     }
 
+    // A phone gets WhatsApp's Starred page; the desktop keeps its dialog.
+    function openStarred(jid) {
+        if (!touchFirst) {
+            starredMessagesDialog.openForChat(jid)
+            return
+        }
+        starredPage.chatJid = String(jid || "")
+        starredReturnChat = ""
+        backend.loadStarredMessages(starredPage.chatJid)
+        starredOpen = true
+    }
+
     function openContactInfo() {
         if (!backend.selectedChat.jid)
             return
@@ -1356,6 +1372,8 @@ ApplicationWindow {
             window.currentAnimationId = ""
             starredMessagesDialog.close()
             starredMessagesDialog.chatJid = ""
+            window.starredOpen = false
+            window.starredReturnChat = ""
         }
         function onErrorOccurred(message) {
             window.transientError = message
@@ -1887,7 +1905,7 @@ ApplicationWindow {
                                     objectName: "starredMessagesMenuItem"
                                     text: qsTr("Starred messages")
                                     iconSource: Qt.resolvedUrl("icons/star.svg")
-                                    onClicked: { sidebarMenu.close(); starredMessagesDialog.openForChat("") }
+                                    onClicked: { sidebarMenu.close(); window.openStarred("") }
                                 }
                                 WhatsAppMenuItem {
                                     objectName: "selectChatsMenuItem"
@@ -4088,7 +4106,7 @@ ApplicationWindow {
                 onCopyRequested: value => backend.copyText(value)
                 onGroupActionRequested: (action, member) => {
                     if (action === "retry") backend.refreshGroupInfo()
-                    else if (action === "starred") starredMessagesDialog.openForChat(backend.selectedChat.jid)
+                    else if (action === "starred") window.openStarred(backend.selectedChat.jid)
                     else if (action === "disappearing") disappearingDialog.open()
                     else if (action === "favorite") backend.setChatFavorite(backend.selectedChat.jid, !backend.selectedChat.favorite)
                     else if (action === "archive") backend.setChatArchived(backend.selectedChat.jid, !backend.selectedChat.archived)
@@ -4116,7 +4134,7 @@ ApplicationWindow {
                 onFavoriteChanged: favorite => backend.setChatFavorite(backend.selectedChat.jid, favorite)
                 onBlockChanged: blocked => backend.setContactBlocked(backend.selectedChat.jid, blocked)
                 onDisappearingRequested: disappearingDialog.open()
-                onStarredRequested: starredMessagesDialog.openForChat(backend.selectedChat.jid)
+                onStarredRequested: window.openStarred(backend.selectedChat.jid)
                 onExportRequested: exportChatDialog.open()
                 onClearRequested: conversationClearDialog.open()
                 onDeleteRequested: conversationDeleteDialog.open()
@@ -4407,6 +4425,36 @@ ApplicationWindow {
         }
     }
 
+    StarredPage {
+        id: starredPage
+        objectName: "starredPage"
+        anchors.fill: parent
+        z: 50
+        visible: window.starredOpen && backend.loggedIn
+        messages: backend.starredMessages
+        loading: backend.starredMessagesLoading
+        errorText: backend.starredMessagesError
+        chats: backend.chats
+        ownAvatar: String(backend.ownProfile.avatar_path || "")
+        onBackRequested: window.starredOpen = false
+        onRetryRequested: backend.loadStarredMessages(chatJid)
+        onUnstarAllRequested: unstarAllDialog.open()
+        onMessageActivated: item => window.afterKeyboard(() => {
+            window.starredOpen = false
+            window.infoDrawerOpen = false
+            window.starredReturnChat = String(item.chat_jid || "")
+            window.jumpToMessageInChat(item.chat_jid, item.chat_title || item.chat_jid, item.id)
+        })
+    }
+    WhatsAppDialog {
+        id: unstarAllDialog
+        objectName: "unstarAllDialog"
+        title: qsTr("Unstar all messages?")
+        acceptText: qsTr("Unstar all")
+        destructive: true
+        onAccepted: backend.unstarLoadedStarred()
+    }
+
     Loader {
         id: statusViewerLoader
         anchors.fill: parent
@@ -4622,6 +4670,11 @@ ApplicationWindow {
             else Playback.stop()
             return true
         }
+        if (window.starredOpen) {
+            if (starredPage.searchActive) starredPage.endSearch()
+            else window.starredOpen = false
+            return true
+        }
         if (window.activeSection === "profile") { settingsPane.goBack(); return true }
         if (window.activeSection === "media") {
             if (mediaLibraryPane.selectionActive) { mediaLibraryPane.endSelection(); return true }
@@ -4642,7 +4695,16 @@ ApplicationWindow {
             if (window.chatSearchOpen) { window.chatSearchOpen = false; return true }
             if (window.messageSelectionActive) { window.endMessageSelection(); return true }
             if (window.composerEditId !== "") { window.endComposerEdit(); return true }
-            if (window.narrowConversation) { backend.closeChat(); return true }
+            if (window.narrowConversation) {
+                // A chat opened from the Starred page goes back to it. The page
+                // for every chat sits over the list; one chat's, over that chat.
+                const toStarred = window.starredReturnChat !== ""
+                    && window.starredReturnChat === String(backend.selectedChat.jid || "")
+                window.starredReturnChat = ""
+                if (!toStarred || starredPage.chatJid === "") backend.closeChat()
+                if (toStarred) window.starredOpen = true
+                return true
+            }
             if (window.chatSelectionActive) { window.endChatSelection(); return true }
             if (window.newChatOpen) { window.newChatOpen = false; return true }
             if (window.phoneSearch) { window.leavePhoneSearch(); return true }

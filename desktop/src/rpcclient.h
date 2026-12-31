@@ -387,6 +387,9 @@ public:
     // chat header does; the sidebar keeps its own results elsewhere.
     Q_INVOKABLE void searchMessages(const QString &query);
     Q_INVOKABLE void loadStarredMessages(const QString &chatJid = {});
+    // Unstars every message on the loaded starred list (up to 100; the list
+    // reloads after and shows any left).
+    Q_INVOKABLE void unstarLoadedStarred();
     Q_INVOKABLE void openFile(const QString &path);
     Q_INVOKABLE bool openExternally(const QString &url);
     Q_INVOKABLE void downloadMedia(const QString &messageId);

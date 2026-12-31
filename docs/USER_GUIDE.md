@@ -265,6 +265,10 @@ controls in this drawer are not yet implemented.
 
 **Starred messages** in Contact info shows stars from that conversation only.
 The main menu's **Starred messages** shows stars across the current account.
+On a phone, starred messages open as a page of their own, as in WhatsApp's app:
+each row says who wrote to whom ("You ▸ Ana") above the message. Tapping one
+opens its chat at that message, and Back returns to the page. The ⋮ menu has
+**Unstar all**, which asks first.
 
 Muting a chat, from its menu or from Contact info, asks for how long: 8 hours,
 1 week or Always. Unmuting takes one tap. Mute and archive changes are

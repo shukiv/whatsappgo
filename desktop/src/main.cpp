@@ -1161,6 +1161,8 @@ int main(int argc, char *argv[])
     int messageDeletes = 0;
     int messageDeletesForMe = 0;
     int messageEdits = 0;
+    // How many message.star requests to unstar the search run's stub received.
+    int starredUnstars = 0;
     qint64 aliceMutedUntil = 0;
     if (searchResultsTest || composerDraftTest || messageScrollTest || bugReportTest
             || channelPostsTest || channelRowTest || archivedListTest || videoDownloadTest || narrowLayoutTest
@@ -1175,9 +1177,9 @@ int main(int argc, char *argv[])
                                         .arg(stubPath, stubDaemon.errorString());
             return WHATSAPPGO_TEST_FAILURE();
         }
-        QObject::connect(&stubDaemon, &QLocalServer::newConnection, &app, [&stubDaemon, composerDraftTest, messageScrollTest, channelPostsTest, channelRowTest, archivedListTest, narrowLayoutTest, fixtureChannel, ownedChannel, &channelPostRequests, &rejectedDraftSends, &lastChannelPost, &channelMessageSends, &channelTypingReports, &lastChatMute, &chatMuteRequests, &aliceMutedUntil, &messageDeletes, &messageDeletesForMe, &messageEdits] {
+        QObject::connect(&stubDaemon, &QLocalServer::newConnection, &app, [&stubDaemon, composerDraftTest, messageScrollTest, channelPostsTest, channelRowTest, archivedListTest, narrowLayoutTest, fixtureChannel, ownedChannel, &channelPostRequests, &rejectedDraftSends, &lastChannelPost, &channelMessageSends, &channelTypingReports, &lastChatMute, &chatMuteRequests, &aliceMutedUntil, &messageDeletes, &messageDeletesForMe, &messageEdits, searchResultsTest, &starredUnstars] {
             auto *socket = stubDaemon.nextPendingConnection();
-            QObject::connect(socket, &QLocalSocket::readyRead, socket, [socket, composerDraftTest, messageScrollTest, channelPostsTest, channelRowTest, archivedListTest, narrowLayoutTest, fixtureChannel, ownedChannel, &channelPostRequests, &rejectedDraftSends, &lastChannelPost, &channelMessageSends, &channelTypingReports, &lastChatMute, &chatMuteRequests, &aliceMutedUntil, &messageDeletes, &messageDeletesForMe, &messageEdits] {
+            QObject::connect(socket, &QLocalSocket::readyRead, socket, [socket, composerDraftTest, messageScrollTest, channelPostsTest, channelRowTest, archivedListTest, narrowLayoutTest, fixtureChannel, ownedChannel, &channelPostRequests, &rejectedDraftSends, &lastChannelPost, &channelMessageSends, &channelTypingReports, &lastChatMute, &chatMuteRequests, &aliceMutedUntil, &messageDeletes, &messageDeletesForMe, &messageEdits, searchResultsTest, &starredUnstars] {
                 while (socket->canReadLine()) {
                     const auto request = QJsonDocument::fromJson(socket->readLine()).object();
                     const auto method = request.value(QStringLiteral("method")).toString();
@@ -1193,6 +1195,25 @@ int main(int argc, char *argv[])
                     if (messageScrollTest && method == QStringLiteral("message.edit"))
                         ++messageEdits;
                     QJsonValue result = QJsonObject{};
+                    // Two starred messages: one's own in a one-to-one chat and
+                    // somebody else's in a group, newest first.
+                    if (searchResultsTest && method == QStringLiteral("messages.starred")) {
+                        const auto now = QDateTime::currentMSecsSinceEpoch();
+                        result = QJsonObject{{QStringLiteral("items"), QJsonArray{
+                            QJsonObject{{QStringLiteral("id"), QStringLiteral("s1")}, {QStringLiteral("chat_jid"), QStringLiteral("573001234567@s.whatsapp.net")},
+                                        {QStringLiteral("chat_title"), QStringLiteral("Karen Gomez")}, {QStringLiteral("from_me"), true},
+                                        {QStringLiteral("kind"), QStringLiteral("text")}, {QStringLiteral("body"), QStringLiteral("See you at noon")},
+                                        {QStringLiteral("status"), QStringLiteral("read")}, {QStringLiteral("timestamp"), now - 60000},
+                                        {QStringLiteral("starred"), true}},
+                            QJsonObject{{QStringLiteral("id"), QStringLiteral("s2")}, {QStringLiteral("chat_jid"), QStringLiteral("120363000000000001@g.us")},
+                                        {QStringLiteral("chat_title"), QStringLiteral("Family")}, {QStringLiteral("from_me"), false},
+                                        {QStringLiteral("sender_jid"), QStringLiteral("573001234568@s.whatsapp.net")}, {QStringLiteral("sender_name"), QStringLiteral("Ana")},
+                                        {QStringLiteral("kind"), QStringLiteral("text")}, {QStringLiteral("body"), QStringLiteral("Dinner on Friday")},
+                                        {QStringLiteral("timestamp"), now - 120000}, {QStringLiteral("starred"), true}}}}};
+                    }
+                    if (searchResultsTest && method == QStringLiteral("message.star")
+                            && !request.value(QStringLiteral("params")).toObject().value(QStringLiteral("starred")).toBool(true))
+                        ++starredUnstars;
                     // One followed channel whose name and description are both
                     // far wider than the panel, and written right to left.
                     if (channelRowTest && method == QStringLiteral("channels.list")) {
@@ -9972,6 +9993,106 @@ QtObject {
                     QStringLiteral("a phone's search: list \"%1\", typing \"%2\", hit opened the chat %3 leaving \"%4\", "
                                    "Back \"%5\", Back again \"%6\", Back from a chat opened from the list \"%7\"")
                         .arg(list, typing).arg(inChat).arg(chosen, back, done, plain));
+
+            // Starred is a page of its own on a phone, as in WhatsApp's app:
+            // a row per message saying who wrote it to whom. A tap opens the
+            // chat at the message, and Back from there comes back to the page.
+            auto *starred = mainRoot->findChild<QQuickItem *>(QStringLiteral("starredPage"));
+            auto *starredList = mainRoot->findChild<QQuickItem *>(QStringLiteral("starredList"));
+            if (!starred || !starredList) {
+                qInfo() << "FAIL: no Starred page" << bool(starred) << bool(starredList);
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+            const auto starredScreen = [&] {
+                // What the page lists, each row as its heading reads.
+                QStringList shown;
+                for (const auto &item : starred->isVisible() ? starred->property("shown").toList() : QVariantList()) {
+                    QVariant heading;
+                    QMetaObject::invokeMethod(starred, "heading", Q_RETURN_ARG(QVariant, heading), Q_ARG(QVariant, item));
+                    shown << heading.toString();
+                }
+                return QStringLiteral("%1 %2 [%3]").arg(starred->isVisible() ? QStringLiteral("page") : QStringLiteral("none"),
+                                                        backend.selectedChat().value(QStringLiteral("jid")).toString().section(u'@', 0, 0),
+                                                        shown.join(QStringLiteral(", ")));
+            };
+            QVariant opened;
+            if (!QMetaObject::invokeMethod(mainRoot, "openStarred", Q_RETURN_ARG(QVariant, opened), Q_ARG(QVariant, QString()))) {
+                qInfo() << "FAIL: openStarred is missing";
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+            settle(400);
+            QMetaObject::invokeMethod(starredList, "forceLayout");
+            const QString starredFirst = starredScreen();
+            // A row is the ListView's, not a child object the page can find.
+            const auto tapFirstRow = [&] {
+                QQuickItem *row = nullptr;
+                QMetaObject::invokeMethod(starredList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, 0));
+                if (row)
+                    QMetaObject::invokeMethod(row, "clicked");
+                return row != nullptr;
+            };
+            const bool firstRowShown = tapFirstRow();
+            settle(300);
+            const QString starredTapped = starredScreen() + QLatin1Char(' ') + mainRoot->property("pendingMessageJumpId").toString();
+            QMetaObject::invokeMethod(mainRoot, "navigateBack", Q_RETURN_ARG(QVariant, wentBack));
+            settle(300);
+            const QString starredBack = starredScreen();
+            starred->setProperty("searchActive", true);
+            starred->setProperty("query", QStringLiteral("dinner"));
+            settle(200);
+            const QString starredSearch = starredScreen();
+            QMetaObject::invokeMethod(mainRoot, "navigateBack", Q_RETURN_ARG(QVariant, wentBack));
+            settle(200);
+            const QString starredSearchBack = starredScreen() + QStringLiteral(" search ") + QString::number(starred->property("searchActive").toBool());
+            QMetaObject::invokeMethod(mainRoot, "navigateBack", Q_RETURN_ARG(QVariant, wentBack));
+            settle(300);
+            const QString starredLeft = starredScreen();
+            // One chat's page sits over that chat: Back from a message it
+            // opened returns to the page, and the chat stays open under it.
+            backend.openChat(QStringLiteral("573001234567@s.whatsapp.net"), QStringLiteral("Karen Gomez"));
+            settle(200);
+            QMetaObject::invokeMethod(mainRoot, "openStarred", Q_RETURN_ARG(QVariant, opened),
+                                      Q_ARG(QVariant, QStringLiteral("573001234567@s.whatsapp.net")));
+            settle(400);
+            QMetaObject::invokeMethod(starredList, "forceLayout");
+            tapFirstRow();
+            settle(300);
+            QMetaObject::invokeMethod(mainRoot, "navigateBack", Q_RETURN_ARG(QVariant, wentBack));
+            settle(300);
+            const QString chatStarredBack = starredScreen().section(u' ', 0, 1);
+            QMetaObject::invokeMethod(mainRoot, "navigateBack", Q_RETURN_ARG(QVariant, wentBack));
+            settle(300);
+            const QString chatStarredLeft = starredScreen().section(u' ', 0, 1);
+            QMetaObject::invokeMethod(mainRoot, "navigateBack", Q_RETURN_ARG(QVariant, wentBack));
+            settle(200);
+            // Unstar all asks first, and then unstars every loaded message.
+            QMetaObject::invokeMethod(mainRoot, "openStarred", Q_RETURN_ARG(QVariant, opened), Q_ARG(QVariant, QString()));
+            settle(400);
+            auto *unstarAll = mainRoot->findChild<QObject *>(QStringLiteral("unstarAllDialog"));
+            QMetaObject::invokeMethod(starred, "unstarAllRequested");
+            settle(300);
+            const int unstarsBeforeYes = starredUnstars;
+            const bool asked = unstarAll && unstarAll->property("visible").toBool();
+            if (unstarAll)
+                QMetaObject::invokeMethod(unstarAll, "accept");
+            settle(400);
+            const int unstars = starredUnstars;
+            mainRoot->setProperty("starredOpen", false);
+            settle(100);
+            require(starredFirst == QStringLiteral("page  [You \u25B8 Karen Gomez, Ana \u25B8 Family]")
+                        && firstRowShown && starredTapped == QStringLiteral("none 573001234567 [] s1")
+                        && starredBack == QStringLiteral("page  [You \u25B8 Karen Gomez, Ana \u25B8 Family]")
+                        && starredSearch == QStringLiteral("page  [Ana \u25B8 Family]")
+                        && starredSearchBack == QStringLiteral("page  [You \u25B8 Karen Gomez, Ana \u25B8 Family] search 0")
+                        && starredLeft == QStringLiteral("none  []")
+                        && chatStarredBack == QStringLiteral("page 573001234567")
+                        && chatStarredLeft == QStringLiteral("none 573001234567")
+                        && asked && unstarsBeforeYes == 0 && unstars == 2,
+                    QStringLiteral("the phone's Starred page: opened \"%1\", a tap \"%2\", Back \"%3\", search \"%4\", "
+                                   "Back from the search \"%5\", Back again \"%6\"; one chat's page: Back \"%7\", Back again \"%8\"; "
+                                   "Unstar all asked %9, unstarred %10 before yes and %11 after")
+                        .arg(starredFirst, starredTapped, starredBack, starredSearch, starredSearchBack, starredLeft, chatStarredBack, chatStarredLeft)
+                        .arg(asked).arg(unstarsBeforeYes).arg(unstars));
             mainRoot->setProperty("touchFirst", false);
         }
         return passed ? EXIT_SUCCESS : EXIT_FAILURE;

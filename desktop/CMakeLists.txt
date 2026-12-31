@@ -209,6 +209,7 @@ qt_add_qml_module(whatsappgo
         qml/ChatFilterBar.qml
         qml/ChatFilterChip.qml
         qml/MediaLibraryPane.qml
+        qml/StarredPage.qml
         qml/BulkMediaActions.qml
         qml/AccountSwitcherButton.qml
         qml/StatusAvatar.qml
