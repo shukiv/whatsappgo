@@ -9937,11 +9937,19 @@ QtObject {
             QMetaObject::invokeMethod(mainRoot, "navigateBack", Q_RETURN_ARG(QVariant, wentBack));
             settle(300);
             const QString done = screen() + QLatin1Char(' ') + backend.chatQuery();
+            // A chat opened from the list, not from a search, comes back to
+            // the list.
+            backend.openChat(QStringLiteral("573001234567@s.whatsapp.net"), QStringLiteral("Karen Gomez"));
+            settle(200);
+            QMetaObject::invokeMethod(mainRoot, "navigateBack", Q_RETURN_ARG(QVariant, wentBack));
+            settle(300);
+            const QString plain = screen();
             require(list == QStringLiteral("1110 ") && typing == QStringLiteral("0001 hola typing") && inChat
                         && chosen == QStringLiteral("hola hola") && back == QStringLiteral("0001 hola")
-                        && done == QStringLiteral("1110  "),
+                        && done == QStringLiteral("1110  ") && plain == QStringLiteral("1110 "),
                     QStringLiteral("a phone's search: list \"%1\", typing \"%2\", hit opened the chat %3 leaving \"%4\", "
-                                   "Back \"%5\", Back again \"%6\"").arg(list, typing).arg(inChat).arg(chosen, back, done));
+                                   "Back \"%5\", Back again \"%6\", Back from a chat opened from the list \"%7\"")
+                        .arg(list, typing).arg(inChat).arg(chosen, back, done, plain));
             mainRoot->setProperty("touchFirst", false);
         }
         return passed ? EXIT_SUCCESS : EXIT_FAILURE;

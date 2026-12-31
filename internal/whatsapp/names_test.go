@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"go.mau.fi/whatsmeow"
+	waStore "go.mau.fi/whatsmeow/store"
 	"go.mau.fi/whatsmeow/types"
 
 	"github.com/shukiv/whatsappgo/internal/gateway"
@@ -253,5 +255,31 @@ func TestGroupMembersAreNamedAsWhatsAppListsThem(t *testing.T) {
 		if contact != tc.contact || first != tc.first || push != tc.push {
 			t.Fatalf("%v: got %q %q %q, want %q %q %q", tc.addresses, contact, first, push, tc.contact, tc.first, tc.push)
 		}
+	}
+}
+
+// noContacts is an address book with nobody in it.
+type noContacts struct{ waStore.ContactStore }
+
+func (noContacts) GetContact(context.Context, types.JID) (types.ContactInfo, error) {
+	return types.ContactInfo{}, nil
+}
+
+func TestAMemberWithNoNameIsListedByTheirNumber(t *testing.T) {
+	st, err := localstore.OpenMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	c := &Client{store: st, wa: &whatsmeow.Client{Store: &waStore.Device{Contacts: noContacts{}}}}
+	c.lookupContact = func(context.Context, types.JID) types.ContactInfo { return types.ContactInfo{} }
+	ctx := context.Background()
+	// Written as the rest of the app writes a number, not as bare digits.
+	if m := c.describeGroupMember(ctx, types.GroupParticipant{JID: types.NewJID("573001234567", types.DefaultUserServer)}); m.Name != "+57 300 1234567" {
+		t.Fatalf("a member with no name is listed as %q", m.Name)
+	}
+	// An LID is not a number and is never written as one.
+	if m := c.describeGroupMember(ctx, types.GroupParticipant{JID: types.NewJID("100000000000099", types.HiddenUserServer)}); m.Name != "WhatsApp member" {
+		t.Fatalf("a member known only by an LID is listed as %q", m.Name)
 	}
 }
