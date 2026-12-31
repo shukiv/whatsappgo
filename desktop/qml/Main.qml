@@ -492,6 +492,31 @@ ApplicationWindow {
         searchField.focus = false
         Qt.inputMethod.hide()
     }
+    // On a phone the keyboard goes away before a search hit opens: closing
+    // it during the change of page left the window black for a moment.
+    property var afterKeyboardStep: null
+    function afterKeyboard(step) {
+        if (!touchFirst || !Qt.inputMethod.visible) {
+            step()
+            return
+        }
+        afterKeyboardStep = step
+        searchField.focus = false
+        Qt.inputMethod.hide()
+        keyboardGone.restart()
+    }
+    Timer {
+        id: keyboardGone
+        // About as long as Android's keyboard takes to slide away.
+        interval: 300
+        onTriggered: {
+            const step = window.afterKeyboardStep
+            window.afterKeyboardStep = null
+            if (step)
+                step()
+        }
+    }
+
     // A message hit opens its chat. A phone keeps the search for Back to
     // return to and puts the keyboard away; a desktop's search is done with.
     function settleChatSearch() {
@@ -2199,19 +2224,19 @@ ApplicationWindow {
                         messageHits: backend.messageSearchHits
                         // A chat or contact hit ends the search, on a phone
                         // too: WhatsApp's app keeps it only for a message hit.
-                        onChatChosen: (jid, title) => {
+                        onChatChosen: (jid, title) => window.afterKeyboard(() => {
                             backend.openChat(jid, title)
                             if (window.touchFirst)
                                 window.leavePhoneSearch()
                             else
                                 window.clearChatSearch()
-                        }
+                        })
                         // The conversation has to be open before the row can be
                         // found, and jumpToMessage pages back until it is.
-                        onMessageChosen: (chatJid, chatTitle, messageId) => {
+                        onMessageChosen: (chatJid, chatTitle, messageId) => window.afterKeyboard(() => {
                             window.settleChatSearch()
                             window.jumpToMessageInChat(chatJid, chatTitle, messageId)
-                        }
+                        })
                     }
                 }
             }
