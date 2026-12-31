@@ -72,6 +72,10 @@ use them; a rebuild does not replace an already running process.
 
 ## Changed
 
+- On Android the calendar button beside the message box is gone, as in
+  WhatsApp's app, which has only send there. **Schedule message** is in the
+  chat's menu while something is written.
+
 - On Android, holding a message selects it, as in WhatsApp's app, instead of
   opening a menu over it. The top bar shows the count and the message's
   actions, and its reactions float just above it. One tap adds another

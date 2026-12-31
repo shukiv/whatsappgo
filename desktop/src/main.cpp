@@ -6752,6 +6752,12 @@ QtObject {
             composer->setProperty("text", QStringLiteral("A message sent with the green button"));
             composer->forceActiveFocus();
             settle();
+            // The calendar beside the box is the desktop's; a phone schedules
+            // from the chat menu.
+            auto *scheduleButton = item("messageScheduleButton");
+            auto *scheduleItem = mainRoot->findChild<QObject *>(QStringLiteral("conversationScheduleItem"));
+            const bool scheduleMoved = scheduleButton && !scheduleButton->isVisible()
+                && scheduleItem && scheduleItem->property("offered").toBool();
             {
                 struct Thumb : QTest::QTouchEventSequence {
                     Thumb(QWindow *window, QPointingDevice *device) : QTest::QTouchEventSequence(window, device, false) {}
@@ -6775,6 +6781,7 @@ QtObject {
             mainRoot->setProperty("touchFirst", false);
             settle();
             const bool desktopBack = !hold->isVisible() && send->isVisible() && pill->isVisible() && !panel->isVisible();
+            require(scheduleMoved, QStringLiteral("on a phone the calendar is still beside the box, or not in the chat menu"));
             require(desktopFirst && phoneButtons && lockedShown && desktopBack && keptTyping,
                     QStringLiteral("the composer's voice controls: desktop %1, phone %2, locked recording %3, desktop again %4, "
                                    "box kept for typing after a send %5")
@@ -9578,8 +9585,8 @@ QtObject {
         if (auto *menu = root->findChild<QObject *>(QStringLiteral("conversationMenu"))) {
             const QStringList webOrder{
                 QStringLiteral("conversationContactInfoItem"), QStringLiteral("conversationSearchItem"),
-                QStringLiteral("conversationSelectItem"), QStringLiteral("conversationMuteItem"),
-                QStringLiteral("conversationUnfollowItem"),
+                QStringLiteral("conversationSelectItem"), QStringLiteral("conversationScheduleItem"),
+                QStringLiteral("conversationMuteItem"), QStringLiteral("conversationUnfollowItem"),
                 QStringLiteral("conversationDisappearingItem"), QStringLiteral("conversationFavoriteItem"),
                 QStringLiteral("conversationAddToListItem"), QStringLiteral("conversationExportItem"),
                 QStringLiteral("conversationCloseItem"), QStringLiteral("conversationBlockItem"),

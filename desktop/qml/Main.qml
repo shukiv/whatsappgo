@@ -2465,6 +2465,18 @@ ApplicationWindow {
                                     iconSource: Qt.resolvedUrl("icons/select.svg")
                                     onClicked: { conversationMenu.close(); window.beginMessageSelection() }
                                 }
+                                // WhatsApp's app has nothing beside the box but
+                                // send, so on a phone scheduling lives here.
+                                WhatsAppMenuItem {
+                                    objectName: "conversationScheduleItem"
+                                    readonly property bool offered: window.touchFirst && !window.selectedIsChannel
+                                        && composer.text.trim().length > 0
+                                    visible: offered
+                                    height: visible ? implicitHeight : 0
+                                    text: qsTr("Schedule message")
+                                    iconSource: Qt.resolvedUrl("icons/calendar.svg")
+                                    onClicked: { conversationMenu.close(); window.openScheduleDialog() }
+                                }
                                 WhatsAppMenuItem {
                                     objectName: "conversationMuteItem"
                                     // A channel is muted on WhatsApp's side, not
@@ -3514,7 +3526,7 @@ ApplicationWindow {
                                     // Only with something written. A clock
                                     // beside an empty composer is a control
                                     // for a message that does not exist.
-                                    visible: composer.text.trim().length > 0 && !window.selectedIsChannel
+                                    visible: !window.touchFirst && composer.text.trim().length > 0 && !window.selectedIsChannel
                                     Layout.preferredWidth: composerRow.buttonSize
                                     Layout.preferredHeight: composerRow.buttonSize
                                     iconSource: Qt.resolvedUrl("icons/calendar.svg")
