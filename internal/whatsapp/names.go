@@ -104,6 +104,28 @@ func (c *Client) groupSenderLabel(ctx context.Context, sender string) (result se
 	return result
 }
 
+// memberNames is how WhatsApp names someone in a group's list: the name
+// this phone saved them under, with its first name, else the name they gave
+// themselves. Either may sit on any of their addresses. A business's own
+// name is not a saved one.
+func (c *Client) memberNames(ctx context.Context, addresses []types.JID) (contact, first, push string) {
+	for _, jid := range addresses {
+		info := c.contactInfo(ctx, jid)
+		if contact == "" {
+			if name := strings.TrimSpace(firstNonEmpty(info.FullName, info.FirstName)); name != "" {
+				contact = name
+				if first = strings.TrimSpace(info.FirstName); first == "" {
+					first = strings.Fields(name)[0]
+				}
+			}
+		}
+		if push == "" {
+			push = strings.TrimSpace(info.PushName)
+		}
+	}
+	return contact, first, push
+}
+
 // contactInfo is the address book's entry for jid, or nothing.
 func (c *Client) contactInfo(ctx context.Context, jid types.JID) types.ContactInfo {
 	if c.lookupContact != nil {

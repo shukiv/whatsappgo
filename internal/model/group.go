@@ -28,7 +28,12 @@ type GroupMember struct {
 	Name       string   `json:"name"`
 	Phone      string   `json:"phone,omitempty"`
 	AvatarPath string   `json:"avatar_path,omitempty"`
-	IsSelf     bool     `json:"is_self"`
-	IsAdmin    bool     `json:"is_admin"`
-	IsOwner    bool     `json:"is_owner"`
+	// The name this phone saved them under and its first name, and the
+	// name they gave themselves, for lists that name people as WhatsApp does.
+	ContactName      string `json:"contact_name,omitempty"`
+	ContactFirstName string `json:"contact_first_name,omitempty"`
+	PushName         string `json:"push_name,omitempty"`
+	IsSelf           bool   `json:"is_self"`
+	IsAdmin          bool   `json:"is_admin"`
+	IsOwner          bool   `json:"is_owner"`
 }

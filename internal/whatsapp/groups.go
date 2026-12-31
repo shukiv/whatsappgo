@@ -35,12 +35,14 @@ func (c *Client) readGroup(ctx context.Context, value string) (*types.GroupInfo,
 func (c *Client) describeGroupMember(ctx context.Context, p types.GroupParticipant) model.GroupMember {
 	m := model.GroupMember{JID: p.JID.ToNonAD().String(), Name: p.DisplayName, IsAdmin: p.IsAdmin || p.IsSuperAdmin, IsOwner: p.IsSuperAdmin, Aliases: []string{}}
 	seen := map[string]bool{}
+	var addresses []types.JID
 	for _, jid := range []types.JID{p.JID, p.PhoneNumber, p.LID} {
 		jid = jid.ToNonAD()
 		if jid.IsEmpty() || seen[jid.String()] {
 			continue
 		}
 		seen[jid.String()] = true
+		addresses = append(addresses, jid)
 		m.Aliases = append(m.Aliases, jid.String())
 		if jid.Server == types.DefaultUserServer {
 			m.Phone = jid.User
@@ -62,6 +64,7 @@ func (c *Client) describeGroupMember(ctx context.Context, p types.GroupParticipa
 			}
 		}
 	}
+	m.ContactName, m.ContactFirstName, m.PushName = c.memberNames(ctx, addresses)
 	if m.Name == "" && m.Phone != "" {
 		m.Name = "+" + m.Phone
 	}

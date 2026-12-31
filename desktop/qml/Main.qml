@@ -1025,42 +1025,42 @@ ApplicationWindow {
             .arg(RowTime.clock(seen))
     }
 
-    // Who is in the open group, as WhatsApp lists them under its name: by
-    // name, in alphabetical order, with this account last as "You".
+    // Who is in the open group, as WhatsApp's app lists them under its name:
+    // the people this phone saved, by first name, then the others as "~" and
+    // the name they gave themselves, then any known only by number or
+    // address, and this account last as "You". Each part is alphabetical.
     function groupMembersLine() {
         const info = backend.groupInfo || {}
         if (String(info.jid || "") !== String(backend.selectedChat.jid || ""))
             return ""
         const members = info.participants || []
-        const names = []
+        const clean = value => String(value || "").replace(/[\u0000-\u001f\u007f\u2028\u2029]/g, " ").trim()
+        const saved = []
+        const unsaved = []
+        const others = []
         let self = false
         for (let i = 0; i < members.length; ++i) {
-            if (members[i].is_self)
+            const member = members[i]
+            if (member.is_self) {
                 self = true
-            else if (String(members[i].name || "") !== "")
-                names.push(String(members[i].name).replace(/[\u0000-\u001f\u007f\u2028\u2029]/g, " "))
+                continue
+            }
+            const first = clean(member.contact_first_name || member.contact_name)
+            const own = clean(member.push_name)
+            if (first !== "")
+                saved.push(first)
+            else if (own !== "")
+                unsaved.push("~\u00a0" + own)
+            else if (clean(member.name) !== "")
+                others.push(clean(member.name))
         }
-        names.sort((a, b) => a.localeCompare(b))
+        const byName = (a, b) => a.localeCompare(b)
         // Each name isolated, so a right-to-left one does not reorder the list.
-        const line = names.map(name => "\u2068" + name + "\u2069")
+        const line = saved.sort(byName).concat(unsaved.sort(byName), others.sort(byName))
+            .map(name => "\u2068" + name + "\u2069")
         if (self)
             line.push(qsTr("You"))
         return line.join(", ")
-    }
-
-    Timer {
-        id: groupInfoHintTimer
-        objectName: "groupInfoHintTimer"
-        interval: 3000
-    }
-    Connections {
-        target: backend
-        function onChatOpened(chatJid) {
-            if (String(chatJid).endsWith("@g.us"))
-                groupInfoHintTimer.restart()
-            else
-                groupInfoHintTimer.stop()
-        }
     }
 
     function selectedPresenceText() {
@@ -1105,9 +1105,6 @@ ApplicationWindow {
                 statuses.push((recording.length === 1 ? qsTr("%1 is recording audio…") : qsTr("%1 are recording audio…")).arg(joinedNames(recording)))
             if (statuses.length)
                 return statuses.join(" · ")
-            // WhatsApp: a moment of the hint, then who is in the group.
-            if (groupInfoHintTimer.running)
-                return window.touchFirst ? qsTr("Tap here for group info") : qsTr("Click here for group info")
             return groupMembersLine()
         }
         const info = backend.chatInfo || ({})

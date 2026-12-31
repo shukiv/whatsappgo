@@ -1373,12 +1373,21 @@ int main(int argc, char *argv[])
                                                  {QStringLiteral("can_send"), asked != QStringLiteral("120363000000000003@g.us")},
                                                  {QStringLiteral("participants"), QJsonArray{
                                                      QJsonObject{{QStringLiteral("jid"), QStringLiteral("100000000000001@lid")},
-                                                                 {QStringLiteral("name"), QStringLiteral("Zoe")}},
+                                                                 {QStringLiteral("name"), QStringLiteral("Zoe Adams")},
+                                                                 {QStringLiteral("contact_name"), QStringLiteral("Zoe Adams")},
+                                                                 {QStringLiteral("contact_first_name"), QStringLiteral("Zoe")}},
                                                      QJsonObject{{QStringLiteral("jid"), QStringLiteral("100000000000002@lid")},
                                                                  {QStringLiteral("name"), QStringLiteral("Me myself")},
                                                                  {QStringLiteral("is_self"), true}},
+                                                     QJsonObject{{QStringLiteral("jid"), QStringLiteral("100000000000004@lid")},
+                                                                 {QStringLiteral("name"), QStringLiteral("Carl")},
+                                                                 {QStringLiteral("push_name"), QStringLiteral("Carl")}},
+                                                     QJsonObject{{QStringLiteral("jid"), QStringLiteral("573001234567@s.whatsapp.net")},
+                                                                 {QStringLiteral("name"), QStringLiteral("+573001234567")}},
                                                      QJsonObject{{QStringLiteral("jid"), QStringLiteral("100000000000003@lid")},
-                                                                 {QStringLiteral("name"), QStringLiteral("Ana")}}}}};
+                                                                 {QStringLiteral("name"), QStringLiteral("Ana Bell")},
+                                                                 {QStringLiteral("contact_name"), QStringLiteral("Ana Bell")},
+                                                                 {QStringLiteral("contact_first_name"), QStringLiteral("Ana")}}}}};
                         } else if (method == QStringLiteral("channel.messages")) {
                             if (params.value(QStringLiteral("jid")).toString() == fixtureChannel)
                                 ++channelPostRequests;
@@ -3286,20 +3295,15 @@ SelectableMessageText { width: 300; height: 40; plainText: "+57 300 1234567" }
         if (!composerBar->property("visible").toBool() || readOnlyBar->property("visible").toBool()
                 || !dropArea->property("enabled").toBool())
             return WHATSAPPGO_TEST_FAILURE();
-        // Under a group's name WhatsApp first says where its information is,
-        // then who is in it, by name and with this account last.
+        // Under a group's name WhatsApp's app lists who is in it: the people
+        // this phone saved by first name, then "~" and the others' own names,
+        // then numbers, with this account last.
         {
             auto *subtitle = applicationWindow->findChild<QObject *>(QStringLiteral("contactPresenceLabel"));
-            auto *hint = applicationWindow->findChild<QObject *>(QStringLiteral("groupInfoHintTimer"));
-            const QString first = subtitle ? subtitle->property("text").toString() : QString();
-            if (hint)
-                QMetaObject::invokeMethod(hint, "stop");
-            settle(50);
-            const QString then = subtitle ? subtitle->property("text").toString() : QString();
-            if (first != QStringLiteral("Click here for group info")
-                    || then != QStringLiteral("\u2068Ana\u2069, \u2068Zoe\u2069, You")
+            const QString line = subtitle ? subtitle->property("text").toString() : QString();
+            if (line != QStringLiteral("\u2068Ana\u2069, \u2068Zoe\u2069, \u2068~\u00a0Carl\u2069, \u2068+573001234567\u2069, You")
                     || subtitle->property("elide").toInt() != Qt::ElideRight) {
-                qWarning() << "group subtitle: first" << first << "then" << then;
+                qWarning() << "group subtitle:" << line;
                 return WHATSAPPGO_TEST_FAILURE();
             }
             // With no picture, WhatsApp's app draws a group as the outline of

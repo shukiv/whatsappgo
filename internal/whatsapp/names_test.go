@@ -217,3 +217,41 @@ func TestGroupSendersAreNamedAsWhatsAppDoes(t *testing.T) {
 		t.Fatalf("a live group message: %+v", live)
 	}
 }
+
+func TestGroupMembersAreNamedAsWhatsAppListsThem(t *testing.T) {
+	savedLID := types.NewJID("100000000000098", types.HiddenUserServer)
+	savedPN := types.NewJID("573004445566", types.DefaultUserServer)
+	fullOnly := types.NewJID("573007778899", types.DefaultUserServer)
+	stranger := types.NewJID("100000000000099", types.HiddenUserServer)
+	c := &Client{}
+	c.lookupContact = func(_ context.Context, jid types.JID) types.ContactInfo {
+		switch jid {
+		case savedLID:
+			return types.ContactInfo{Found: true, PushName: "Bob"}
+		case savedPN:
+			return types.ContactInfo{Found: true, FirstName: "Roberto", FullName: "Roberto Díaz"}
+		case fullOnly:
+			return types.ContactInfo{Found: true, FullName: "  Ana María López "}
+		case stranger:
+			return types.ContactInfo{Found: true, PushName: "NIGHTOWL", BusinessName: "Night Owl Ltd"}
+		}
+		return types.ContactInfo{}
+	}
+	ctx := context.Background()
+	for _, tc := range []struct {
+		addresses            []types.JID
+		contact, first, push string
+	}{
+		// The saved name may sit on the number while the push name is on the LID.
+		{[]types.JID{savedLID, savedPN}, "Roberto Díaz", "Roberto", "Bob"},
+		{[]types.JID{fullOnly}, "Ana María López", "Ana", ""},
+		// A business's own name is not one this phone saved.
+		{[]types.JID{stranger}, "", "", "NIGHTOWL"},
+		{nil, "", "", ""},
+	} {
+		contact, first, push := c.memberNames(ctx, tc.addresses)
+		if contact != tc.contact || first != tc.first || push != tc.push {
+			t.Fatalf("%v: got %q %q %q, want %q %q %q", tc.addresses, contact, first, push, tc.contact, tc.first, tc.push)
+		}
+	}
+}

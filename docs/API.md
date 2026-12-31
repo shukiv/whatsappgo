@@ -467,7 +467,9 @@ zero if unknown), `creator`, `participant_count`, `participants`, `is_member`,
 send messages and this account is not an admin; WhatsApp refuses a message sent
 there, so clients offer no message box. Each member has `jid`, `aliases`, `name`,
 `phone` (without `+`) and `avatar_path` when available, `is_self`, `is_admin`,
-and `is_owner`. LID and phone aliases refer to the same person. An uncached avatar
+and `is_owner`. A member this phone saved also has `contact_name` and
+`contact_first_name`; `push_name` is the name they gave themselves, when known.
+LID and phone aliases refer to the same person. An uncached avatar
 can be requested using `chat.avatar`; group info does not download every photo.
 
 `group.set_info` requires the optional `gateway.GroupInfoEditor` capability.
