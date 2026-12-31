@@ -7137,7 +7137,7 @@ QtObject {
             composer->setProperty("text", QStringLiteral("A message sent with the green button"));
             composer->forceActiveFocus();
             settle();
-            // The calendar beside the box is the desktop's; a phone schedules
+            // The clock beside the box is the desktop's; a phone schedules
             // from the chat menu.
             auto *scheduleButton = item("messageScheduleButton");
             auto *scheduleItem = mainRoot->findChild<QObject *>(QStringLiteral("conversationScheduleItem"));

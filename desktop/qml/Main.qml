@@ -4132,7 +4132,7 @@ ApplicationWindow {
                                     visible: !window.touchFirst && composer.text.trim().length > 0 && !window.selectedIsChannel
                                     Layout.preferredWidth: composerRow.buttonSize
                                     Layout.preferredHeight: composerRow.buttonSize
-                                    iconSource: Qt.resolvedUrl("icons/calendar.svg")
+                                    iconSource: Qt.resolvedUrl("icons/clock.svg")
                                     iconTint: Theme.icon
                                     Accessible.name: qsTr("Schedule this message")
                                     enabled: !backend.busy

@@ -356,6 +356,7 @@ qt_add_qml_module(whatsappgo
 		qml/icons/info.svg
         qml/icons/lock.svg
         qml/icons/lock-filled.svg
+        qml/icons/clock.svg
         qml/icons/view-once.svg
         qml/icons/chevron-right.svg
         qml/icons/plus.svg
