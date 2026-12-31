@@ -7171,6 +7171,18 @@ QtObject {
                             QStringLiteral("one Back did not end the selection and its reactions"));
                 }
             }
+            // WhatsApp's app gives a bubble about four fifths of the screen,
+            // 14 in from the edge, so a short line keeps its time beside it.
+            {
+                auto *row = rowAt(messageList->property("count").toInt() - 1);
+                auto *bubble = row ? row->findChild<QQuickItem *>(QStringLiteral("messageBubble")) : nullptr;
+                const bool mine = row && row->property("modelData").toMap().value(QStringLiteral("from_me")).toBool();
+                const qreal edge = bubble ? (mine ? row->width() - bubble->x() - bubble->width() : bubble->x()) : -1;
+                const qreal widest = row ? row->property("maxBubbleWidth").toReal() : 0;
+                require(bubble && qFuzzyCompare(edge, 14.0) && widest >= row->width() * 0.79,
+                        QStringLiteral("a phone's bubble sits %1 from the edge and may be %2 of %3 wide")
+                            .arg(edge).arg(widest).arg(row ? row->width() : 0));
+            }
             // WhatsApp's app: a small button with a double chevron, and a tap
             // only scrolls; it does not open the keyboard.
             {

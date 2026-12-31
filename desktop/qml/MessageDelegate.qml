@@ -251,8 +251,12 @@ Item {
     // A photo/video and its caption share a compact width. Letting the caption
     // use the text-message limit left a large blank panel beside the preview.
     // 336 logical px matches the ~420 px reference at 125% desktop scaling.
+    // WhatsApp's app lets a bubble take about four fifths of the screen, a
+    // little in from either edge, so a short message keeps its time on its
+    // line; Web keeps more room around it.
+    readonly property real sideMargin: touchFirst ? 14 : 40
     readonly property real maxBubbleWidth: Math.max(180,
-        Math.min(root.width * 0.68, framedVisualKind || documentKind ? 336 : 620))
+        Math.min(root.width * (touchFirst ? 0.8 : 0.68), framedVisualKind || documentKind ? 336 : 620))
     readonly property real contentMaxWidth: maxBubbleWidth - 2 * horizontalPadding
     readonly property real linkCardWidth: Math.min(contentMaxWidth,
         Math.max(320, Math.min(root.width * 0.46, 420)))
@@ -742,7 +746,7 @@ Item {
         // reused delegate is rebound to a message from the other side, both
         // anchors are set for an instant. That stretches the bubble across the
         // conversation and discards its width binding for good.
-        x: root.modelData.from_me ? Math.max(0, root.width - width - 40) : 40
+        x: root.modelData.from_me ? Math.max(0, root.width - width - root.sideMargin) : root.sideMargin
         y: root.daySeparatorHeight + root.unreadSeparatorHeight
         color: root.stickerKind
             ? "transparent"
