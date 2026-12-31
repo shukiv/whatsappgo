@@ -2184,10 +2184,10 @@ ApplicationWindow {
                                           Q_ARG(QVariant, QVariant()), Q_ARG(QVariant, false));
                 return answer.toString();
             };
-            const QString sample = QStringLiteral("[TEST links] https://example.com/test?a=1 phone +57 311 2522689 mail test@example.com date 31/12/2026");
+            const QString sample = QStringLiteral("[TEST links] https://example.com/test?a=1 phone +57 300 1234567 mail test@example.com date 31/12/2026");
             const QString shown = rich(sample);
             const bool allFound = shown.contains(QStringLiteral("href=\"https://example.com/test?a=1\""))
-                && shown.contains(QStringLiteral("href=\"tel:+573112522689\""))
+                && shown.contains(QStringLiteral("href=\"tel:+573001234567\""))
                 && shown.contains(QStringLiteral("href=\"mailto:test@example.com\""))
                 && shown.contains(QStringLiteral("href=\"whatsappgo-date:\""))
                 && shown.contains(QStringLiteral("text-decoration:underline"));
@@ -2232,7 +2232,7 @@ ApplicationWindow {
         touchFirst: true
         onReplyRequested: (messageId, body) => linksWindow.replied += messageId + ","
         modelData: ({ id: "touch-links-test", kind: "text", from_me: false, timestamp: 0, status: "read",
-                      body: "[TEST links] https://example.com/test?a=1 phone +57 311 2522689 mail test@example.com date 31/12/2026" })
+                      body: "[TEST links] https://example.com/test?a=1 phone +57 300 1234567 mail test@example.com date 31/12/2026" })
     }
 }
 )QML", QUrl(QStringLiteral("qrc:/touch-links-test.qml")));
@@ -2274,11 +2274,11 @@ ApplicationWindow {
                 QMetaObject::invokeMethod(delegate, "closeActionPopups");
                 wait(400);
             };
-            hold(pointAt(QStringLiteral("2522689")));
+            hold(pointAt(QStringLiteral("1234567")));
             auto *sheet = delegate->findChild<QObject *>(QStringLiteral("detectedItemSheet"));
             const bool numberSheet = sheet && sheet->property("visible").toBool()
                 && sheet->property("kind").toString() == QStringLiteral("phone")
-                && sheet->property("value").toString() == QStringLiteral("+57 311 2522689")
+                && sheet->property("value").toString() == QStringLiteral("+57 300 1234567")
                 && !opened("messageContextMenu");
             closeAll();
             hold(pointAt(QStringLiteral("test@example")));
@@ -2424,13 +2424,13 @@ ApplicationWindow {
         }
         // A number keeps its order when the keyboard writes right to left. A
         // text field takes the keyboard's direction for text without letters,
-        // and with a Hebrew keyboard "+57 311 2522689" read "2522689 311 57+".
+        // and with a Hebrew keyboard "+57 300 1234567" read "1234567 300 57+".
         {
             QQmlComponent infoComponent(&engine);
             infoComponent.setData(R"QML(
 import QtQuick
 import org.whatsappgo
-CopyableInfoText { objectName: "number"; width: 300; height: 40; text: "+57 311 2522689" }
+CopyableInfoText { objectName: "number"; width: 300; height: 40; text: "+57 300 1234567" }
 )QML", QUrl(QStringLiteral("qrc:/number-direction-test.qml")));
             std::unique_ptr<QObject> info(infoComponent.create());
             auto *editor = info ? info->findChild<QQuickItem *>(QStringLiteral("numberText")) : nullptr;
@@ -2448,12 +2448,12 @@ CopyableInfoText { objectName: "number"; width: 300; height: 40; text: "+57 311 
                 QMetaObject::invokeMethod(editor, "positionToRectangle", Q_RETURN_ARG(QRectF, at), Q_ARG(int, position));
                 return at.x();
             };
-            // Carets inside the digit runs, between 5|7 and 8|9: the ends of
+            // Carets inside the digit runs, between 5|7 and 6|7: the ends of
             // a run sit on a direction boundary, where the caret may go either way.
             const qreal countryAt = xAt(shown.indexOf(QStringLiteral("57")) + 1);
-            const qreal lastDigitsAt = xAt(shown.lastIndexOf(QLatin1Char('9')));
+            const qreal lastDigitsAt = xAt(shown.lastIndexOf(QLatin1Char('7')));
             if (countryAt >= lastDigitsAt) {
-                qWarning() << "a number in a right-to-left field is drawn backwards: 5|7 at" << countryAt << "8|9 at" << lastDigitsAt;
+                qWarning() << "a number in a right-to-left field is drawn backwards: 5|7 at" << countryAt << "6|7 at" << lastDigitsAt;
                 return WHATSAPPGO_TEST_FAILURE();
             }
             // Which texts count as a number, and a sender's long text is
@@ -2467,7 +2467,7 @@ CopyableInfoText { objectName: "number"; width: 300; height: 40; text: "+57 311 
             QElapsedTimer hostile;
             hostile.start();
             const bool longTextRefused = !numberOnly(QString(200000, QLatin1Char('1')) + QLatin1Char('a'));
-            if (!theme || !numberOnly(QStringLiteral("+57 311 2522689")) || !numberOnly(QStringLiteral("(03) 555-0100"))
+            if (!theme || !numberOnly(QStringLiteral("+57 300 1234567")) || !numberOnly(QStringLiteral("(03) 555-0100"))
                     || numberOnly(QStringLiteral("call 555 0100")) || numberOnly(QStringLiteral("+ - ( )"))
                     || numberOnly(QString()) || !longTextRefused || hostile.elapsed() > 500) {
                 qWarning() << "Theme.numberOnly answers wrongly, or took" << hostile.elapsed() << "ms on a long text";
@@ -2478,7 +2478,7 @@ CopyableInfoText { objectName: "number"; width: 300; height: 40; text: "+57 311 
             bodyComponent.setData(R"QML(
 import QtQuick
 import org.whatsappgo
-SelectableMessageText { width: 300; height: 40; plainText: "+57 311 2522689" }
+SelectableMessageText { width: 300; height: 40; plainText: "+57 300 1234567" }
 )QML", QUrl(QStringLiteral("qrc:/message-number-direction-test.qml")));
             std::unique_ptr<QObject> body(bodyComponent.create());
             auto *bodyEditor = body ? body->findChild<QQuickItem *>(QStringLiteral("messageBody")) : nullptr;
@@ -2495,9 +2495,9 @@ SelectableMessageText { width: 300; height: 40; plainText: "+57 311 2522689" }
                 return at.x();
             };
             const qreal bodyCountryAt = bodyXAt(bodyShown.indexOf(QStringLiteral("57")) + 1);
-            const qreal bodyLastDigitsAt = bodyXAt(bodyShown.lastIndexOf(QLatin1Char('9')));
+            const qreal bodyLastDigitsAt = bodyXAt(bodyShown.lastIndexOf(QLatin1Char('7')));
             if (bodyShown.contains(QChar(0x2066)) || bodyCountryAt >= bodyLastDigitsAt) {
-                qWarning() << "a number sent as a message is drawn backwards: 5|7 at" << bodyCountryAt << "8|9 at" << bodyLastDigitsAt << bodyShown;
+                qWarning() << "a number sent as a message is drawn backwards: 5|7 at" << bodyCountryAt << "6|7 at" << bodyLastDigitsAt << bodyShown;
                 return WHATSAPPGO_TEST_FAILURE();
             }
         }

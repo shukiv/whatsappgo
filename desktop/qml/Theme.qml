@@ -417,7 +417,7 @@ QtObject {
 
     // Text that is only a number: digits with spaces, +, -, dots or brackets.
     // A text field takes the keyboard's direction for text without letters,
-    // and with a Hebrew keyboard "+57 311 2522689" read "2522689 311 57+".
+    // and with a Hebrew keyboard "+57 300 1234567" read "1234567 300 57+".
     function numberOnly(value) {
         const text = String(value || "")
         // Two linear checks and a cap: a sender controls a message's text,
