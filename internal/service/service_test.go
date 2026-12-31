@@ -83,6 +83,33 @@ func TestMessagesListNamesGroupSendersAsTheAddressBookDoes(t *testing.T) {
 	}
 }
 
+func TestStarredMessagesNameGroupSendersAsTheAddressBookDoes(t *testing.T) {
+	st, err := store.Open("file:" + t.Name() + "?mode=memory&cache=shared")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	const group = "120363000000000001@g.us"
+	if err := st.UpsertMessage(ctx, model.Message{ID: "g1", ChatJID: group, SenderJID: "100000000000098@lid", SenderName: "Bob",
+		Timestamp: 1, Kind: "text", Body: "hola", Status: "received"}, "Group", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetMessageStarred(ctx, group, "g1", true); err != nil {
+		t.Fatal(err)
+	}
+	svc := New(st, &senderNamingGateway{}, events.New())
+	defer svc.Close()
+	result, err := svc.Handle(ctx, "messages.starred", json.RawMessage(`{"limit":10}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	items, _ := result.(map[string]any)["items"].([]model.Message)
+	if len(items) != 1 || items[0].SenderContact != "Saved Bob" {
+		t.Fatalf("Starred did not name the sender: %#v", result)
+	}
+}
+
 func TestStatusesListGroupsActiveUpdatesBySender(t *testing.T) {
 	st, err := store.Open("file:" + t.Name() + "?mode=memory&cache=shared")
 	if err != nil {

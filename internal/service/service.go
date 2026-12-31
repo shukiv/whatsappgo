@@ -1439,6 +1439,10 @@ func (s *Service) handle(ctx context.Context, method string, raw json.RawMessage
 		if err != nil {
 			return nil, err
 		}
+		// Starred names a group's writer as the chat does: saved name first.
+		if namer, ok := s.gateway.(gateway.SenderNamer); ok {
+			namer.NameGroupSenders(ctx, items)
+		}
 		return map[string]any{"items": items}, nil
 	case "message.forward":
 		var p messageForwardParams

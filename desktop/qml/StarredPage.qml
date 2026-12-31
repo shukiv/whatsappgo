@@ -41,8 +41,7 @@ Rectangle {
         if (!root.searchActive || !needle)
             return root.messages
         return root.messages.filter(item =>
-            [MessageSummary.body(item), MessageSummary.sender(item), item.chat_title]
-            .join(" ").toLocaleLowerCase().indexOf(needle) >= 0)
+            (MessageSummary.body(item) + " " + root.heading(item)).toLocaleLowerCase().indexOf(needle) >= 0)
     }
 
     function directChat(item) {
@@ -50,19 +49,25 @@ Rectangle {
     }
 
     // "You ▸ Ana" for one's own message, "Ana ▸ You" for hers, and
-    // "Ana ▸ Family" for hers in a group.
-    function heading(item) {
+    // "Ana ▸ Family" for hers in a group: the writer, then where it went.
+    function headingParts(item) {
         const chat = String(item.chat_title || item.chat_jid || "")
         if (item.from_me)
-            return qsTr("You") + " \u25B8 " + chat
+            return [qsTr("You"), chat]
         if (root.directChat(item))
-            return chat + " \u25B8 " + qsTr("You")
-        return MessageSummary.sender(item) + " \u25B8 " + chat
+            return [chat, qsTr("You")]
+        return [String(item.sender_contact || "") || MessageSummary.sender(item), chat]
+    }
+
+    function heading(item) {
+        return root.headingParts(item).join(" \u25B8 ")
     }
 
     function writerAvatar(item) {
         if (item.from_me)
             return root.ownAvatar
+        if (item.sender_avatar_path)
+            return String(item.sender_avatar_path)
         return root.avatars[String(root.directChat(item) ? item.chat_jid : item.sender_jid)] || ""
     }
 
@@ -148,11 +153,27 @@ Rectangle {
                 }
 
                 ThemedToolButton {
+                    objectName: "starredClearButton"
+                    Layout.preferredWidth: 48
+                    Layout.preferredHeight: 48
+                    visible: root.searchActive && root.query !== ""
+                    iconSource: Qt.resolvedUrl("icons/close.svg")
+                    iconSize: 22
+                    Accessible.name: qsTr("Clear search")
+                    onClicked: {
+                        root.query = ""
+                        searchField.forceActiveFocus()
+                    }
+                    background: Rectangle { radius: 24; color: parent.down ? Theme.pressedRow : "transparent" }
+                }
+
+                // Kept while searching, as in the app.
+                ThemedToolButton {
                     id: menuButton
                     objectName: "starredMenuButton"
                     Layout.preferredWidth: 48
                     Layout.preferredHeight: 48
-                    visible: !root.searchActive && root.messages.length > 0
+                    visible: root.messages.length > 0
                     iconSource: Qt.resolvedUrl("icons/menu.svg")
                     iconSize: 22
                     Accessible.name: qsTr("More options")
@@ -203,23 +224,71 @@ Rectangle {
                         x: 8
                         y: 9
                         diameter: 24
-                        title: row.modelData.from_me ? qsTr("You") : MessageSummary.sender(row.modelData)
+                        // The heading's writer: a one-to-one chat's saved name, not the push name.
+                        title: headingLine.parts[0]
                         jid: String(row.modelData.from_me ? "" : (root.directChat(row.modelData) ? row.modelData.chat_jid : row.modelData.sender_jid) || "")
                         source: Theme.fileUrl(root.writerAvatar(row.modelData))
                     }
 
-                    Label {
+                    // Each name is a label of its own, as wide as its text, so
+                    // a Hebrew name neither turns the line right to left nor
+                    // pushes it to the right edge; the arrow is drawn, as not
+                    // every phone font has "\u25B8".
+                    Item {
+                        id: headingLine
                         objectName: "starredHeading"
-                        // Names and group titles are written by other people.
-                        textFormat: Text.PlainText
+                        readonly property var parts: root.headingParts(row.modelData)
                         x: 41
                         anchors.verticalCenter: writerPicture.verticalCenter
                         width: Math.max(0, when.x - x - 8)
-                        text: root.heading(row.modelData)
-                        color: Theme.text
-                        font.pixelSize: 16
-                        font.weight: Font.Medium
-                        elide: Text.ElideRight
+                        height: fromName.height
+
+                        Label {
+                            id: fromName
+                            objectName: "starredHeadingFrom"
+                            // Names and group titles are written by other people.
+                            textFormat: Text.PlainText
+                            width: Math.min(implicitWidth, Math.max(0, headingLine.width - 22 - Math.min(toName.implicitWidth, headingLine.width / 2)))
+                            text: headingLine.parts[0]
+                            color: Theme.text
+                            font.pixelSize: 16
+                            font.weight: Font.Medium
+                            elide: Text.ElideRight
+                        }
+
+                        Canvas {
+                            id: arrow
+                            x: fromName.width + 8
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 5
+                            height: 7
+                            property color fillColor: Theme.text
+                            onFillColorChanged: requestPaint()
+                            onPaint: {
+                                const ctx = getContext("2d")
+                                ctx.reset()
+                                ctx.fillStyle = fillColor
+                                ctx.beginPath()
+                                ctx.moveTo(0, 0)
+                                ctx.lineTo(width, height / 2)
+                                ctx.lineTo(0, height)
+                                ctx.closePath()
+                                ctx.fill()
+                            }
+                        }
+
+                        Label {
+                            id: toName
+                            objectName: "starredHeadingTo"
+                            textFormat: Text.PlainText
+                            x: arrow.x + arrow.width + 9
+                            width: Math.min(implicitWidth, Math.max(0, headingLine.width - x))
+                            text: headingLine.parts[1]
+                            color: Theme.text
+                            font.pixelSize: 16
+                            font.weight: Font.Medium
+                            elide: Text.ElideRight
+                        }
                     }
 
                     Label {
@@ -282,8 +351,13 @@ Rectangle {
                             x: 12
                             y: 7
                             width: Math.min(implicitWidth, bubble.width - meta.width - 34)
-                            text: SearchHighlight.markup(MessageSummary.body(row.modelData), root.searchActive ? root.query : "", Theme.searchMatch)
-                            textFormat: Text.StyledText
+                            // The dark theme boxes the match, which needs rich
+                            // text; the body is escaped either way.
+                            readonly property bool boxed: Theme.androidDark && root.searchActive && root.query.trim() !== ""
+                            text: boxed
+                                ? SearchHighlight.boxMarkup(MessageSummary.body(row.modelData), root.query, Theme.searchMatchBox, Theme.searchMatchBoxText)
+                                : SearchHighlight.markup(MessageSummary.body(row.modelData), root.searchActive ? root.query : "", Theme.searchMatch)
+                            textFormat: boxed ? Text.RichText : Text.StyledText
                             color: Theme.text
                             font.pixelSize: 16
                             wrapMode: Text.Wrap

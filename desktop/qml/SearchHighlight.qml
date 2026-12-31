@@ -20,7 +20,7 @@ QtObject {
 
     // Matching is case-insensitive on a lowercased copy, and the slices come
     // from the original so the result keeps the sender's own capitalisation.
-    function markup(text, query, color) {
+    function around(text, query, open, close) {
         const source = oneLine(text)
         const needle = oneLine(query)
         if (needle.length === 0)
@@ -30,7 +30,17 @@ QtObject {
         if (at < 0)
             return escapeHtml(source)
         return escapeHtml(source.slice(0, at))
-            + "<font color=\"" + color + "\"><b>" + escapeHtml(source.slice(at, at + needle.length)) + "</b></font>"
+            + open + escapeHtml(source.slice(at, at + needle.length)) + close
             + escapeHtml(source.slice(at + needle.length))
+    }
+
+    function markup(text, query, color) {
+        return around(text, query, "<font color=\"" + color + "\"><b>", "</b></font>")
+    }
+
+    // The matched run on a box of its own, as WhatsApp's app draws it in
+    // Starred. Styled text has no background, so this is for Text.RichText.
+    function boxMarkup(text, query, background, color) {
+        return around(text, query, "<span style=\"background-color:" + background + ";color:" + color + "\">", "</span>")
     }
 }

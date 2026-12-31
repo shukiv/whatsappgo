@@ -45,6 +45,8 @@ Popup {
     // A destructive confirmation puts its weight on the red action, the way
     // WhatsApp Web does for leaving, clearing and deleting.
     property bool destructive: false
+    // WhatsApp's Android app has both actions as plain coloured words.
+    readonly property bool textButtons: Theme.androidPalette
     property int preferredWidth: 420
     property int preferredHeight: 0
 
@@ -159,12 +161,12 @@ Popup {
                 onClicked: root.reject()
                 background: Rectangle {
                     radius: 19
-                    color: cancelButton.hovered ? Theme.hoverRow : "transparent"
+                    color: cancelButton.hovered || cancelButton.down ? Theme.hoverRow : "transparent"
                 }
                 contentItem: Label {
                     id: cancelLabel
                     text: root.cancelText
-                    color: Theme.text
+                    color: root.textButtons ? Theme.primary : Theme.text
                     font.pixelSize: 14
                     font.weight: Font.Medium
                     horizontalAlignment: Text.AlignHCenter
@@ -183,7 +185,9 @@ Popup {
                 onClicked: root.accept()
                 background: Rectangle {
                     radius: 19
-                    color: !acceptButton.enabled
+                    color: root.textButtons
+                        ? (acceptButton.hovered || acceptButton.down ? Theme.hoverRow : "transparent")
+                        : !acceptButton.enabled
                         ? Theme.surfaceMuted
                         : root.destructive
                             ? (acceptButton.hovered ? Qt.darker(Theme.danger, 1.1) : Theme.danger)
@@ -192,7 +196,9 @@ Popup {
                 contentItem: Label {
                     id: acceptLabel
                     text: root.acceptText
-                    color: acceptButton.enabled ? Theme.primaryText : Theme.textMuted
+                    color: !acceptButton.enabled ? Theme.textMuted
+                        : !root.textButtons ? Theme.primaryText
+                        : root.destructive ? Theme.danger : Theme.primary
                     font.pixelSize: 14
                     font.weight: Font.Medium
                     horizontalAlignment: Text.AlignHCenter

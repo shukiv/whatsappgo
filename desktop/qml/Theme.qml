@@ -162,6 +162,10 @@ QtObject {
     // The words a search matched in a message: green on the Web, bold in the
     // text's own colour in WhatsApp's Android app.
     readonly property color searchMatch: androidPalette ? text : primary
+    // Starred search in the app's dark theme boxes the match instead: dark
+    // letters on a light box, sampled off the phone.
+    readonly property color searchMatchBox: "#F7F8FA"
+    readonly property color searchMatchBoxText: "#0A1014"
     readonly property color touchSelection: dark ? "#3321C063" : "#3325D366"
     // Chat-filter pills. The live client draws one hairline for every state and
     // marks the selected filter with the fill and a darker green label.

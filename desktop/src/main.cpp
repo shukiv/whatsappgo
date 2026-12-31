@@ -1195,8 +1195,9 @@ int main(int argc, char *argv[])
                     if (messageScrollTest && method == QStringLiteral("message.edit"))
                         ++messageEdits;
                     QJsonValue result = QJsonObject{};
-                    // Two starred messages: one's own in a one-to-one chat and
-                    // somebody else's in a group, newest first.
+                    // Three starred messages, newest first: one's own in a
+                    // one-to-one chat, a saved contact's in a group, and one from
+                    // a saved contact whose name is Hebrew and push name is not.
                     if (searchResultsTest && method == QStringLiteral("messages.starred")) {
                         const auto now = QDateTime::currentMSecsSinceEpoch();
                         result = QJsonObject{{QStringLiteral("items"), QJsonArray{
@@ -1208,8 +1209,14 @@ int main(int argc, char *argv[])
                             QJsonObject{{QStringLiteral("id"), QStringLiteral("s2")}, {QStringLiteral("chat_jid"), QStringLiteral("120363000000000001@g.us")},
                                         {QStringLiteral("chat_title"), QStringLiteral("Family")}, {QStringLiteral("from_me"), false},
                                         {QStringLiteral("sender_jid"), QStringLiteral("573001234568@s.whatsapp.net")}, {QStringLiteral("sender_name"), QStringLiteral("Ana")},
+                                        {QStringLiteral("sender_contact"), QStringLiteral("Ana Maria")},
                                         {QStringLiteral("kind"), QStringLiteral("text")}, {QStringLiteral("body"), QStringLiteral("Dinner on Friday")},
-                                        {QStringLiteral("timestamp"), now - 120000}, {QStringLiteral("starred"), true}}}}};
+                                        {QStringLiteral("timestamp"), now - 120000}, {QStringLiteral("starred"), true}},
+                            QJsonObject{{QStringLiteral("id"), QStringLiteral("s3")}, {QStringLiteral("chat_jid"), QStringLiteral("573001110001@s.whatsapp.net")},
+                                        {QStringLiteral("chat_title"), QStringLiteral("\u05D3\u05E0\u05D4")}, {QStringLiteral("from_me"), false},
+                                        {QStringLiteral("sender_jid"), QStringLiteral("573001110001@s.whatsapp.net")}, {QStringLiteral("sender_name"), QStringLiteral("Sam")},
+                                        {QStringLiteral("kind"), QStringLiteral("text")}, {QStringLiteral("body"), QStringLiteral("Lunch?")},
+                                        {QStringLiteral("timestamp"), now - 180000}, {QStringLiteral("starred"), true}}}}};
                     }
                     if (searchResultsTest && method == QStringLiteral("message.star")
                             && !request.value(QStringLiteral("params")).toObject().value(QStringLiteral("starred")).toBool(true))
@@ -9974,6 +9981,11 @@ QtObject {
                 QStringLiteral("a message body was rendered as markup instead of text"));
         require(bodyText.contains(QStringLiteral("<font color=\"#25D366\"><b>Hola</b></font>")),
                 QStringLiteral("the matched run in a message body was not tinted"));
+        QQmlExpression boxed(qmlContext(standalone.get()), standalone.get(),
+                             QStringLiteral("SearchHighlight.boxMarkup('<img src=x> hola & co', 'hola', '#F7F8FA', '#0A1014')"));
+        const auto boxedText = boxed.evaluate().toString();
+        require(!boxed.hasError() && boxedText == QStringLiteral("&lt;img src=x&gt; <span style=\"background-color:#F7F8FA;color:#0A1014\">hola</span> &amp; co"),
+                QStringLiteral("a boxed match read \"%1\"").arg(boxedText));
 
         standalone->setProperty("contactHits", QVariantList{});
         QCoreApplication::processEvents();
@@ -10111,18 +10123,62 @@ QtObject {
             // Names and group titles are other people's text: never markup.
             QQuickItem *headingRow = nullptr;
             QMetaObject::invokeMethod(starredList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, headingRow), Q_ARG(int, 1));
-            auto *heading = headingRow ? headingRow->findChild<QQuickItem *>(QStringLiteral("starredHeading")) : nullptr;
-            const bool plainHeading = heading && heading->property("textFormat").toInt() == Qt::PlainText;
+            bool plainHeading = headingRow != nullptr;
+            for (const char *name : {"starredHeadingFrom", "starredHeadingTo"}) {
+                auto *label = headingRow ? headingRow->findChild<QQuickItem *>(QLatin1String(name)) : nullptr;
+                plainHeading = plainHeading && label && label->property("textFormat").toInt() == Qt::PlainText;
+            }
+            // A Hebrew name stays where it is in a left-to-right line, "name
+            // ▸ You", and the small picture's letter is that saved name's.
+            QString hebrewRow = QStringLiteral("no row");
+            QQuickItem *hebrew = nullptr;
+            QMetaObject::invokeMethod(starredList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, hebrew), Q_ARG(int, 2));
+            if (hebrew) {
+                auto *from = hebrew->findChild<QQuickItem *>(QStringLiteral("starredHeadingFrom"));
+                auto *to = hebrew->findChild<QQuickItem *>(QStringLiteral("starredHeadingTo"));
+                auto *picture = hebrew->findChild<QQuickItem *>(QStringLiteral("starredWriterAvatar"));
+                if (from && to && picture)
+                    hebrewRow = QStringLiteral("%1|%2|%3 picture %4")
+                        .arg(from->property("text").toString(), to->property("text").toString())
+                        .arg(from->x() == 0 && from->width() <= from->implicitWidth() && to->x() > from->x() + from->width())
+                        .arg(picture->property("title").toString());
+            }
             const bool firstRowShown = tapFirstRow();
             settle(300);
             const QString starredTapped = starredScreen() + QLatin1Char(' ') + mainRoot->property("pendingMessageJumpId").toString();
             QMetaObject::invokeMethod(mainRoot, "navigateBack", Q_RETURN_ARG(QVariant, wentBack));
             settle(300);
             const QString starredBack = starredScreen();
+            auto *starredTheme = engine.singletonInstance<QObject *>(QStringLiteral("org.whatsappgo"), QStringLiteral("Theme"));
+            const QVariant starredMode = starredTheme->property("preferredMode");
+            const bool starredPalette = starredTheme->property("androidPalette").toBool();
+            starredTheme->setProperty("preferredMode", QStringLiteral("dark"));
+            starredTheme->setProperty("androidPalette", true);
             starred->setProperty("searchActive", true);
+            settle(100);
+            const auto shownButtons = [&] {
+                QString shown;
+                for (const char *name : {"starredSearchButton", "starredClearButton", "starredMenuButton"}) {
+                    auto *button = starred->findChild<QQuickItem *>(QLatin1String(name));
+                    shown += button && button->isVisible() ? QLatin1Char('1') : QLatin1Char('0');
+                }
+                return shown;
+            };
+            const QString emptySearchButtons = shownButtons();
             starred->setProperty("query", QStringLiteral("dinner"));
             settle(200);
             const QString starredSearch = starredScreen();
+            const QString searchButtons = shownButtons();
+            QMetaObject::invokeMethod(starredList, "forceLayout");
+            QQuickItem *matchRow = nullptr;
+            QMetaObject::invokeMethod(starredList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, matchRow), Q_ARG(int, 0));
+            auto *matchBody = matchRow ? matchRow->findChild<QQuickItem *>(QStringLiteral("starredBody")) : nullptr;
+            const bool boxedMatch = matchBody && matchBody->property("textFormat").toInt() == Qt::RichText
+                && matchBody->property("text").toString().contains(
+                    QStringLiteral("<span style=\"background-color:#f7f8fa;color:#0a1014\">Dinner</span>"));
+            starredTheme->setProperty("preferredMode", starredMode);
+            starredTheme->setProperty("androidPalette", starredPalette);
+            settle(100);
             QMetaObject::invokeMethod(mainRoot, "navigateBack", Q_RETURN_ARG(QVariant, wentBack));
             settle(200);
             const QString starredSearchBack = starredScreen() + QStringLiteral(" search ") + QString::number(starred->property("searchActive").toBool());
@@ -10155,26 +10211,47 @@ QtObject {
             settle(300);
             const int unstarsBeforeYes = starredUnstars;
             const bool asked = unstarAll && unstarAll->property("visible").toBool();
+            // On a phone both actions are plain green words, as in the app.
+            QString dialogLook = QStringLiteral("no dialog");
+            if (unstarAll) {
+                starredTheme->setProperty("androidPalette", true);
+                settle(50);
+                const QColor green = starredTheme->property("primary").value<QColor>();
+                const auto part = [&](const char *button, const char *item) {
+                    auto *control = unstarAll->findChild<QQuickItem *>(QLatin1String(button));
+                    auto *drawn = control ? control->property(item).value<QQuickItem *>() : nullptr;
+                    return drawn ? drawn->property("color").value<QColor>() : QColor();
+                };
+                dialogLook = QStringLiteral("%1 %2 %3").arg(part("dialogCancelButton", "contentItem") == green)
+                    .arg(part("dialogAcceptButton", "contentItem") == green).arg(part("dialogAcceptButton", "background").alpha() == 0);
+                starredTheme->setProperty("androidPalette", starredPalette);
+                settle(50);
+            }
             if (unstarAll)
                 QMetaObject::invokeMethod(unstarAll, "accept");
             settle(400);
             const int unstars = starredUnstars;
             mainRoot->setProperty("starredOpen", false);
             settle(100);
-            require(starredFirst == QStringLiteral("page  [You \u25B8 Karen Gomez, Ana \u25B8 Family]")
+            const QString allStarred = QStringLiteral("[You \u25B8 Karen Gomez, Ana Maria \u25B8 Family, \u05D3\u05E0\u05D4 \u25B8 You]");
+            require(starredFirst == QStringLiteral("page  ") + allStarred
                         && plainHeading && firstRowShown && starredTapped == QStringLiteral("none 573001234567 [] s1")
-                        && starredBack == QStringLiteral("page  [You \u25B8 Karen Gomez, Ana \u25B8 Family]")
-                        && starredSearch == QStringLiteral("page  [Ana \u25B8 Family]")
-                        && starredSearchBack == QStringLiteral("page  [You \u25B8 Karen Gomez, Ana \u25B8 Family] search 0")
+                        && hebrewRow == QStringLiteral("\u05D3\u05E0\u05D4|You|1 picture \u05D3\u05E0\u05D4")
+                        && starredBack == QStringLiteral("page  ") + allStarred
+                        && starredSearch == QStringLiteral("page  [Ana Maria \u25B8 Family]")
+                        && emptySearchButtons == QStringLiteral("001") && searchButtons == QStringLiteral("011") && boxedMatch
+                        && starredSearchBack == QStringLiteral("page  ") + allStarred + QStringLiteral(" search 0")
                         && starredLeft == QStringLiteral("none  []")
                         && chatStarredBack == QStringLiteral("page 573001234567")
                         && chatStarredLeft == QStringLiteral("none 573001234567")
-                        && asked && unstarsBeforeYes == 0 && unstars == 2,
+                        && asked && unstarsBeforeYes == 0 && unstars == 3 && dialogLook == QStringLiteral("1 1 1"),
                     QStringLiteral("the phone's Starred page: opened \"%1\", a tap \"%2\", Back \"%3\", search \"%4\", "
                                    "Back from the search \"%5\", Back again \"%6\"; one chat's page: Back \"%7\", Back again \"%8\"; "
-                                   "Unstar all asked %9, unstarred %10 before yes and %11 after; headings plain %12")
+                                   "Unstar all asked %9, unstarred %10 before yes and %11 after; headings plain %12; "
+                                   "the Hebrew row \"%13\"; search buttons empty %14, typed %15, match boxed %16")
                         .arg(starredFirst, starredTapped, starredBack, starredSearch, starredSearchBack, starredLeft, chatStarredBack, chatStarredLeft)
-                        .arg(asked).arg(unstarsBeforeYes).arg(unstars).arg(plainHeading));
+                        .arg(asked).arg(unstarsBeforeYes).arg(unstars).arg(plainHeading)
+                        .arg(hebrewRow, emptySearchButtons, searchButtons).arg(boxedMatch) + QStringLiteral("; phone dialog ") + dialogLook);
             mainRoot->setProperty("touchFirst", false);
         }
         // Fast typing into the chat search loses nothing, even while the
