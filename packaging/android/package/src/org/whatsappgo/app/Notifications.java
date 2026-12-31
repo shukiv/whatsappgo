@@ -101,7 +101,20 @@ public final class Notifications
         boolean silent;
         final List<Line> lines = new ArrayList<>();
     }
+    // Keyed by account and chat: two accounts may share a chat.
     private static final Map<String, Chat> unread = new HashMap<>();
+
+    private static String keyOf(String socket, String chatJid)
+    {
+        return socket + "\n" + chatJid;
+    }
+
+    // The notification's tag: the chat, and the account's socket when there is
+    // one, so the same chat in two accounts gets two notifications.
+    private static String tagOf(String socket, String chatJid)
+    {
+        return socket.isEmpty() ? chatJid : socket + "|" + chatJid;
+    }
 
     private Notifications() {}
 
@@ -169,36 +182,37 @@ public final class Notifications
         // Two writers may share a name; their addresses tell them apart.
         String senderJid = n.optString("sender_jid");
         String key = group && !senderJid.isEmpty() ? senderJid : chatJid;
+        String socket = n.optString("socket");
         synchronized (unread) {
-            Chat chat = unread.get(chatJid);
+            Chat chat = unread.get(keyOf(socket, chatJid));
             if (chat == null) {
                 chat = new Chat();
-                unread.put(chatJid, chat);
+                unread.put(keyOf(socket, chatJid), chat);
             }
             chat.title = title;
             chat.icon = n.optString("icon");
-            chat.socket = n.optString("socket");
+            chat.socket = socket;
             chat.group = group;
             chat.silent = n.optBoolean("silent");
             chat.lines.add(new Line(writer, key, said, System.currentTimeMillis()));
             while (chat.lines.size() > KEPT)
                 chat.lines.remove(0);
         }
-        show(context.getApplicationContext(), chatJid, false);
+        show(context.getApplicationContext(), socket, chatJid, false);
     }
 
     // Posts a chat's notification from what is kept for it, and the summary.
     // quietly: put back after one of its actions, which must not ring again.
-    static void show(Context app, String chatJid, boolean quietly)
+    static void show(Context app, String socket, String chatJid, boolean quietly)
     {
         Chat chat;
         List<Line> lines;
         synchronized (unread) {
-            chat = unread.get(chatJid);
+            chat = unread.get(keyOf(socket, chatJid));
             if (chat == null) {
                 // Nothing kept, as after the app was restarted: the
                 // notification has nothing left to say.
-                manager(app).cancel(chatJid, 1);
+                manager(app).cancel(tagOf(socket, chatJid), 1);
                 summarize(app);
                 return;
             }
@@ -209,6 +223,10 @@ public final class Notifications
             .putExtra(EXTRA_CHAT, chatJid)
             .putExtra(EXTRA_TOKEN, token(app))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        // One intent per notification: with a request code alone, two chats
+        // whose codes collide would share one, and a tap open the other.
+        if (Build.VERSION.SDK_INT >= 29)
+            open.setIdentifier(tagOf(socket, chatJid));
         PendingIntent pending = PendingIntent.getActivity(app, chatJid.hashCode(), open,
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         // Small and compressed: every message carries its writer's picture
@@ -261,7 +279,7 @@ public final class Notifications
                     .setSemanticAction(Notification.Action.SEMANTIC_ACTION_MUTE)
                     .build());
         }
-        manager(app).notify(chatJid, 1, builder.build());
+        manager(app).notify(tagOf(socket, chatJid), 1, builder.build());
         summarize(app);
     }
 
@@ -298,28 +316,28 @@ public final class Notifications
     }
 
     // After Reply: the answer joins the conversation, marked when it failed.
-    static void replied(Context app, String chatJid, String text, boolean sent)
+    static void replied(Context app, String socket, String chatJid, String text, boolean sent)
     {
         synchronized (unread) {
-            Chat chat = unread.get(chatJid);
+            Chat chat = unread.get(keyOf(socket, chatJid));
             if (chat != null) {
                 chat.lines.add(new Line(null, null, clip(sent ? text : text + " (not sent)", 1024), System.currentTimeMillis()));
                 while (chat.lines.size() > KEPT)
                     chat.lines.remove(0);
             }
         }
-        show(app, chatJid, true);
+        show(app, socket, chatJid, true);
     }
 
     // The chat was read or muted from its notification, or the notification
     // was put away: nothing of it is kept any longer.
-    static void forget(Context app, String chatJid, boolean cancel)
+    static void forget(Context app, String socket, String chatJid, boolean cancel)
     {
         synchronized (unread) {
-            unread.remove(chatJid);
+            unread.remove(keyOf(socket, chatJid));
         }
         if (cancel)
-            manager(app).cancel(chatJid, 1);
+            manager(app).cancel(tagOf(socket, chatJid), 1);
         summarize(app);
     }
 
@@ -329,14 +347,19 @@ public final class Notifications
     // extra added to it must not be able to send that answer elsewhere.
     private static PendingIntent action(Context app, String name, String chatJid, String socket, boolean mutable)
     {
+        // The data makes each action of each chat of each account an intent of
+        // its own. A request code alone can collide, and FLAG_UPDATE_CURRENT
+        // would then hand one chat's Reply the other chat's extras.
         Intent intent = new Intent(app, NotificationActions.class)
             .setAction(name)
+            .setData(new Uri.Builder().scheme("whatsappgo-notification").authority("action")
+                         .appendPath(name).appendPath(socket).appendPath(chatJid).build())
             .putExtra(EXTRA_CHAT, chatJid)
             .putExtra(EXTRA_SOCKET, socket)
             .putExtra(EXTRA_SIGNATURE, sign(app, name, chatJid, socket));
         int flags = PendingIntent.FLAG_UPDATE_CURRENT
             | (mutable ? (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0) : PendingIntent.FLAG_IMMUTABLE);
-        return PendingIntent.getBroadcast(app, (name + chatJid).hashCode(), intent, flags);
+        return PendingIntent.getBroadcast(app, 0, intent, flags);
     }
 
     private static String sign(Context app, String name, String chatJid, String socket)

@@ -42,7 +42,7 @@ public final class NotificationActions extends BroadcastReceiver
                 || !Notifications.validChat(chat))
             return;
         if (Notifications.ACTION_DISMISS.equals(action)) {
-            Notifications.forget(app, chat, false);
+            Notifications.forget(app, socket, chat, false);
             return;
         }
         if (!Notifications.validSocket(app, socket))
@@ -55,7 +55,7 @@ public final class NotificationActions extends BroadcastReceiver
             typed = answer == null ? "" : answer.toString().trim();
             if (typed.isEmpty() || typed.length() > REPLY_MAX) {
                 // Put the notification back, or it spins for ever.
-                Notifications.show(app, chat, true);
+                Notifications.show(app, socket, chat, true);
                 return;
             }
         }
@@ -79,13 +79,13 @@ public final class NotificationActions extends BroadcastReceiver
                 }
                 boolean done = call(socket, method, params);
                 if (reply)
-                    Notifications.replied(app, chat, text, done);
+                    Notifications.replied(app, socket, chat, text, done);
                 else if (done)
-                    Notifications.forget(app, chat, true);
+                    Notifications.forget(app, socket, chat, true);
                 else
-                    Notifications.show(app, chat, true);
+                    Notifications.show(app, socket, chat, true);
             } catch (JSONException impossible) {
-                Notifications.show(app, chat, true);
+                Notifications.show(app, socket, chat, true);
             } finally {
                 pending.finish();
             }
