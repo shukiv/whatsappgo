@@ -1096,7 +1096,13 @@ Item {
                         // Without the quoted message here its own name is unknown
                         // and the number stands in for it.
                         readonly property bool namedByNumber: ownName === "" || /^[+\d]/.test(ownName)
-                        readonly property string otherNumber: groupQuote && savedName === "" && !namedByNumber ? number : ""
+                        // On the desktop, as on WhatsApp Web, someone not saved is
+                        // quoted by the number with "~" and their own name after it.
+                        readonly property string directPushName: directChat && !root.touchFirst && !root.modelData.reply_from_me
+                            && backend.selectedChat.unsaved_number ? String(backend.selectedChat.push_name || "") : ""
+                        // The grey words after the name.
+                        readonly property string aside: groupQuote && savedName === "" && !namedByNumber ? number
+                            : directPushName !== "" ? "~\u00a0" + directPushName : ""
                         readonly property color writerColour: Theme.senderColor(root.modelData.reply_sender_jid)
                         readonly property bool rightAligned: effectiveHorizontalAlignment === Text.AlignRight
                         text: root.modelData.reply_from_me ? qsTr("You")
@@ -1116,10 +1122,11 @@ Item {
                         Label {
                             id: replyNumber
                             objectName: "replyQuoteNumber"
-                            visible: replySender.otherNumber !== ""
-                            text: replySender.otherNumber
+                            visible: replySender.aside !== ""
+                            text: replySender.aside
                             textFormat: Text.PlainText
-                            color: Theme.textMuted
+                            color: replySender.groupQuote ? Theme.textMuted
+                                : root.modelData.from_me ? Theme.replyTextOutgoing : Theme.replyTextIncoming
                             font.pixelSize: 11
                             x: replySender.rightAligned ? 0
                                 : replySender.leftPadding + Math.min(replySender.contentWidth, replySender.width - replySender.rightPadding) + 6

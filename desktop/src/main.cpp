@@ -9852,6 +9852,39 @@ QtObject {
         require(!mainRoot->property("narrow").toBool() && sidebar->isVisible() && pane->isVisible()
                     && rail->isVisible() && !back->isVisible(),
                 QStringLiteral("a wide window does not show the list and the conversation side by side"));
+        // On the desktop, as on WhatsApp Web, a quote of someone not saved
+        // names them by the number, with "~" and their own name after it in
+        // grey.
+        {
+            const QString owl = QStringLiteral("100000000000099@lid");
+            backend.openChat(owl, QStringLiteral("+57 300 7654321"));
+            backend.refreshChats();
+            settle(400);
+            auto *messages = qobject_cast<MessageListModel *>(backend.messages());
+            if (messages)
+                messages->upsert(QVariantMap{
+                    {QStringLiteral("id"), QStringLiteral("owl-quote")}, {QStringLiteral("kind"), QStringLiteral("text")},
+                    {QStringLiteral("chat_jid"), owl}, {QStringLiteral("body"), QStringLiteral("Yes")}, {QStringLiteral("from_me"), true},
+                    {QStringLiteral("reply_to"), QStringLiteral("owl-1")}, {QStringLiteral("reply_sender"), QStringLiteral("NIGHTOWL")},
+                    {QStringLiteral("reply_preview"), QStringLiteral("Buenos d\u00edas")},
+                    {QStringLiteral("timestamp"), QDateTime::currentMSecsSinceEpoch()}, {QStringLiteral("status"), QStringLiteral("read")}});
+            settle(200);
+            QMetaObject::invokeMethod(messageList, "forceLayout");
+            QString quote = QStringLiteral("no quote");
+            for (int index = 0; index < messageList->property("count").toInt(); ++index) {
+                QQuickItem *row = nullptr;
+                QMetaObject::invokeMethod(messageList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, index));
+                auto *sender = row ? row->findChild<QQuickItem *>(QStringLiteral("replyQuoteSender")) : nullptr;
+                auto *aside = row ? row->findChild<QQuickItem *>(QStringLiteral("replyQuoteNumber")) : nullptr;
+                if (sender && aside)
+                    quote = QStringLiteral("%1|%2").arg(sender->property("text").toString(),
+                                                        aside->isVisible() ? aside->property("text").toString() : QString());
+            }
+            if (messages)
+                messages->remove(QStringLiteral("owl-quote"));
+            require(!mainRoot->property("touchFirst").toBool() && quote == QStringLiteral("+57 300 7654321|~\u00a0NIGHTOWL"),
+                    QStringLiteral("a desktop quote of someone not saved reads \"%1\"").arg(quote));
+        }
         return passed ? EXIT_SUCCESS : WHATSAPPGO_TEST_FAILURE();
     }
     if (searchResultsTest) {
