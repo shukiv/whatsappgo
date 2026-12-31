@@ -10274,6 +10274,52 @@ QtObject {
                         && sent == QStringLiteral("15550000001@s.whatsapp.net=604800") && reopened == opened,
                     QStringLiteral("the disappearing timer: opened \"%1\", a tap on 7 days sent \"%2\" and closed it %3, reopened \"%4\"")
                         .arg(opened, sent).arg(closed).arg(reopened));
+            // A phone shows a page of its own: the people under the title,
+            // a tap applies and the page stays, Back leaves it.
+            const bool wasTouch = mainRoot->property("touchFirst").toBool();
+            mainRoot->setProperty("touchFirst", true);
+            settle(100);
+            QMetaObject::invokeMethod(mainRoot, "openDisappearing");
+            settle(300);
+            auto *page = item("disappearingPage");
+            std::function<QQuickItem *(QQuickItem *, const QString &)> pageItem = [&pageItem](QQuickItem *from, const QString &name) -> QQuickItem * {
+                if (!from)
+                    return nullptr;
+                if (from->objectName() == name)
+                    return from;
+                const auto children = from->childItems();
+                for (auto *child : children)
+                    if (auto *hit = pageItem(child, name))
+                        return hit;
+                return nullptr;
+            };
+            const auto pageRows = [&] {
+                QStringList shown;
+                for (const int seconds : {86400, 604800, 7776000, 0}) {
+                    auto *row = pageItem(page, QStringLiteral("disappearingRow_%1").arg(seconds));
+                    shown << (row ? QString::number(seconds) + (row->property("chosen").toBool() ? QStringLiteral("*") : QString()) : QStringLiteral("-"));
+                }
+                return shown.join(QLatin1Char(','));
+            };
+            auto *people = pageItem(page, QStringLiteral("disappearingPeople"));
+            const QString pageOpened = QStringLiteral("%1|%2|%3").arg(page && page->isVisible())
+                .arg(people ? people->property("text").toString() : QStringLiteral("?"), pageRows());
+            snap(QStringLiteral("disappearing"));
+            narrowDisappearing.clear();
+            if (auto *row = pageItem(page, QStringLiteral("disappearingRow_7776000")))
+                press(row, 40);
+            const QString pageTapped = QStringLiteral("%1|%2|%3").arg(page && page->isVisible())
+                .arg(narrowDisappearing.join(QLatin1Char(' ')), pageRows());
+            QVariant wentBack;
+            QMetaObject::invokeMethod(mainRoot, "navigateBack", Q_RETURN_ARG(QVariant, wentBack));
+            settle(200);
+            const bool pageLeft = page && !page->isVisible() && wentBack.toBool();
+            mainRoot->setProperty("touchFirst", wasTouch);
+            settle(100);
+            require(pageOpened == QStringLiteral("1|You, Alice|86400,604800,7776000,0*")
+                        && pageTapped == QStringLiteral("1|15550000001@s.whatsapp.net=7776000|86400,604800,7776000*,0") && pageLeft,
+                    QStringLiteral("the phone's timer page: opened \"%1\", after a tap on 90 days \"%2\", Back left it %3")
+                        .arg(pageOpened, pageTapped).arg(pageLeft));
         }
         // A poll is drawn in its bubble, as in WhatsApp's app: the question,
         // how many may be chosen, each option with its count and a bar

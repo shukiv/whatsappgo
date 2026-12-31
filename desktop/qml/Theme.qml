@@ -179,6 +179,10 @@ QtObject {
     // in the dark theme and darker in the light one, whichever bubble.
     readonly property color pollMutedOutgoing: androidDark ? "#A1B8AF" : androidLight ? "#4E5F57" : textMuted
     readonly property color pollTrack: dark ? "#1AFFFFFF" : "#17000000"
+    // Full-screen pages in the app (Disappearing messages), sampled: the
+    // rules between parts and an unchosen radio ring.
+    readonly property color pageRule: androidDark ? "#23282C" : androidLight ? "#E7E8E8" : border
+    readonly property color radioRing: androidDark ? "#3E474D" : androidLight ? "#8D9599" : textMuted
     readonly property color conversationSearchPill: androidDark ? "#12181C" : androidLight ? "#F7F5F3" : surfaceMuted
     readonly property color touchSelection: dark ? "#3321C063" : "#3325D366"
     // Chat-filter pills. The live client draws one hairline for every state and

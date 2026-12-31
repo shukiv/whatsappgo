@@ -269,6 +269,7 @@ qt_add_qml_module(whatsappgo
         qml/FeatureRequest.qml
         qml/PollCreationDialog.qml
         qml/PollBubble.qml
+        qml/DisappearingPage.qml
         qml/InteractiveMessageDialog.qml
         qml/GroupInvitationDialog.qml
         qml/CommunityDetailsDialog.qml

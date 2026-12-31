@@ -238,6 +238,17 @@ ApplicationWindow {
     // The phone's Starred page, and the chat a tap on it opened: Back from
     // that chat comes back to the page, as in WhatsApp's app.
     property bool starredOpen: false
+    // On a phone the disappearing timer is a page of its own, as in the app;
+    // a desktop keeps the dialog.
+    property bool disappearingOpen: false
+    function openDisappearing() {
+        if (!backend.selectedChat.jid)
+            return
+        if (touchFirst)
+            disappearingOpen = true
+        else
+            disappearingDialog.open()
+    }
     property string starredReturnChat: ""
     property bool showArchived: false
     property bool infoDrawerOpen: false
@@ -3067,7 +3078,7 @@ ApplicationWindow {
                                     objectName: "conversationDisappearingItem"
                                     text: qsTr("Disappearing messages")
                                     iconSource: Qt.resolvedUrl("icons/disappearing.svg")
-                                    onClicked: { conversationMenu.close(); disappearingDialog.open() }
+                                    onClicked: { conversationMenu.close(); window.openDisappearing() }
                                 }
                                 WhatsAppMenuItem {
                                     objectName: "conversationFavoriteItem"
@@ -4411,7 +4422,7 @@ ApplicationWindow {
                 onGroupActionRequested: (action, member) => {
                     if (action === "retry") backend.refreshGroupInfo()
                     else if (action === "starred") window.openStarred(backend.selectedChat.jid)
-                    else if (action === "disappearing") disappearingDialog.open()
+                    else if (action === "disappearing") window.openDisappearing()
                     else if (action === "favorite") backend.setChatFavorite(backend.selectedChat.jid, !backend.selectedChat.favorite)
                     else if (action === "archive") backend.setChatArchived(backend.selectedChat.jid, !backend.selectedChat.archived)
                     else if (action === "export") exportChatDialog.open()
@@ -4437,7 +4448,7 @@ ApplicationWindow {
                 }
                 onFavoriteChanged: favorite => backend.setChatFavorite(backend.selectedChat.jid, favorite)
                 onBlockChanged: blocked => backend.setContactBlocked(backend.selectedChat.jid, blocked)
-                onDisappearingRequested: disappearingDialog.open()
+                onDisappearingRequested: window.openDisappearing()
                 onStarredRequested: window.openStarred(backend.selectedChat.jid)
                 onExportRequested: exportChatDialog.open()
                 onClearRequested: conversationClearDialog.open()
@@ -4729,6 +4740,27 @@ ApplicationWindow {
         }
     }
 
+    DisappearingPage {
+        id: disappearingPage
+        objectName: "disappearingPage"
+        anchors.fill: parent
+        z: 51
+        visible: window.disappearingOpen && backend.loggedIn
+        people: String(backend.selectedChat.jid || "").endsWith("@g.us") ? window.groupMembersLine()
+            : qsTr("You") + ", " + window.friendlyTitle(backend.selectedChat.title, backend.selectedChat.jid)
+        current: Number(backend.selectedChat.disappearing_seconds || 0)
+        onBackRequested: window.disappearingOpen = false
+        onTimerChosen: seconds => backend.setChatDisappearing(String(backend.selectedChat.jid || ""), seconds)
+        Connections {
+            target: backend
+            // The page is the open chat's; another chat closes it.
+            function onSelectedChatChanged() {
+                if (window.disappearingOpen && !backend.selectedChat.jid)
+                    window.disappearingOpen = false
+            }
+        }
+    }
+
     StarredPage {
         id: starredPage
         objectName: "starredPage"
@@ -4979,6 +5011,10 @@ ApplicationWindow {
         if (Playback.videoActive) {
             if (videoOverlay.item) videoOverlay.item.goBack()
             else Playback.stop()
+            return true
+        }
+        if (window.disappearingOpen) {
+            window.disappearingOpen = false
             return true
         }
         if (window.starredOpen) {
@@ -6092,7 +6128,7 @@ ApplicationWindow {
         chatScoped: true
         objectName: "disappearingMessagesDialog"
         title: qsTr("Disappearing messages")
-        subtitle: qsTr("New messages in this chat disappear after the chosen time. Messages already sent are not affected.")
+        subtitle: qsTr("New messages in this chat disappear after the chosen time. Messages already sent are not affected, and WhatsAppGo still keeps its copies on %1.").arg(Theme.thisDevice)
         // As in WhatsApp's app and on the Web, a tap on a timer applies it:
         // there is no Save.
         showAccept: false
