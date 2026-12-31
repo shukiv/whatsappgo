@@ -254,7 +254,10 @@ void reshowAndroidKeyboard()
 
 // Android draws the status and navigation bar icons white unless told the
 // bars are light. With the app's light theme behind them they were white on
-// white. The icons follow the app's theme, not the phone's.
+// white. The icons follow the app's theme, not the phone's, and so does the
+// status bar, which stayed dark in the light theme: it takes the header's
+// colour, as in WhatsApp's app. The navigation bar turns white in the light
+// theme and keeps the phone's colour in the dark one.
 void followThemeWithSystemBars(QQuickWindow *window)
 {
     // shortcut: WindowInsetsController is API 30+; Android 9 and 10 keep the phone's icons.
@@ -262,15 +265,21 @@ void followThemeWithSystemBars(QQuickWindow *window)
         return;
     auto *dark = new QQmlExpression(qmlContext(window), window, QStringLiteral("Theme.dark"), window);
     dark->setNotifyOnValueChanged(true);
-    const auto apply = [dark] {
+    auto *header = new QQmlExpression(qmlContext(window), window, QStringLiteral("Theme.surface"), window);
+    const auto apply = [dark, header] {
         const bool light = !dark->evaluate().toBool();
-        QNativeInterface::QAndroidApplication::runOnAndroidMainThread([light] {
+        const jint headerColour = jint(header->evaluate().value<QColor>().rgba());
+        QNativeInterface::QAndroidApplication::runOnAndroidMainThread([light, headerColour] {
             constexpr jint lightStatusBars = 8;      // APPEARANCE_LIGHT_STATUS_BARS
             constexpr jint lightNavigationBars = 16; // APPEARANCE_LIGHT_NAVIGATION_BARS
             constexpr jint both = lightStatusBars | lightNavigationBars;
             QJniObject activity = QNativeInterface::QAndroidApplication::context();
-            QJniObject controller = activity.callObjectMethod("getWindow", "()Landroid/view/Window;")
-                .callObjectMethod("getInsetsController", "()Landroid/view/WindowInsetsController;");
+            QJniObject androidWindow = activity.callObjectMethod("getWindow", "()Landroid/view/Window;");
+            // Android 15 draws the app behind the bars and ignores these two.
+            static const jint phoneNavigation = androidWindow.callMethod<jint>("getNavigationBarColor", "()I");
+            androidWindow.callMethod<void>("setStatusBarColor", "(I)V", headerColour);
+            androidWindow.callMethod<void>("setNavigationBarColor", "(I)V", light ? headerColour : phoneNavigation);
+            QJniObject controller = androidWindow.callObjectMethod("getInsetsController", "()Landroid/view/WindowInsetsController;");
             if (controller.isValid())
                 controller.callMethod<void>("setSystemBarsAppearance", "(II)V", light ? both : 0, both);
             return QVariant();
