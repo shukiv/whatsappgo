@@ -1496,6 +1496,27 @@ func (s *Service) handle(ctx context.Context, method string, raw json.RawMessage
 		}
 		s.events.Publish(events.Event{Name: "message.revoked", Data: map[string]string{"chat_jid": p.ChatJID, "message_id": p.MessageID}})
 		return okResult(), nil
+	case "message.delete_for_me":
+		var p struct {
+			ChatJID   string `json:"chat_jid"`
+			MessageID string `json:"message_id"`
+		}
+		if err := decode(raw, &p); err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(p.ChatJID) == "" || strings.TrimSpace(p.MessageID) == "" {
+			return nil, errors.New("chat_jid and message_id are required")
+		}
+		deleter, ok := s.gateway.(gateway.MessageForMeDeleter)
+		if !ok {
+			return nil, errors.New("delete for me is not available")
+		}
+		// The gateway emits message.deleted itself, as it does for a delete
+		// made on the phone.
+		if err := deleter.DeleteMessageForMe(ctx, p.ChatJID, p.MessageID); err != nil {
+			return nil, err
+		}
+		return okResult(), nil
 	case "contact.resolve":
 		var p phoneParams
 		if err := decode(raw, &p); err != nil {

@@ -619,9 +619,9 @@ ApplicationWindow {
         && selectedMessages.every(m => messageActionAllowed(m.message, "star"))
     readonly property bool selectionForwardable: selectedMessages.length > 0
         && selectedMessages.every(m => messageActionAllowed(m.message, "forward"))
-    // Only one's own messages can be deleted for everyone, as in the menu.
+    // Any message can be deleted for oneself; the dialog offers "for
+    // everyone" only when every one of them is one's own.
     readonly property bool selectionDeletable: selectedMessages.length > 0
-        && selectedMessages.every(m => m.from_me && !(m.message && m.message.revoked))
 
     // The message menu's rules for its rows, for the phone's selection bar.
     function messageActionAllowed(message, action) {
@@ -636,7 +636,7 @@ ApplicationWindow {
         case "forward":
             return !message.revoked && !viewOnce
         case "delete":
-            return Boolean(message.from_me) && !message.revoked
+            return true
         case "info":
             return Boolean(message.from_me)
         case "copy":
@@ -715,8 +715,12 @@ ApplicationWindow {
         editDialog.open()
     }
 
+    // Each is a message, or a selection record carrying one.
     function requestDelete(messages) {
-        deleteDialog.messages = messages.map(m => ({ id: String(m.id), sender_jid: String(m.sender_jid || "") }))
+        deleteDialog.messages = messages.map(m => ({
+            id: String(m.id), sender_jid: String(m.sender_jid || ""), from_me: Boolean(m.from_me),
+            revoked: Boolean(m.revoked || (m.message && m.message.revoked))
+        }))
         deleteDialog.open()
     }
 
@@ -2837,8 +2841,7 @@ ApplicationWindow {
                             chatAvatarSource: Theme.fileUrl(backend.selectedChat.avatar_path)
                             ownTitle: backend.status.user_name || ""
                             onEditRequested: (messageId, body) => window.requestEdit(messageId, body)
-                            onDeleteRequested: (messageId, senderJid) =>
-                                window.requestDelete([{ id: messageId, sender_jid: senderJid }])
+                            onDeleteRequested: (messageId, senderJid) => window.requestDelete([modelData])
                             onReplyRequested: (messageId, body) => window.requestReply(messageId, body)
                             onQuotedMessageRequested: messageId => window.jumpToMessage(messageId)
                             onMentionRequested: (jid, name) => backend.openChat(jid, name)
@@ -5705,17 +5708,68 @@ ApplicationWindow {
             }
         }
     }
+    // WhatsApp's "Delete message?": its choices stacked at the right, "for
+    // everyone" only when every message is one's own and still there.
+    component DeleteChoice: AbstractButton {
+        id: choice
+        Layout.alignment: Qt.AlignRight
+        implicitWidth: choiceLabel.implicitWidth + 36
+        implicitHeight: 38
+        Accessible.name: text
+        background: Rectangle {
+            radius: 19
+            color: choice.hovered || choice.visualFocus ? Theme.hoverRow : "transparent"
+            border.width: 1
+            border.color: Theme.border
+        }
+        contentItem: Label {
+            id: choiceLabel
+            text: choice.text
+            color: Theme.primary
+            font.pixelSize: 14
+            font.weight: Font.Medium
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+        }
+    }
     WhatsAppDialog {
         id: deleteDialog
         chatScoped: true
         objectName: "deleteMessageDialog"
-        // Each is { id, sender_jid }, one's own, from the menu or the selection.
+        // Each is { id, sender_jid, from_me, revoked }, from the menu or the selection.
         property var messages: []
-        title: messages.length > 1 ? qsTr("Delete %1 messages for everyone?").arg(messages.length)
-                                   : qsTr("Delete this message for everyone?")
-        acceptText: qsTr("Delete")
-        destructive: true
-        onAccepted: messages.forEach(m => backend.deleteMessage(m.id, m.sender_jid))
+        readonly property bool everyoneAllowed: messages.length > 0 && messages.every(m => m.from_me && !m.revoked)
+        title: messages.length > 1 ? qsTr("Delete %1 messages?").arg(messages.length) : qsTr("Delete message?")
+        showAccept: false
+        showCancel: false
+        function deleteAll(forEveryone) {
+            if (!visible || !confirmationMatches || (forEveryone && !everyoneAllowed))
+                return
+            const chosen = messages
+            close()
+            chosen.forEach(m => forEveryone ? backend.deleteMessage(m.id, m.sender_jid) : backend.deleteMessageForMe(m.id))
+        }
+        ColumnLayout {
+            Layout.fillWidth: true
+            Layout.bottomMargin: 20
+            spacing: 8
+            DeleteChoice {
+                objectName: "deleteForEveryoneButton"
+                visible: deleteDialog.everyoneAllowed
+                text: qsTr("Delete for everyone")
+                onClicked: deleteDialog.deleteAll(true)
+            }
+            DeleteChoice {
+                objectName: "deleteForMeButton"
+                text: qsTr("Delete for me")
+                onClicked: deleteDialog.deleteAll(false)
+            }
+            DeleteChoice {
+                objectName: "deleteCancelButton"
+                text: qsTr("Cancel")
+                onClicked: deleteDialog.reject()
+            }
+        }
     }
 
     // Dropping a file onto the conversation attaches it, as WhatsApp Web does.

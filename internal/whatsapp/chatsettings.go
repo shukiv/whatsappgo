@@ -507,6 +507,62 @@ func (c *Client) SetMessageStarred(ctx context.Context, chatJID, messageID, send
 	return nil
 }
 
+// deleteForMePatch is WhatsApp's "Delete for me" for one message. The key
+// names the message as the star's does; its version is 3, as WhatsApp's
+// clients send it (Baileys' chat-utils.ts), and the time is in seconds.
+func deleteForMePatch(m model.Message) (appstate.PatchInfo, error) {
+	target, err := types.ParseJID(m.ChatJID)
+	if err != nil {
+		return appstate.PatchInfo{}, err
+	}
+	fromMe, participant := "0", "0"
+	if m.FromMe {
+		fromMe = "1"
+	} else if target.Server == types.GroupServer && strings.TrimSpace(m.SenderJID) != "" {
+		sender, err := types.ParseJID(m.SenderJID)
+		if err != nil {
+			return appstate.PatchInfo{}, err
+		}
+		participant = sender.ToNonAD().String()
+	}
+	return appstate.PatchInfo{
+		Type: appstate.WAPatchRegularHigh,
+		Mutations: []appstate.MutationInfo{{
+			Index:   []string{appstate.IndexDeleteMessageForMe, target.String(), m.ID, fromMe, participant},
+			Version: 3,
+			Value: &waSyncAction.SyncActionValue{
+				DeleteMessageForMeAction: &waSyncAction.DeleteMessageForMeAction{
+					DeleteMedia:      proto.Bool(false),
+					MessageTimestamp: proto.Int64(m.Timestamp / 1000),
+				},
+			},
+		}},
+	}, nil
+}
+
+// DeleteMessageForMe takes one message off this account, on every linked
+// device, as WhatsApp's "Delete for me" does; the others in the chat keep
+// it. The message's key is read from the stored message, never taken from
+// the caller.
+func (c *Client) DeleteMessageForMe(ctx context.Context, chatJID, messageID string) error {
+	m, err := c.store.GetMessage(ctx, chatJID, messageID)
+	if err != nil {
+		return err
+	}
+	patch, err := deleteForMePatch(m)
+	if err != nil {
+		return err
+	}
+	if err := c.sendAppStatePatch(ctx, patch); err != nil {
+		return err
+	}
+	if err := c.store.DeleteMessageForMe(ctx, m.ChatJID, m.ID); err != nil {
+		return err
+	}
+	c.emit(gateway.Event{Name: "message.deleted", Data: map[string]any{"chat_jid": m.ChatJID, "message_id": m.ID}})
+	return nil
+}
+
 // ForwardMessage re-sends an existing message into another conversation.
 //
 // WhatsApp has no "forward" operation on the wire: a forward is an ordinary

@@ -1162,6 +1162,7 @@ int main(int argc, char *argv[])
     int chatMuteRequests = 0;
     // How many message.delete requests the scroll run's stub received.
     int messageDeletes = 0;
+    int messageDeletesForMe = 0;
     qint64 aliceMutedUntil = 0;
     if (searchResultsTest || composerDraftTest || messageScrollTest || bugReportTest
             || channelPostsTest || channelRowTest || archivedListTest || videoDownloadTest || narrowLayoutTest
@@ -1176,9 +1177,9 @@ int main(int argc, char *argv[])
                                         .arg(stubPath, stubDaemon.errorString());
             return WHATSAPPGO_TEST_FAILURE();
         }
-        QObject::connect(&stubDaemon, &QLocalServer::newConnection, &app, [&stubDaemon, composerDraftTest, messageScrollTest, channelPostsTest, channelRowTest, archivedListTest, narrowLayoutTest, fixtureChannel, ownedChannel, &channelPostRequests, &rejectedDraftSends, &lastChannelPost, &channelMessageSends, &channelTypingReports, &lastChatMute, &chatMuteRequests, &aliceMutedUntil, &messageDeletes] {
+        QObject::connect(&stubDaemon, &QLocalServer::newConnection, &app, [&stubDaemon, composerDraftTest, messageScrollTest, channelPostsTest, channelRowTest, archivedListTest, narrowLayoutTest, fixtureChannel, ownedChannel, &channelPostRequests, &rejectedDraftSends, &lastChannelPost, &channelMessageSends, &channelTypingReports, &lastChatMute, &chatMuteRequests, &aliceMutedUntil, &messageDeletes, &messageDeletesForMe] {
             auto *socket = stubDaemon.nextPendingConnection();
-            QObject::connect(socket, &QLocalSocket::readyRead, socket, [socket, composerDraftTest, messageScrollTest, channelPostsTest, channelRowTest, archivedListTest, narrowLayoutTest, fixtureChannel, ownedChannel, &channelPostRequests, &rejectedDraftSends, &lastChannelPost, &channelMessageSends, &channelTypingReports, &lastChatMute, &chatMuteRequests, &aliceMutedUntil, &messageDeletes] {
+            QObject::connect(socket, &QLocalSocket::readyRead, socket, [socket, composerDraftTest, messageScrollTest, channelPostsTest, channelRowTest, archivedListTest, narrowLayoutTest, fixtureChannel, ownedChannel, &channelPostRequests, &rejectedDraftSends, &lastChannelPost, &channelMessageSends, &channelTypingReports, &lastChatMute, &chatMuteRequests, &aliceMutedUntil, &messageDeletes, &messageDeletesForMe] {
                 while (socket->canReadLine()) {
                     const auto request = QJsonDocument::fromJson(socket->readLine()).object();
                     const auto method = request.value(QStringLiteral("method")).toString();
@@ -1189,6 +1190,8 @@ int main(int argc, char *argv[])
                         continue;
                     if (messageScrollTest && method == QStringLiteral("message.delete"))
                         ++messageDeletes;
+                    if (messageScrollTest && method == QStringLiteral("message.delete_for_me"))
+                        ++messageDeletesForMe;
                     QJsonValue result = QJsonObject{};
                     // One followed channel whose name and description are both
                     // far wider than the panel, and written right to left.
@@ -6986,8 +6989,8 @@ QtObject {
                 const bool addedOne = count->property("text").toString() == QStringLiteral("2")
                     && !shown("messageSelectionReplyButton") && !shown("messageSelectionMenuButton")
                     && shown("messageSelectionStarButton") && shown("messageSelectionForwardButton")
-                    // Someone else's message cannot be deleted for everyone.
-                    && !shown("messageSelectionPhoneDeleteButton") && !popupOpen(own, "quickReactionPopup");
+                    // Any message can be deleted, for oneself at least.
+                    && shown("messageSelectionPhoneDeleteButton") && !popupOpen(own, "quickReactionPopup");
                 require(addedOne, QStringLiteral("one tap on another message did not add it (count %1, reply %2, menu %3, delete %4)")
                                       .arg(count->property("text").toString()).arg(shown("messageSelectionReplyButton"))
                                       .arg(shown("messageSelectionMenuButton")).arg(shown("messageSelectionPhoneDeleteButton")));
@@ -7058,21 +7061,46 @@ QtObject {
                             QStringLiteral("the reply strip names \"%1\", not the contact name \"%2\"")
                                 .arg(authorName, chat.value(QStringLiteral("title")).toString()));
                 }
-                // The bar's Delete asks first; nothing is deleted until OK.
+                // The bar's Delete asks first, as WhatsApp's "Delete message?":
+                // one's own message offers "for everyone" and "for me".
+                auto *question = mainRoot->findChild<QObject *>(QStringLiteral("deleteMessageDialog"));
+                const auto closed = [&] {
+                    for (int waited = 0; waited < 30 && question && question->property("visible").toBool(); ++waited)
+                        pump(50);
+                };
                 if (own && holdOwn()) {
                     const int deletesBefore = messageDeletes;
                     tapItem(item("messageSelectionPhoneDeleteButton"));
-                    auto *question = mainRoot->findChild<QObject *>(QStringLiteral("deleteMessageDialog"));
-                    const bool asked = question && question->property("visible").toBool() && messageDeletes == deletesBefore;
-                    if (question)
-                        QMetaObject::invokeMethod(question, "accept");
+                    pump(200);
+                    const bool asked = question && question->property("visible").toBool() && messageDeletes == deletesBefore
+                        && shown("deleteForEveryoneButton") && shown("deleteForMeButton");
+                    tapItem(item("deleteForEveryoneButton"));
                     for (int waited = 0; waited < 30 && messageDeletes == deletesBefore; ++waited)
                         pump(50);
                     require(asked && messageDeletes == deletesBefore + 1,
-                            QStringLiteral("the bar's Delete: asked first %1, deleted %2 time(s) after OK")
+                            QStringLiteral("the bar's Delete: asked first with both choices %1, deleted for everyone %2 time(s)")
                                 .arg(asked).arg(messageDeletes - deletesBefore));
-                    for (int waited = 0; waited < 30 && question && question->property("visible").toBool(); ++waited)
+                    closed();
+                }
+                // Someone else's message can only be deleted for oneself.
+                if (theirs) {
+                    const int forMeBefore = messageDeletesForMe;
+                    const int everyoneBefore = messageDeletes;
+                    Thumb(applicationWindow, thumb).press(0, centre(theirs), applicationWindow).commit();
+                    pump(int(QGuiApplication::styleHints()->mousePressAndHoldInterval()) + 300);
+                    Thumb(applicationWindow, thumb).release(0, centre(theirs), applicationWindow).commit();
+                    pump(300);
+                    tapItem(item("messageSelectionPhoneDeleteButton"));
+                    pump(200);
+                    const bool onlyForMe = question && question->property("visible").toBool()
+                        && !shown("deleteForEveryoneButton") && shown("deleteForMeButton");
+                    tapItem(item("deleteForMeButton"));
+                    for (int waited = 0; waited < 30 && messageDeletesForMe == forMeBefore; ++waited)
                         pump(50);
+                    require(onlyForMe && messageDeletesForMe == forMeBefore + 1 && messageDeletes == everyoneBefore,
+                            QStringLiteral("deleting someone else's message: only for me offered %1, deleted for me %2, for everyone %3")
+                                .arg(onlyForMe).arg(messageDeletesForMe - forMeBefore).arg(messageDeletes - everyoneBefore));
+                    closed();
                 }
                 // A reaction from above the message sends and ends the selection.
                 if (own && holdOwn()) {

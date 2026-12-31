@@ -203,6 +203,14 @@ func (c *Client) handleEvent(raw any) {
 				"chat_jid": evt.ChatJID.String(), "message_id": evt.MessageID, "starred": evt.Action.GetStarred(),
 			}})
 		}
+	case *waEvents.DeleteForMe:
+		// "Delete for me" on the phone or another linked device reaches us
+		// only as this app-state event; the message stayed here otherwise.
+		if err := c.store.DeleteMessageForMe(context.Background(), evt.ChatJID.String(), evt.MessageID); err == nil {
+			c.emit(gateway.Event{Name: "message.deleted", Data: map[string]any{
+				"chat_jid": evt.ChatJID.String(), "message_id": evt.MessageID,
+			}})
+		}
 	case *waEvents.MarkChatAsRead:
 		if evt.Action != nil {
 			// A full app-state snapshot contains the last explicit

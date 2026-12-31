@@ -252,6 +252,24 @@ void MessageListModel::reset(const QVariantList &messages)
     emit countChanged();
 }
 
+void MessageListModel::remove(const QString &messageId)
+{
+    const auto found = m_rowById.constFind(messageId);
+    if (found == m_rowById.constEnd())
+        return;
+    const int row = found.value();
+    if (row < 0 || row >= count())
+        return;
+    const int viewRow = count() - 1 - row;
+    beginRemoveRows(QModelIndex(), viewRow, viewRow);
+    m_messages.removeAt(row);
+    rebuildIndex();
+    endRemoveRows();
+    emit countChanged();
+    // The message after it may now start a day or a run, or no longer.
+    refreshDayStarts(row, row + 1);
+}
+
 void MessageListModel::prepend(const QVariantList &olderPage)
 {
     // A page asked for before a refresh can answer after it, holding messages

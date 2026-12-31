@@ -2238,3 +2238,43 @@ func TestEachGroupMemberKeepsHowFarTheyGotWithAMessage(t *testing.T) {
 		t.Fatalf("deleting the chat left receipts %+v, %v", left, err)
 	}
 }
+
+// "Delete for me" takes one message and what hangs off it out of this
+// account's copy; the rest of the conversation and the chat stay, and the
+// list's last line falls back to the message before it.
+func TestDeleteMessageForMeRemovesOnlyThatMessage(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	const chat = "c@s.whatsapp.net"
+	for _, m := range []model.Message{
+		{ID: "keep", ChatJID: chat, Timestamp: 10, Kind: "text", Body: "still here", Status: "read"},
+		{ID: "gone", ChatJID: chat, Timestamp: 20, Kind: "text", Body: "deleted for me", Status: "read"},
+	} {
+		if err := s.UpsertMessage(ctx, m, "C", false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.UpsertReaction(ctx, model.Reaction{ChatJID: chat, MessageID: "gone", SenderJID: "x@s.whatsapp.net", Emoji: "👍"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteMessageForMe(ctx, chat, "gone"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.GetMessage(ctx, chat, "gone"); err == nil {
+		t.Fatal("the deleted message is still stored")
+	}
+	if _, err := s.GetMessage(ctx, chat, "keep"); err != nil {
+		t.Fatalf("the other message went too: %v", err)
+	}
+	var reactions int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM reactions WHERE chat_jid=? AND message_id='gone'`, chat).Scan(&reactions); err != nil || reactions != 0 {
+		t.Fatalf("its reaction stayed (%d, %v)", reactions, err)
+	}
+	chats, err := s.ListChats(ctx, 10, 0, "")
+	if err != nil || len(chats) != 1 || chats[0].LastMessagePreview != "still here" {
+		t.Fatalf("the list reads %+v (%v)", chats, err)
+	}
+	if err := s.DeleteMessageForMe(ctx, chat, ""); err == nil {
+		t.Fatal("a delete without a message id was accepted")
+	}
+}

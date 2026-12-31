@@ -1105,6 +1105,13 @@ void RpcClient::processEvent(const QString &name, const QJsonValue &data)
         // A deleted or edited last message is the chat list's preview too.
         if (name != QStringLiteral("message.reaction"))
             refreshChats();
+    } else if (name == QStringLiteral("message.deleted")) {
+        // "Delete for me", from here or from the phone: the message leaves
+        // this account, and the list's last line may change with it.
+        const auto payload = data.toObject();
+        if (payload.value(QStringLiteral("chat_jid")).toString() == m_selectedChat.value(QStringLiteral("jid")).toString())
+            m_messages.remove(payload.value(QStringLiteral("message_id")).toString());
+        refreshChats();
     } else if (name == QStringLiteral("message.starred")) {
         // A star set on the phone reaches us only as this event, so the open
         // conversation has to answer to it as well as to our own action.
@@ -3704,6 +3711,15 @@ void RpcClient::deleteMessage(const QString &messageId, const QString &senderJid
     sendRequest(QStringLiteral("message.delete"),
                 {{QStringLiteral("chat_jid"), m_selectedChat.value(QStringLiteral("jid")).toString()},
                  {QStringLiteral("message_id"), messageId}, {QStringLiteral("sender_jid"), senderJid}});
+}
+
+void RpcClient::deleteMessageForMe(const QString &messageId)
+{
+    if (m_selectedChat.isEmpty() || messageId.isEmpty())
+        return;
+    sendRequest(QStringLiteral("message.delete_for_me"),
+                {{QStringLiteral("chat_jid"), m_selectedChat.value(QStringLiteral("jid")).toString()},
+                 {QStringLiteral("message_id"), messageId}});
 }
 
 void RpcClient::reactMessage(const QString &messageId, const QString &senderJid, const QString &reaction)

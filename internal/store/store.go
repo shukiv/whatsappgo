@@ -2116,6 +2116,38 @@ func (s *Store) FavoriteChatJIDs(ctx context.Context) ([]string, error) {
 	return jids, rows.Err()
 }
 
+// DeleteMessageForMe removes one message from this account's copy of the
+// conversation, which is what WhatsApp's "Delete for me" does: the others in
+// the chat keep theirs. What hangs off the message goes with it.
+func (s *Store) DeleteMessageForMe(ctx context.Context, chatJID, messageID string) error {
+	chatJID = s.canonicalChatJID(ctx, chatJID)
+	if strings.TrimSpace(chatJID) == "" || strings.TrimSpace(messageID) == "" {
+		return errors.New("chat_jid and message_id are required")
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, statement := range []string{
+		`DELETE FROM poll_votes WHERE chat_jid=? AND poll_id=?`,
+		`DELETE FROM reactions WHERE chat_jid=? AND message_id=?`,
+		`DELETE FROM message_pins WHERE chat_jid=? AND message_id=?`,
+		`DELETE FROM media_payloads WHERE chat_jid=? AND message_id=?`,
+		`DELETE FROM message_revisions WHERE chat_jid=? AND message_id=?`,
+		`DELETE FROM message_receipts WHERE chat_jid=? AND message_id=?`,
+		`DELETE FROM prompt_choices WHERE chat_jid=? AND message_id=?`,
+		`DELETE FROM messages WHERE chat_jid=? AND id=?`,
+		// The list reads its last line from the messages that are left.
+		`UPDATE chats SET last_message_id='' WHERE jid=? AND last_message_id=?`,
+	} {
+		if _, err := tx.ExecContext(ctx, statement, chatJID, messageID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 // ClearChatMessages empties a conversation without removing it, which is what
 // WhatsApp Web's "Clear chat" does: the row stays in the list, its history does
 // not.

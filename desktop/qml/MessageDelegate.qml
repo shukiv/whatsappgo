@@ -2681,10 +2681,13 @@ Item {
                         root.editRequested(root.modelData.id, root.modelData.body || "")
                     }
                 }
+                // As in WhatsApp: any message can go, for oneself; the dialog
+                // offers "for everyone" for one's own.
                 WhatsAppMenuItem {
-                    visible: Boolean(root.modelData.from_me) && !root.modelData.revoked
+                    objectName: "messageDeleteAction"
+                    visible: root.modelData.kind !== "system"
                     height: visible ? 36 : 0
-                    text: qsTr("Delete for everyone")
+                    text: qsTr("Delete")
                     iconSource: Qt.resolvedUrl("icons/delete.svg")
                     destructive: true
                     onClicked: {

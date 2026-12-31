@@ -288,6 +288,16 @@ int main(int argc, char **argv)
     runs.upsert(by(QStringLiteral("m5"), true, QString(), plain, secondDay + 2));
     require(runs.byId(QStringLiteral("m5")).value(QStringLiteral("continues_run")).toBool(),
             QStringLiteral("a new message from the same writer did not continue the run"));
+    // "Delete for me" takes a row out; the one after it then opens the day
+    // and the run that the removed one opened.
+    const int before = runs.count();
+    runs.remove(QStringLiteral("m3"));
+    runs.remove(QStringLiteral("not-here"));
+    require(runs.count() == before - 1 && runs.byId(QStringLiteral("m3")).isEmpty()
+                && runs.byId(QStringLiteral("m4")).value(QStringLiteral("starts_day")).toBool()
+                && !runs.byId(QStringLiteral("m4")).value(QStringLiteral("continues_run")).toBool()
+                && runs.byId(QStringLiteral("m5")).value(QStringLiteral("continues_run")).toBool(),
+            QStringLiteral("removing a message left the rows around it wrong"));
 
     // History sync backfills a conversation that is already open, so a message
     // arriving is not always newer than what is on screen. One from May put at

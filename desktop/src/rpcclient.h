@@ -361,6 +361,8 @@ public:
     bool conversationActive() const { return m_conversationActive; }
     void setConversationActive(bool active);
     Q_INVOKABLE void deleteMessage(const QString &messageId, const QString &senderJid = {});
+    // WhatsApp's "Delete for me": this account only, on every linked device.
+    Q_INVOKABLE void deleteMessageForMe(const QString &messageId);
     Q_INVOKABLE void reactMessage(const QString &messageId, const QString &senderJid, const QString &reaction);
     Q_INVOKABLE void pinMessage(const QString &messageId, const QString &senderJid, int durationSeconds);
     Q_INVOKABLE void starMessage(const QString &messageId, const QString &senderJid, bool fromMe, bool starred);

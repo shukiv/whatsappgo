@@ -70,7 +70,9 @@ var methodKinds = map[string]kind{
 	"channel.create": kindChange, "channel.follow": kindChange,
 	"channel.follow_link": kindChange, "channel.mute": kindChange, "channel.post": kindChange,
 	"chat.archive": kindChange, "chat.clear": kindChange, "chat.delete": kindChange,
-	"chat.disappearing": kindChange, "chat.favorite": kindChange, "chat.label": kindChange,
+	// Like chat.clear, it removes the owner's own history, on every device.
+	"message.delete_for_me": kindChange,
+	"chat.disappearing":     kindChange, "chat.favorite": kindChange, "chat.label": kindChange,
 	"chat.mute": kindChange, "chat.pin": kindChange, "community.create": kindChange,
 	"community.description": kindChange, "community.link": kindChange,
 	"connection.connect": kindChange, "connection.disconnect": kindChange,

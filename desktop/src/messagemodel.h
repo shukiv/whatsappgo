@@ -72,6 +72,8 @@ public:
     void prepend(const QVariantList &older);
     // Updates a message in place, or appends it when it is new.
     void upsert(const QVariantMap &message);
+    // Takes a message out, as "Delete for me" does. Unknown ids are ignored.
+    void remove(const QString &messageId);
     // Presentation state for this opening of a conversation, independent of
     // read receipts and never saved in the cached message payloads.
     void setUnreadBoundary(const QString &messageId, int count);
