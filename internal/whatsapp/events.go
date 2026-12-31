@@ -1254,6 +1254,10 @@ func (c *Client) handleHistorySync(evt *waEvents.HistorySync) {
 				continue
 			}
 			if previous, err := c.store.GetMessage(context.Background(), msg.ChatJID, msg.ID); err == nil {
+				// History comes from this account's own phone, which already
+				// applied WhatsApp's rules on who may edit, and its edits can come
+				// before the messages they correct. So an edit for a message not
+				// stored yet is kept here, unlike on the live path.
 				if !c.sameWriter(context.Background(), parsed.Info, previous) {
 					continue
 				}
