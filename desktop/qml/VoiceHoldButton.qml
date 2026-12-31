@@ -13,6 +13,8 @@ Item {
     id: root
 
     property bool hasText: false
+    // A message being edited: the button saves it, with a check.
+    property bool editing: false
     // How far the finger must go, in pixels, to throw away or to lock.
     property real cancelDistance: 120
     property real lockDistance: 90
@@ -63,7 +65,7 @@ Item {
     }
 
     Accessible.role: Accessible.Button
-    Accessible.name: hasText ? qsTr("Send message") : qsTr("Record voice message")
+    Accessible.name: editing ? qsTr("Save edit") : hasText ? qsTr("Send message") : qsTr("Record voice message")
     Accessible.description: hasText ? "" : qsTr("Hold to record, release to send. A tap starts a recording that keeps going.")
     Accessible.onPressAction: {
         if (root.hasText) {
@@ -119,7 +121,8 @@ Item {
             anchors.centerIn: parent
             width: 26
             height: 26
-            source: root.hasText ? Qt.resolvedUrl("icons/send.svg") : Qt.resolvedUrl("icons/mic.svg")
+            source: root.editing ? Qt.resolvedUrl("icons/check.svg")
+                : root.hasText ? Qt.resolvedUrl("icons/send.svg") : Qt.resolvedUrl("icons/mic.svg")
             tint: Theme.dark ? "#0B141A" : "#FFFFFF"
         }
     }

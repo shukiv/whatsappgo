@@ -69,6 +69,14 @@ ApplicationWindow {
     // above the box.
     property string replySender: ""
     property color replySenderColor: Theme.primary
+    // On a phone a message is edited in the box, as in WhatsApp's app: which
+    // message, its words before the edit, the save under way and its error.
+    // The draft that was in the box waits, parked, until the edit ends.
+    property string composerEditId: ""
+    property string composerEditOriginal: ""
+    property string composerEditToken: ""
+    property string composerEditError: ""
+    property int composerEditSerial: 0
     // A draft belongs to the conversation it was written in, the way WhatsApp
     // Web keeps one per chat. Without this, switching chats mid-sentence sent
     // one person's words - and the message they were replying to - to another.
@@ -95,7 +103,8 @@ ApplicationWindow {
         return String((window.chatDrafts[key] || {}).text || "")
     }
     function rememberDraft() {
-        if (window.draftChatJid === "")
+        // The words of a message being edited are not a draft.
+        if (window.draftChatJid === "" || window.composerEditId !== "")
             return
         const key = window.draftHeldKey || window.draftKey(window.draftChatJid)
         const text = composer.text
@@ -112,6 +121,9 @@ ApplicationWindow {
         ++window.draftRevision
     }
     function restoreDraft(jid) {
+        window.composerEditId = ""
+        window.composerEditToken = ""
+        window.composerEditError = ""
         const key = window.draftKey(jid)
         const draft = window.chatDrafts[key] || ({})
         composer.text = String(draft.text || "")
@@ -135,7 +147,8 @@ ApplicationWindow {
         ++window.draftRevision
     }
     function clearDraft() {
-        composer.clear()
+        if (window.composerEditId === "")
+            composer.clear()
         window.replyTargetId = ""
         window.replyPreview = ""
         if (window.draftChatJid !== "")
@@ -710,9 +723,58 @@ ApplicationWindow {
         // A change is sent like a message, and refused like one.
         if (groupAdminsOnly)
             return
+        if (window.touchFirst) {
+            window.startComposerEdit(messageId, body)
+            return
+        }
         editDialog.messageId = messageId
         editField.text = body
         editDialog.open()
+    }
+
+    // WhatsApp's app edits in the box: the words in it, the cursor at their
+    // end, a strip above saying what is being edited, a check to save.
+    function startComposerEdit(messageId, body) {
+        window.rememberDraft()
+        composerMentions.ranges = []
+        composer.text = body
+        window.composerEditId = messageId
+        window.composerEditOriginal = body
+        window.composerEditToken = ""
+        window.composerEditError = ""
+        composer.cursorPosition = composer.length
+        composer.forceActiveFocus()
+    }
+    function endComposerEdit() {
+        if (window.composerEditId === "")
+            return
+        window.restoreDraft(window.draftChatJid)
+        backend.clearComposerLinkPreview()
+    }
+    function saveComposerEdit() {
+        if (window.composerEditId === "" || window.composerEditToken !== "" || composer.text.trim() === "")
+            return
+        if (composer.text === window.composerEditOriginal) {
+            window.endComposerEdit()
+            return
+        }
+        window.composerEditError = ""
+        window.composerEditToken = "composer-edit-" + (++window.composerEditSerial)
+        backend.editMessage(window.composerEditId, composer.text, window.composerEditToken)
+    }
+    Connections {
+        target: backend
+        function onMessageEditFinished(token, profile, chat, messageId, success, error) {
+            if (token === "" || token !== window.composerEditToken)
+                return
+            window.composerEditToken = ""
+            if (messageId !== window.composerEditId)
+                return
+            if (success)
+                window.endComposerEdit()
+            else
+                window.composerEditError = error || qsTr("Could not save this edit. Please try again.")
+        }
     }
 
     // Each is a message, or a selection record carrying one.
@@ -3216,8 +3278,68 @@ ApplicationWindow {
                         spacing: 6
 
                         Rectangle {
+                            objectName: "composerEditStrip"
                             Layout.fillWidth: true
-                            visible: Boolean(window.replyTargetId)
+                            visible: window.composerEditId !== ""
+                            implicitHeight: editStripRow.implicitHeight + 10
+                            radius: 10
+                            color: Theme.composer
+                            border.color: Theme.border
+                            RowLayout {
+                                id: editStripRow
+                                anchors.fill: parent
+                                anchors.leftMargin: 6
+                                anchors.rightMargin: 4
+                                spacing: 8
+                                Rectangle {
+                                    Layout.preferredWidth: 4
+                                    Layout.fillHeight: true
+                                    Layout.topMargin: 5
+                                    Layout.bottomMargin: 5
+                                    radius: 2
+                                    color: Theme.primary
+                                }
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    Layout.minimumWidth: 0
+                                    Layout.topMargin: 4
+                                    Layout.bottomMargin: 4
+                                    spacing: 1
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: qsTr("Edit message")
+                                        color: Theme.primary
+                                        font.pixelSize: 13
+                                        font.weight: Font.DemiBold
+                                        elide: Text.ElideRight
+                                    }
+                                    Label {
+                                        objectName: "composerEditOriginal"
+                                        Layout.fillWidth: true
+                                        Layout.minimumWidth: 0
+                                        text: window.composerEditError || Theme.quotedExcerpt(window.composerEditOriginal)
+                                        textFormat: Text.PlainText
+                                        color: window.composerEditError ? Theme.danger : Theme.textMuted
+                                        font.pixelSize: 13
+                                        maximumLineCount: Theme.quotedExcerptLines
+                                        wrapMode: Text.Wrap
+                                        elide: Text.ElideRight
+                                    }
+                                }
+                                ThemedToolButton {
+                                    Layout.preferredWidth: 36
+                                    Layout.preferredHeight: 36
+                                    iconSource: Qt.resolvedUrl("icons/close.svg")
+                                    iconSize: 18
+                                    Accessible.name: qsTr("Cancel edit")
+                                    onClicked: window.endComposerEdit()
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            Layout.fillWidth: true
+                            visible: Boolean(window.replyTargetId) && window.composerEditId === ""
                             implicitHeight: replyRow.implicitHeight + 10
                             radius: 10
                             color: Theme.composer
@@ -3706,6 +3828,11 @@ ApplicationWindow {
                                     onClicked: {
                                         if (!enabled)
                                             return
+                                        if (window.composerEditId !== "") {
+                                            if (settingsPane.replaceEmoticons) composerText.convertEmoticons(true)
+                                            window.saveComposerEdit()
+                                            return
+                                        }
                                         if (composer.text.trim().length > 0) {
                                             if (settingsPane.replaceEmoticons) composerText.convertEmoticons(true)
                                             const body = composer.text
@@ -3768,7 +3895,8 @@ ApplicationWindow {
                             && (!window.selectedIsChannel || hasText)
                         // A phone's keyboard holds the word being typed apart
                         // until it is done; it is text all the same.
-                        hasText: composer.text.trim().length > 0 || composer.preeditText.length > 0
+                        hasText: composer.text.trim().length > 0 || composer.preeditText.length > 0 || editing
+                        editing: window.composerEditId !== ""
                         cancelDistance: Math.max(100, composerColumn.width / 3)
                         onSendTextRequested: {
                             // The word still being typed goes with the message,
@@ -4443,6 +4571,7 @@ ApplicationWindow {
             }
             if (window.chatSearchOpen) { window.chatSearchOpen = false; return true }
             if (window.messageSelectionActive) { window.endMessageSelection(); return true }
+            if (window.composerEditId !== "") { window.endComposerEdit(); return true }
             if (window.narrowConversation) { backend.closeChat(); return true }
             if (window.chatSelectionActive) { window.endChatSelection(); return true }
             if (window.newChatOpen) { window.newChatOpen = false; return true }
@@ -5687,6 +5816,8 @@ ApplicationWindow {
             ownerProfile = backend.profile
             ownerChat = String(backend.selectedChat.jid || "")
             editField.forceActiveFocus()
+            // Typing goes after the words, not before them.
+            editField.cursorPosition = editField.length
         }
         onAccepted: {
             if (settingsPane.replaceEmoticons) editedText.convertEmoticons(true)

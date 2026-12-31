@@ -1163,6 +1163,7 @@ int main(int argc, char *argv[])
     // How many message.delete requests the scroll run's stub received.
     int messageDeletes = 0;
     int messageDeletesForMe = 0;
+    int messageEdits = 0;
     qint64 aliceMutedUntil = 0;
     if (searchResultsTest || composerDraftTest || messageScrollTest || bugReportTest
             || channelPostsTest || channelRowTest || archivedListTest || videoDownloadTest || narrowLayoutTest
@@ -1177,9 +1178,9 @@ int main(int argc, char *argv[])
                                         .arg(stubPath, stubDaemon.errorString());
             return WHATSAPPGO_TEST_FAILURE();
         }
-        QObject::connect(&stubDaemon, &QLocalServer::newConnection, &app, [&stubDaemon, composerDraftTest, messageScrollTest, channelPostsTest, channelRowTest, archivedListTest, narrowLayoutTest, fixtureChannel, ownedChannel, &channelPostRequests, &rejectedDraftSends, &lastChannelPost, &channelMessageSends, &channelTypingReports, &lastChatMute, &chatMuteRequests, &aliceMutedUntil, &messageDeletes, &messageDeletesForMe] {
+        QObject::connect(&stubDaemon, &QLocalServer::newConnection, &app, [&stubDaemon, composerDraftTest, messageScrollTest, channelPostsTest, channelRowTest, archivedListTest, narrowLayoutTest, fixtureChannel, ownedChannel, &channelPostRequests, &rejectedDraftSends, &lastChannelPost, &channelMessageSends, &channelTypingReports, &lastChatMute, &chatMuteRequests, &aliceMutedUntil, &messageDeletes, &messageDeletesForMe, &messageEdits] {
             auto *socket = stubDaemon.nextPendingConnection();
-            QObject::connect(socket, &QLocalSocket::readyRead, socket, [socket, composerDraftTest, messageScrollTest, channelPostsTest, channelRowTest, archivedListTest, narrowLayoutTest, fixtureChannel, ownedChannel, &channelPostRequests, &rejectedDraftSends, &lastChannelPost, &channelMessageSends, &channelTypingReports, &lastChatMute, &chatMuteRequests, &aliceMutedUntil, &messageDeletes, &messageDeletesForMe] {
+            QObject::connect(socket, &QLocalSocket::readyRead, socket, [socket, composerDraftTest, messageScrollTest, channelPostsTest, channelRowTest, archivedListTest, narrowLayoutTest, fixtureChannel, ownedChannel, &channelPostRequests, &rejectedDraftSends, &lastChannelPost, &channelMessageSends, &channelTypingReports, &lastChatMute, &chatMuteRequests, &aliceMutedUntil, &messageDeletes, &messageDeletesForMe, &messageEdits] {
                 while (socket->canReadLine()) {
                     const auto request = QJsonDocument::fromJson(socket->readLine()).object();
                     const auto method = request.value(QStringLiteral("method")).toString();
@@ -1192,6 +1193,8 @@ int main(int argc, char *argv[])
                         ++messageDeletes;
                     if (messageScrollTest && method == QStringLiteral("message.delete_for_me"))
                         ++messageDeletesForMe;
+                    if (messageScrollTest && method == QStringLiteral("message.edit"))
+                        ++messageEdits;
                     QJsonValue result = QJsonObject{};
                     // One followed channel whose name and description are both
                     // far wider than the panel, and written right to left.
@@ -7331,6 +7334,46 @@ QtObject {
                 require(widestInRun >= 0 && widestInRun <= 4 && narrowestNewRun >= 10,
                         QStringLiteral("a phone leaves up to %1 inside a run and at least %2 before a new one")
                             .arg(widestInRun).arg(narrowestNewRun));
+            }
+            // WhatsApp's app edits a message in the box: its words there with
+            // the cursor after them, a strip above, a check to save. Back
+            // gives up, and the words that were being written come back.
+            {
+                auto *strip = item("composerEditStrip");
+                auto *hold = item("voiceHoldButton");
+                auto *dialog = mainRoot->findChild<QObject *>(QStringLiteral("editMessageDialog"));
+                const QVariantMap own = messages->lastOwnEditableMessage();
+                const QString id = own.value(QStringLiteral("id")).toString();
+                const QString body = own.value(QStringLiteral("body")).toString();
+                const QString draft = QStringLiteral("half a thought");
+                const auto startEdit = [&] {
+                    return QMetaObject::invokeMethod(mainRoot, "requestEdit", Q_ARG(QVariant, id), Q_ARG(QVariant, body));
+                };
+                composer->setProperty("text", draft);
+                const bool started = startEdit();
+                pump(100);
+                const QString inBox = QStringLiteral("%1 %2 %3 %4 %5")
+                    .arg(composer->property("text").toString() == body)
+                    .arg(composer->property("cursorPosition").toInt() == body.length())
+                    .arg(strip && strip->isVisible()).arg(hold && hold->property("editing").toBool())
+                    .arg(dialog && dialog->property("visible").toBool());
+                qt_sendShortcutOverrideEvent(applicationWindow, 0, Qt::Key_Back, Qt::NoModifier);
+                pump(100);
+                const bool backed = composer->property("text").toString() == draft && strip && !strip->isVisible();
+                const int editsBefore = messageEdits;
+                startEdit();
+                pump(100);
+                composer->setProperty("text", body + QStringLiteral(" and more"));
+                const bool saving = QMetaObject::invokeMethod(mainRoot, "saveComposerEdit");
+                for (int waited = 0; waited < 30 && strip && strip->isVisible(); ++waited)
+                    pump(50);
+                const bool saved = messageEdits == editsBefore + 1 && composer->property("text").toString() == draft
+                    && strip && !strip->isVisible();
+                composer->setProperty("text", QString());
+                require(!id.isEmpty() && started && inBox == QStringLiteral("1 1 1 1 0") && backed && saving && saved,
+                        QStringLiteral("editing on a phone: started %1, in the box/cursor at end/strip/check/no dialog %2, "
+                                       "Back gave the draft back %3, saved once and gave it back %4")
+                            .arg(started).arg(inBox).arg(backed).arg(saved));
             }
             // WhatsApp's app: a small button with a double chevron, and a tap
             // only scrolls; it does not open the keyboard.
