@@ -33,6 +33,7 @@ func TestAReplyNamesTheQuotedWriterAsWhatsAppDoes(t *testing.T) {
 		{ID: "theirs-lid", ChatJID: lidChat, SenderJID: lidChat},
 		{ID: "own-pn", ChatJID: pnChat, SenderJID: own.String(), FromMe: true},
 		{ID: "theirs-group", ChatJID: group, SenderJID: "100000000000088:3@lid"},
+		{ID: "own-group", ChatJID: group, SenderJID: own.String(), FromMe: true},
 		{ID: "theirs-unknown", ChatJID: pnChat},
 	} {
 		m.Timestamp, m.Kind, m.Body, m.Status = 1000, "text", "quoted", "received"
@@ -45,6 +46,9 @@ func TestAReplyNamesTheQuotedWriterAsWhatsAppDoes(t *testing.T) {
 		{lidChat, "theirs-lid", "100000000000077@lid"},
 		{pnChat, "own-pn", "573001234567@s.whatsapp.net"},
 		{group, "theirs-group", "100000000000088@lid"},
+		// A group whose way of naming members is not known keeps one's
+		// number out of it.
+		{group, "own-group", "100000000000001@lid"},
 		// No writer on file in a one-to-one chat: the other person.
 		{pnChat, "theirs-unknown", "573007654321@s.whatsapp.net"},
 	} {

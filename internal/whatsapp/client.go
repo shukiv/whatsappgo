@@ -1442,7 +1442,7 @@ func (c *Client) replyContext(ctx context.Context, chatJID, replyTo string) *waE
 	// phone given this chat there took the quote for one from elsewhere.
 	info := &waE2E.ContextInfo{StanzaID: proto.String(replyTo)}
 	if quoted, err := c.store.GetMessage(ctx, chatJID, replyTo); err == nil {
-		if participant := c.quotedParticipant(chatJID, quoted); participant != "" {
+		if participant := c.quotedParticipant(ctx, chatJID, quoted); participant != "" {
 			info.Participant = proto.String(participant)
 		}
 		if quoted.Kind == "view_once" {
@@ -1473,10 +1473,12 @@ func (c *Client) replyContext(ctx context.Context, chatJID, replyTo string) *waE
 // message in the address space the chat uses. Given this device's address
 // in a chat kept by LID, the other phone did not know the writer and named
 // itself instead (G72).
-func (c *Client) quotedParticipant(chatJID string, quoted model.Message) string {
+func (c *Client) quotedParticipant(ctx context.Context, chatJID string, quoted model.Message) string {
 	chat, _ := types.ParseJID(chatJID)
 	if quoted.FromMe {
-		if lid := c.wa.Store.GetLID(); chat.Server == types.HiddenUserServer && !lid.IsEmpty() {
+		lid := c.wa.Store.GetLID()
+		if !lid.IsEmpty() && (chat.Server == types.HiddenUserServer ||
+			(chat.Server == types.GroupServer && c.groupHidesNumbers(ctx, chat, quoted.SenderJID))) {
 			return lid.ToNonAD().String()
 		}
 		if c.wa.Store.ID != nil {
@@ -1491,6 +1493,19 @@ func (c *Client) quotedParticipant(chatJID string, quoted model.Message) string 
 		return chat.ToNonAD().String()
 	}
 	return ""
+}
+
+// groupHidesNumbers is whether a group names its members by LID, so that
+// one's own number must not be written into it. When that cannot be told,
+// it is taken to hide them: an LID gives nothing away.
+func (c *Client) groupHidesNumbers(ctx context.Context, group types.JID, ownSender string) bool {
+	if strings.HasSuffix(ownSender, "@"+types.HiddenUserServer) {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	info, err := c.readGroup(ctx, group.String())
+	return err != nil || info.AddressingMode != types.AddressingModePN
 }
 
 func detectMIME(f *os.File, path string) string {
