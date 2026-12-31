@@ -2150,3 +2150,43 @@ func TestOnlyTheWriterCanEditTheirMessageInAGroup(t *testing.T) {
 		t.Fatalf("an edit for a message not stored here became one: %#v", got)
 	}
 }
+
+// A message is kept by its chat and ID, so one sent again under another
+// writer's ID must not replace theirs: not as a plain message in a group, and
+// not as an edit of somebody else's status.
+func TestAnotherWriterCannotReuseAMessageID(t *testing.T) {
+	st, err := localstore.OpenMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	ctx := context.Background()
+	group := types.NewJID("120363000000000001", types.GroupServer)
+	writer := types.NewJID("573001110001", types.DefaultUserServer)
+	other := types.NewJID("573001110002", types.DefaultUserServer)
+	sent := time.Now().Add(-time.Hour).Truncate(time.Second)
+	for _, chat := range []types.JID{group, types.StatusBroadcastJID} {
+		if err := st.UpsertMessage(ctx, model.Message{ID: "original", ChatJID: chat.String(), SenderJID: writer.String(), Timestamp: sent.UnixMilli(), Kind: "text", Body: "what I wrote", Status: "received"}, "", false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := &Client{store: st}
+	c.handleMessage(&waEvents.Message{
+		Info:    types.MessageInfo{MessageSource: types.MessageSource{Chat: group, Sender: other, IsGroup: true}, ID: "original", PushName: "Ana", Timestamp: sent.Add(time.Minute)},
+		Message: &waE2E.Message{Conversation: proto.String("a message under your ID")},
+	})
+	c.handleMessage(&waEvents.Message{
+		Info:   types.MessageInfo{MessageSource: types.MessageSource{Chat: types.StatusBroadcastJID, Sender: other}, ID: "status-edit", PushName: "Ana", Timestamp: sent.Add(time.Minute)},
+		IsEdit: true,
+		Message: &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{
+			Type:          waE2E.ProtocolMessage_MESSAGE_EDIT.Enum(),
+			Key:           &waCommon.MessageKey{ID: proto.String("original")},
+			EditedMessage: &waE2E.Message{Conversation: proto.String("words in your status")},
+		}},
+	})
+	for _, chat := range []types.JID{group, types.StatusBroadcastJID} {
+		if got, _ := st.GetMessage(ctx, chat.String(), "original"); got.Body != "what I wrote" || got.SenderJID != writer.String() {
+			t.Fatalf("in %s another writer replaced the message: %q from %s", chat, got.Body, got.SenderJID)
+		}
+	}
+}

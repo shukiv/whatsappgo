@@ -736,17 +736,16 @@ func (c *Client) mappedIdentity(ctx context.Context, jid types.JID) types.JID {
 	return other
 }
 
-// editFromItsAuthor reports whether an edit comes from whoever wrote the
-// message it corrects. WhatsApp's apps ignore any other edit; taking it let
-// anyone in a group put words into another member's message.
-func (c *Client) editFromItsAuthor(ctx context.Context, info types.MessageInfo, previous model.Message) bool {
+// sameWriter reports whether a message arriving under the ID of a stored one,
+// an edit or a copy of it, comes from whoever wrote the stored message.
+// WhatsApp's apps ignore anything else; taking it let anyone in a group or
+// among a status's viewers put words into another person's message.
+func (c *Client) sameWriter(ctx context.Context, info types.MessageInfo, previous model.Message) bool {
 	if previous.FromMe || info.IsFromMe {
 		return previous.FromMe == info.IsFromMe
 	}
-	// Outside a group only the other person writes to this account, and a
-	// channel's posts are edited in the channel's own name.
-	// shortcut: a group row that never recorded its writer is not checked; such rows predate sender_jid.
-	if info.Chat.Server != types.GroupServer || previous.SenderJID == "" {
+	// shortcut: a row that never recorded its writer is not checked; such rows predate sender_jid.
+	if oneWriter(info.Chat) || previous.SenderJID == "" {
 		return true
 	}
 	wrote, err := types.ParseJID(previous.SenderJID)
@@ -770,6 +769,17 @@ func (c *Client) editFromItsAuthor(ctx context.Context, info types.MessageInfo, 
 		if sender = sender.ToNonAD(); sender == wrote || (!other.IsEmpty() && sender == other.ToNonAD()) {
 			return true
 		}
+	}
+	return false
+}
+
+// oneWriter reports whether only one other party writes to this account in a
+// chat: a one-to-one chat, or a channel, whose posts are all in its own name.
+// Groups and status updates have many writers.
+func oneWriter(chat types.JID) bool {
+	switch chat.Server {
+	case types.DefaultUserServer, types.HiddenUserServer, types.NewsletterServer:
+		return true
 	}
 	return false
 }
@@ -947,15 +957,14 @@ func (c *Client) handleMessage(evt *waEvents.Message) {
 	// until the conversation was opened again from the list.
 	msg.ChatJID = c.store.CanonicalChatJID(context.Background(), msg.ChatJID)
 	previous, previousErr := c.store.GetMessage(context.Background(), msg.ChatJID, msg.ID)
-	if messageIsEdit(evt) {
-		// Only the writer may edit a message. In a group an edit for a
-		// message not stored here cannot be checked, so it is not taken.
-		if previousErr != nil && evt.Info.Chat.Server == types.GroupServer {
-			return
-		}
-		if previousErr == nil && !c.editFromItsAuthor(context.Background(), evt.Info, previous) {
-			return
-		}
+	// Only the writer may edit a message or send it again. Where many
+	// people write, an edit for a message not stored here cannot be checked,
+	// so it is not taken.
+	if previousErr == nil && !c.sameWriter(context.Background(), evt.Info, previous) {
+		return
+	}
+	if previousErr != nil && messageIsEdit(evt) && !oneWriter(evt.Info.Chat) {
+		return
 	}
 	if messageIsEdit(evt) && previousErr == nil && previous.Body != "" && previous.Body != msg.Body {
 		// Keep the version being replaced before the upsert overwrites it, so
@@ -1245,7 +1254,7 @@ func (c *Client) handleHistorySync(evt *waEvents.HistorySync) {
 				continue
 			}
 			if previous, err := c.store.GetMessage(context.Background(), msg.ChatJID, msg.ID); err == nil {
-				if messageIsEdit(parsed) && !c.editFromItsAuthor(context.Background(), parsed.Info, previous) {
+				if !c.sameWriter(context.Background(), parsed.Info, previous) {
 					continue
 				}
 				if previous.Kind == "view_once" {
