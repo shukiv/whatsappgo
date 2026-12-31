@@ -51,6 +51,14 @@ use them; a rebuild does not replace an already running process.
 
 ## Changed
 
+- Phone numbers and email addresses in a message are links: a click on a
+  number offers to start a chat with it or copy it, as WhatsApp Web does, and
+  a click on an address opens the email app. On Android they are drawn as in
+  WhatsApp's app: a link green and underlined, a number, an address or a date
+  with a dotted line under it. Holding a link, number or address there opens
+  what can be done with it (open, copy, start a chat), and holding anything
+  else in the message still opens the message's menu.
+
 - On Android, recording a voice message works as in WhatsApp's app. The
   round green button beside the message box sends what is written, and with
   nothing written it records: hold it and lift your finger to send, slide

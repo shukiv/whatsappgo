@@ -8,6 +8,8 @@ Item {
     property var mentions: []
     property bool mentionNavigationEnabled: true
     signal mentionActivated(string jid, string name)
+    // A tap on a phone number asks for its actions; see DetectedItemSheet.
+    signal detectedItemRequested(string kind, string value, string href)
     readonly property var navigableMentions: mentionNavigationEnabled
         ? Theme.mentionParts(plainText, mentions).filter(part => part.mention) : []
     property int focusedMentionIndex: 0
@@ -82,8 +84,74 @@ Item {
                 mentionActivated(member.jid, member.name)
             return
         }
-        if (/^https?:\/\//i.test(value))
+        if (/^https?:\/\//i.test(value) || value.startsWith("mailto:"))
             backend.openExternally(value)
+        else if (value.startsWith("tel:"))
+            detectedItemRequested("phone", anchorText(value), value)
+        // A date is only underlined, as in WhatsApp's app.
+    }
+
+    // The words a link is drawn as, for a sheet's title.
+    function anchorText(href) {
+        const ranges = backend.anchorRanges(editor, [href])
+        for (const range of ranges) {
+            if (range.href === href)
+                return editor.getText(range.start, range.end)
+        }
+        return href.replace(/^(tel|mailto):/, "")
+    }
+
+    // The link, number or address at a point of this item, as
+    // { kind, value, href }, or null. A date is { kind: "date" }.
+    function detectedAt(x, y) {
+        const href = String(editor.linkAt(x, y) || "")
+        if (!href)
+            return null
+        const kind = /^https?:/i.test(href) ? "link" : href.startsWith("tel:") ? "phone"
+            : href.startsWith("mailto:") ? "email" : href.startsWith("whatsappgo-date:") ? "date" : ""
+        if (!kind)
+            return null
+        return { kind: kind, value: kind === "link" ? href : anchorText(href), href: href }
+    }
+
+    // The dotted lines under numbers, addresses and dates on a phone, one
+    // per line of text they cover: { x, y, width }.
+    property var dottedRuns: []
+    function updateDottedRuns() {
+        if (!Theme.touchLinks) {
+            dottedRuns = []
+            return
+        }
+        const runs = []
+        const ranges = backend.anchorRanges(editor, ["tel:", "mailto:", "whatsappgo-date:"])
+        for (const range of ranges) {
+            let run = null
+            for (let i = range.start; i < range.end; ++i) {
+                const here = editor.positionToRectangle(i)
+                const next = editor.positionToRectangle(i + 1)
+                if (Math.abs(next.y - here.y) >= 1)
+                    continue
+                const left = Math.min(here.x, next.x)
+                const right = Math.max(here.x, next.x)
+                if (run && Math.abs(run.top - here.y) < 1) {
+                    run.left = Math.min(run.left, left)
+                    run.right = Math.max(run.right, right)
+                } else {
+                    if (run)
+                        runs.push(run)
+                    run = { top: here.y, bottom: here.y + here.height, left: left, right: right }
+                }
+            }
+            if (run)
+                runs.push(run)
+        }
+        dottedRuns = runs.map(run => ({ x: run.left, y: run.bottom - 2, width: run.right - run.left }))
+    }
+    onWidthChanged: Qt.callLater(updateDottedRuns)
+    Component.onCompleted: Qt.callLater(updateDottedRuns)
+    Connections {
+        target: Theme
+        function onTouchLinksChanged() { Qt.callLater(root.updateDottedRuns) }
     }
 
     TextEdit {
@@ -111,11 +179,28 @@ Item {
         font: root.font
         renderType: Text.NativeRendering
         onLinkActivated: link => root.activateLink(link)
+        onTextChanged: Qt.callLater(root.updateDottedRuns)
+        onContentHeightChanged: Qt.callLater(root.updateDottedRuns)
         onLinkHovered: link => activeLink = link
 
         HoverHandler {
             objectName: "messageLinkHover"
             cursorShape: editor.activeLink !== "" ? Qt.PointingHandCursor : Qt.IBeamCursor
+        }
+    }
+
+    Repeater {
+        model: root.dottedRuns
+        delegate: Row {
+            required property var modelData
+            objectName: "detectedDottedLine"
+            x: modelData.x
+            y: modelData.y
+            spacing: 2
+            Repeater {
+                model: Math.max(1, Math.floor(modelData.width / 4))
+                Rectangle { width: 2; height: 1; color: root.color }
+            }
         }
     }
 

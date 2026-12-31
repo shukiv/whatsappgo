@@ -1703,6 +1703,10 @@ Item {
                 mentions: root.modelData.revoked || root.viewOnceKind ? [] : root.modelData.mentions || []
                 mentionNavigationEnabled: root.actionsEnabled && !root.selectionActive
                 onMentionActivated: (jid, name) => root.mentionRequested(jid, name)
+                onDetectedItemRequested: (kind, value, href) => {
+                    if (root.actionsEnabled && !root.selectionActive)
+                        root.openDetectedItem(kind, value, href, bodyText.x + bodyText.width / 2, bodyText.y + bodyText.height)
+                }
                 color: root.modelData.revoked ? Theme.textMuted : Theme.text
                 font.pixelSize: root.emojiOnlyBody ? root.emojiBodyFontSize : root.bodyFontSize
                 font.italic: Boolean(root.modelData.revoked)
@@ -2033,6 +2037,17 @@ Item {
             onLongPressed: {
                 if (firstFinger.active && secondFinger.active)
                     return
+                // A link, number or address held opens what can be done with
+                // it, as in WhatsApp's app; held anywhere else, the message's
+                // menu opens. A date is only underlined.
+                const inBody = parent.mapToItem(bodyText, point.position.x, point.position.y)
+                const detected = bodyText.visible ? bodyText.detectedAt(inBody.x, inBody.y) : null
+                if (detected && detected.kind !== "date") {
+                    root.heldForMenu = true
+                    const atRoot = parent.mapToItem(root, point.position.x, point.position.y)
+                    root.openDetectedItem(detected.kind, detected.value, detected.href, atRoot.x, atRoot.y)
+                    return
+                }
                 // The link or picture under the finger lets go of it, so
                 // lifting the finger opens the menu and nothing else.
                 root.heldForMenu = true
@@ -2042,6 +2057,19 @@ Item {
             }
             onPressedChanged: if (!pressed) root.heldForMenu = false
         }
+    }
+
+    Loader {
+        id: detectedSheetLoader
+        active: false
+        sourceComponent: DetectedItemSheet { touchFirst: root.touchFirst }
+    }
+    // x and y are in this delegate's coordinates.
+    function openDetectedItem(kind, value, href, x, y) {
+        detectedSheetLoader.active = true
+        const sheet = detectedSheetLoader.item
+        const at = root.mapToItem(sheet.parent, x, y)
+        sheet.show(kind, value, href, at.x, at.y)
     }
 
     Loader {

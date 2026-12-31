@@ -130,6 +130,12 @@ QtObject {
     // A link inside a bubble is drawn a shade deeper than the accent green so it
     // stays legible on the outgoing bubble's pale fill.
     readonly property color link: dark ? "#53BDEB" : "#1B8755"
+    // A phone draws what a message names the way WhatsApp's app does: a link
+    // green and underlined, a number, an address or a date in the text's own
+    // colour with a dotted line under it. A desktop keeps Web's links. Not
+    // read-only so a test can be a phone.
+    property bool touchLinks: Qt.platform.os === "android" || Qt.platform.os === "ios"
+    readonly property color touchLink: dark ? "#21C063" : "#1B8755"
     // Chat-filter pills. The live client draws one hairline for every state and
     // marks the selected filter with the fill and a darker green label.
     readonly property color filterChipBorder: dark ? "#3B4A54" : "#33000000"
@@ -259,6 +265,76 @@ QtObject {
     // linkColor and underlined let a surface that is not the chat background
     // ask for readable links: a status is drawn on solid teal, where the chat
     // link green is close to invisible.
+    // The numbers, addresses and dates in text that is not a link: a list
+    // of { start, end, kind, value }, in order, none overlapping. A sender
+    // writes this text, so every pattern here is bounded or anchored to a
+    // short token; none can backtrack across a long message.
+    function detectedItems(text) {
+        const found = []
+        // An address is a whole token, so it is checked on tokens only.
+        const tokens = /[^\s<>()"',;]+/g
+        let match
+        while ((match = tokens.exec(text)) !== null) {
+            let token = match[0]
+            if (token.length > 254 || token.indexOf("@") < 1)
+                continue
+            while (token.length > 0 && ".!?:".indexOf(token[token.length - 1]) >= 0)
+                token = token.slice(0, -1)
+            if (/^[A-Za-z0-9._%+\-]{1,64}@[A-Za-z0-9\-]{1,63}(?:\.[A-Za-z0-9\-]{1,63})*\.[A-Za-z]{2,24}$/.test(token))
+                found.push({ start: match.index, end: match.index + token.length, kind: "email", value: token })
+        }
+        if (touchLinks) {
+            const dates = /(^|[^\d])(\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[\/.\-]\d{1,2}[\/.\-](?:\d{4}|\d{2}))(?![\d\/.\-]\d)/g
+            while ((match = dates.exec(text)) !== null) {
+                const start = match.index + match[1].length
+                found.push({ start: start, end: start + match[2].length, kind: "date", value: match[2] })
+            }
+        }
+        // A number: digits with spaces, dashes, dots or brackets, 7 to 15
+        // digits in all, as WhatsApp Web links them.
+        const phones = /(^|[^\w+@\/])(\+?\(?\d[\d \-().\u00a0]{5,20}\d)(?!\d)/g
+        while ((match = phones.exec(text)) !== null) {
+            const value = match[2]
+            const digits = value.replace(/\D/g, "").length
+            // An address like 192.168.1.1 is not a number to call.
+            if (digits < 7 || digits > 15 || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(value))
+                continue
+            const start = match.index + match[1].length
+            found.push({ start: start, end: start + value.length, kind: "phone", value: value })
+        }
+        // Earliest first, then longest; a date beats a number on a tie.
+        const rank = { email: 0, date: 1, phone: 2 }
+        found.sort((a, b) => a.start - b.start || b.end - a.end || rank[a.kind] - rank[b.kind])
+        const kept = []
+        for (const item of found) {
+            if (!kept.length || item.start >= kept[kept.length - 1].end)
+                kept.push(item)
+        }
+        return kept
+    }
+
+    function detectedRichText(source, linkColor, underlined) {
+        const items = detectedItems(source)
+        if (!items.length)
+            return richTextSegment(source)
+        let rendered = ""
+        let cursor = 0
+        for (const item of items) {
+            rendered += richTextSegment(source.slice(cursor, item.start))
+            const href = item.kind === "email" ? "mailto:" + item.value
+                : item.kind === "phone" ? "tel:" + item.value.replace(/[^\d+]/g, "")
+                : "whatsappgo-date:"
+            // On a phone in the text's colour, with the dotted line drawn
+            // by the message; on a desktop a link like any other.
+            const color = touchLinks && !linkColor ? text : (linkColor || link)
+            const decoration = underlined ? "underline" : "none"
+            rendered += "<a href=\"" + escapeHtml(href) + "\" style=\"color:" + color + ";text-decoration:"
+                + decoration + "\">" + richTextSegment(item.value) + "</a>"
+            cursor = item.end
+        }
+        return rendered + richTextSegment(source.slice(cursor))
+    }
+
     function linkifiedLine(source, linkColor, underlined) {
         const urlPattern = /https?:\/\/[^\s<>\"']+/gi
         let rendered = ""
@@ -275,14 +351,14 @@ QtObject {
                 suffix = ")" + suffix
                 url = url.slice(0, -1)
             }
-            rendered += richTextSegment(source.slice(cursor, match.index))
-            const color = linkColor || link
-            const decoration = underlined ? "underline" : "none"
+            rendered += detectedRichText(source.slice(cursor, match.index), linkColor, underlined)
+            const color = linkColor || (touchLinks ? touchLink : link)
+            const decoration = underlined || touchLinks ? "underline" : "none"
             rendered += "<a href=\"" + escapeHtml(url) + "\" style=\"color:" + color + ";text-decoration:" + decoration + "\">" + richTextSegment(url) + "</a>"
-            rendered += richTextSegment(suffix)
+            rendered += detectedRichText(suffix, linkColor, underlined)
             cursor = match.index + match[0].length
         }
-        return rendered + richTextSegment(source.slice(cursor))
+        return rendered + detectedRichText(source.slice(cursor), linkColor, underlined)
     }
 
     function messageRichText(value, linkColor, underlined) {

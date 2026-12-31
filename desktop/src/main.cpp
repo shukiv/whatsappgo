@@ -2156,6 +2156,136 @@ ApplicationWindow {
                 return WHATSAPPGO_TEST_FAILURE();
             }
         }
+        // A phone draws a message's link, number, address and date as
+        // WhatsApp's app does, and holding one of them opens what can be done
+        // with it instead of the message's menu.
+        {
+            auto *theme = engine.singletonInstance<QObject *>(QStringLiteral("org.whatsappgo"), QStringLiteral("Theme"));
+            if (!theme)
+                return WHATSAPPGO_TEST_FAILURE();
+            theme->setProperty("touchLinks", true);
+            const auto rich = [&](const QString &text) {
+                QVariant answer;
+                QMetaObject::invokeMethod(theme, "messageRichText", Q_RETURN_ARG(QVariant, answer), Q_ARG(QVariant, text),
+                                          Q_ARG(QVariant, QVariant()), Q_ARG(QVariant, false));
+                return answer.toString();
+            };
+            const QString sample = QStringLiteral("[TEST links] https://example.com/test?a=1 phone +57 311 2522689 mail test@example.com date 31/12/2026");
+            const QString shown = rich(sample);
+            const bool allFound = shown.contains(QStringLiteral("href=\"https://example.com/test?a=1\""))
+                && shown.contains(QStringLiteral("href=\"tel:+573112522689\""))
+                && shown.contains(QStringLiteral("href=\"mailto:test@example.com\""))
+                && shown.contains(QStringLiteral("href=\"whatsappgo-date:\""))
+                && shown.contains(QStringLiteral("text-decoration:underline"));
+            const bool noneWrong = !rich(QStringLiteral("server 192.168.1.1 at 20:14, code 12345, year 2026, v1.2.3"))
+                                        .contains(QStringLiteral("href="));
+            // A sender writes this text: long hostile runs are answered at once.
+            QElapsedTimer hostile;
+            hostile.start();
+            rich(QStringLiteral("1 ").repeated(50000));
+            rich(QString(100000, QLatin1Char('a')) + QLatin1Char('@'));
+            rich(QStringLiteral("1-").repeated(50000));
+            rich(QStringLiteral("a.").repeated(50000) + QLatin1Char('@'));
+            rich(QStringLiteral("1/").repeated(50000));
+            const qint64 hostileTook = hostile.elapsed();
+            if (!allFound || !noneWrong || hostileTook > 2000) {
+                qWarning() << "a message's links on a phone: all found" << allFound << "none wrong" << noneWrong
+                           << "long texts took" << hostileTook << "ms" << shown;
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+
+            struct Finger : QTest::QTouchEventSequence {
+                Finger(QWindow *window, QPointingDevice *device) : QTest::QTouchEventSequence(window, device, false) {}
+            };
+            QPointingDevice *finger = QTest::createTouchDevice();
+            const auto wait = [](int milliseconds) {
+                QEventLoop pause;
+                QTimer::singleShot(milliseconds, &pause, &QEventLoop::quit);
+                pause.exec();
+            };
+            QQmlComponent harnessComponent(&engine);
+            harnessComponent.setData(R"QML(
+import QtQuick
+import QtQuick.Controls
+import org.whatsappgo
+ApplicationWindow {
+    width: 500; height: 700; visible: true
+    MessageDelegate {
+        objectName: "linksDelegate"
+        y: 40; width: 500
+        touchFirst: true
+        modelData: ({ id: "touch-links-test", kind: "text", from_me: false, timestamp: 0, status: "read",
+                      body: "[TEST links] https://example.com/test?a=1 phone +57 311 2522689 mail test@example.com date 31/12/2026" })
+    }
+}
+)QML", QUrl(QStringLiteral("qrc:/touch-links-test.qml")));
+            std::unique_ptr<QObject> harness(harnessComponent.create());
+            auto *window = qobject_cast<QQuickWindow *>(harness.get());
+            auto *delegate = harness ? harness->findChild<QObject *>(QStringLiteral("linksDelegate")) : nullptr;
+            auto *body = delegate ? delegate->findChild<QQuickItem *>(QStringLiteral("messageBodyText")) : nullptr;
+            auto *editor = body ? body->findChild<QQuickItem *>(QStringLiteral("messageBody")) : nullptr;
+            if (!window || !body || !editor) {
+                qWarning() << "the message links test window did not load" << harnessComponent.errorString();
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+            wait(100);
+            const int dottedLines = body->property("dottedRuns").toList().size();
+            // The middle of a word of the message, as a point in the window.
+            const auto pointAt = [&](const QString &word) {
+                QString plain;
+                QMetaObject::invokeMethod(editor, "getText", Q_RETURN_ARG(QString, plain), Q_ARG(int, 0), Q_ARG(int, 1000));
+                const int index = plain.indexOf(word) + word.size() / 2;
+                QRectF at;
+                QMetaObject::invokeMethod(editor, "positionToRectangle", Q_RETURN_ARG(QRectF, at), Q_ARG(int, index));
+                return editor->mapToScene(at.center()).toPoint();
+            };
+            const auto hold = [&](QPoint where) {
+                Finger(window, finger).press(0, where, window).commit();
+                QCoreApplication::processEvents();
+                wait(int(QGuiApplication::styleHints()->mousePressAndHoldInterval()) + 400);
+                Finger(window, finger).release(0, where, window).commit();
+                QCoreApplication::processEvents();
+                wait(50);
+            };
+            const auto opened = [&](const char *name) {
+                auto *popup = delegate->findChild<QObject *>(QLatin1String(name));
+                return popup && popup->property("visible").toBool();
+            };
+            const auto closeAll = [&] {
+                if (auto *sheet = delegate->findChild<QObject *>(QStringLiteral("detectedItemSheet")))
+                    QMetaObject::invokeMethod(sheet, "close");
+                QMetaObject::invokeMethod(delegate, "closeActionPopups");
+                wait(400);
+            };
+            hold(pointAt(QStringLiteral("2522689")));
+            auto *sheet = delegate->findChild<QObject *>(QStringLiteral("detectedItemSheet"));
+            const bool numberSheet = sheet && sheet->property("visible").toBool()
+                && sheet->property("kind").toString() == QStringLiteral("phone")
+                && sheet->property("value").toString() == QStringLiteral("+57 311 2522689")
+                && !opened("messageContextMenu");
+            closeAll();
+            hold(pointAt(QStringLiteral("test@example")));
+            const bool emailSheet = sheet && sheet->property("visible").toBool()
+                && sheet->property("kind").toString() == QStringLiteral("email") && !opened("messageContextMenu");
+            closeAll();
+            hold(pointAt(QStringLiteral("example.com/test")));
+            const bool linkSheet = sheet && sheet->property("visible").toBool()
+                && sheet->property("kind").toString() == QStringLiteral("link") && !opened("messageContextMenu");
+            closeAll();
+            hold(pointAt(QStringLiteral("phone")));
+            const bool wordMenu = opened("messageContextMenu") && !(sheet && sheet->property("visible").toBool());
+            closeAll();
+            hold(pointAt(QStringLiteral("31/12")));
+            const bool dateMenu = opened("messageContextMenu") && !(sheet && sheet->property("visible").toBool());
+            closeAll();
+            theme->setProperty("touchLinks", false);
+            if (dottedLines < 3 || !numberSheet || !emailSheet || !linkSheet || !wordMenu || !dateMenu) {
+                qWarning() << "holding a message's link, number or address: dotted lines" << dottedLines
+                           << "number" << numberSheet << "address" << emailSheet << "link" << linkSheet
+                           << "a word opens the message menu" << wordMenu << "a date too" << dateMenu;
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+        }
         return EXIT_SUCCESS;
     }
     if (voiceSeekTest) {

@@ -414,6 +414,7 @@ public:
     // require; Qt's writes Ogg FLAC there. False where it is not available.
     Q_INVOKABLE bool nativeVoiceAvailable() const;
     Q_INVOKABLE bool debugLogging() const;
+    Q_INVOKABLE QVariantList anchorRanges(QObject *textEdit, const QStringList &prefixes) const;
     Q_INVOKABLE bool startNativeVoice(const QString &path);
     Q_INVOKABLE bool stopNativeVoice();
     Q_INVOKABLE bool pauseNativeVoice();

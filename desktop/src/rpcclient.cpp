@@ -53,6 +53,9 @@ int WhatsAppGoStopDaemon(char *profile, int timeoutMillis);
 #include <QUrl>
 #include <QUuid>
 
+#include <QTextBlock>
+#include <QTextDocument>
+#include <algorithm>
 #include <utility>
 #ifdef Q_OS_ANDROID
 #include <sys/system_properties.h>
@@ -4828,6 +4831,43 @@ QString RpcClient::pickedFile(const QString &url)
         return {};
     }
     return QUrl::fromLocalFile(copy.fileName()).toString();
+}
+
+// anchorRanges lists where a message's links of the given kinds sit in its
+// text, as { start, end, href }. A phone draws a dotted line under numbers,
+// addresses and dates, which Qt's text cannot, so the message draws it.
+//
+// It takes the TextEdit itself and finds the document it owns, because the
+// tests that build this file link no Qt Quick.
+QVariantList RpcClient::anchorRanges(QObject *textEdit, const QStringList &prefixes) const
+{
+    QVariantList ranges;
+    QTextDocument *text = textEdit ? textEdit->findChild<QTextDocument *>() : nullptr;
+    if (!text)
+        return ranges;
+    for (QTextBlock block = text->begin(); block.isValid(); block = block.next()) {
+        for (auto fragmentIt = block.begin(); !fragmentIt.atEnd(); ++fragmentIt) {
+            const QTextFragment fragment = fragmentIt.fragment();
+            const QString href = fragment.isValid() ? fragment.charFormat().anchorHref() : QString();
+            if (href.isEmpty() || std::none_of(prefixes.cbegin(), prefixes.cend(),
+                                               [&href](const QString &prefix) { return href.startsWith(prefix); }))
+                continue;
+            const int start = fragment.position();
+            const int end = start + fragment.length();
+            // An emoji inside a link is a fragment of its own; one link is one range.
+            if (!ranges.isEmpty()) {
+                auto last = ranges.last().toMap();
+                if (last.value(QStringLiteral("end")).toInt() == start && last.value(QStringLiteral("href")).toString() == href) {
+                    last.insert(QStringLiteral("end"), end);
+                    ranges.last() = last;
+                    continue;
+                }
+            }
+            ranges.append(QVariantMap{{QStringLiteral("start"), start}, {QStringLiteral("end"), end},
+                                      {QStringLiteral("href"), href}});
+        }
+    }
+    return ranges;
 }
 
 // debugLogging is on with `adb shell setprop debug.whatsappgo.logs 1` on
