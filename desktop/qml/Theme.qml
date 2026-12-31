@@ -149,6 +149,9 @@ QtObject {
     property bool touchLinks: Qt.platform.os === "android" || Qt.platform.os === "ios"
     readonly property color touchLink: dark ? "#21C063" : "#1B8755"
     // WhatsApp's app tints a selected message's whole row green.
+    // The words a search matched in a message: green on the Web, bold in the
+    // text's own colour in WhatsApp's Android app.
+    readonly property color searchMatch: androidPalette ? text : primary
     readonly property color touchSelection: dark ? "#3321C063" : "#3325D366"
     // Chat-filter pills. The live client draws one hairline for every state and
     // marks the selected filter with the fill and a darker green label.

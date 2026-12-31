@@ -483,6 +483,25 @@ ApplicationWindow {
         searchTimer.stop()
         backend.searchChats("")
     }
+    // On a phone a search takes the whole screen, as in WhatsApp's app: the
+    // title, the filters and the tab bar make way for the hits.
+    readonly property bool phoneSearch: touchFirst && narrow && activeSection === "chats" && !narrowConversation
+        && !newChatOpen && (searchField.activeFocus || searchField.text !== "")
+    function leavePhoneSearch() {
+        clearChatSearch()
+        searchField.focus = false
+        Qt.inputMethod.hide()
+    }
+    // A hit opens its chat. A phone keeps the search for Back to return to
+    // and puts the keyboard away; a desktop's search is done with.
+    function settleChatSearch() {
+        if (touchFirst) {
+            searchField.focus = false
+            Qt.inputMethod.hide()
+        } else {
+            clearChatSearch()
+        }
+    }
     readonly property int totalUnreadCount: {
         let total = 0
         for (let i = 0; i < backend.chats.length; ++i)
@@ -1756,9 +1775,10 @@ ApplicationWindow {
                 }
 
                 Rectangle {
+                    objectName: "chatListHeader"
                     Layout.fillWidth: true
                     Layout.preferredHeight: visible ? 64 : 0
-                    visible: !window.chatSelectionActive
+                    visible: !window.chatSelectionActive && !window.phoneSearch
                     color: Theme.surface
 
                     RowLayout {
@@ -1917,17 +1937,34 @@ ApplicationWindow {
                         color: Theme.surfaceMuted
                         // WhatsApp Web rings the pill in green while it has the
                         // caret, which is the only cue that typing searches.
-                        border.width: searchField.activeFocus ? 2 : 0
+                        // WhatsApp's app has no ring: a Back arrow says it.
+                        border.width: searchField.activeFocus && !window.phoneSearch ? 2 : 0
                         border.color: Theme.primary
 
                         TintedIcon {
                             anchors.left: parent.left
                             anchors.leftMargin: 13
                             anchors.verticalCenter: parent.verticalCenter
+                            visible: !window.phoneSearch
                             width: 18
                             height: 18
                             source: Qt.resolvedUrl("icons/search.svg")
                             tint: Theme.icon
+                        }
+                        ThemedToolButton {
+                            objectName: "chatSearchBackButton"
+                            anchors.left: parent.left
+                            anchors.leftMargin: 4
+                            anchors.verticalCenter: parent.verticalCenter
+                            visible: window.phoneSearch
+                            width: 36
+                            height: 36
+                            iconSource: Qt.resolvedUrl("icons/back.svg")
+                            iconTint: Theme.icon
+                            iconSize: 20
+                            Accessible.name: qsTr("Close search")
+                            onClicked: window.leavePhoneSearch()
+                            background: Item {}
                         }
                         TextField {
                             id: searchField
@@ -1936,6 +1973,7 @@ ApplicationWindow {
                             leftPadding: 42
                             rightPadding: 40
                             placeholderText: qsTr("Search or start a new chat")
+                            EnterKey.type: Qt.EnterKeySearch
                             color: Theme.text
                             font.pixelSize: 14
                             Accessible.name: qsTr("Search chats")
@@ -1966,7 +2004,7 @@ ApplicationWindow {
                 ChatFilterBar {
                     id: chatFilterBar
                     objectName: "chatFilterBar"
-                    visible: !window.showArchived
+                    visible: !window.showArchived && !window.phoneSearch
                     Layout.fillWidth: true
                     Layout.preferredHeight: visible ? implicitHeight : 0
                     selectedFilter: window.chatFilter
@@ -1981,7 +2019,7 @@ ApplicationWindow {
                     id: archivedRow
                     objectName: "archivedRow"
                     Layout.fillWidth: true
-                    visible: !window.searching && (backend.archivedCount > 0 || window.showArchived)
+                    visible: !window.searching && !window.phoneSearch && (backend.archivedCount > 0 || window.showArchived)
                     height: visible ? 49 : 0
                     leftPadding: 7
                     rightPadding: 15
@@ -2161,12 +2199,12 @@ ApplicationWindow {
                         messageHits: backend.messageSearchHits
                         onChatChosen: (jid, title) => {
                             backend.openChat(jid, title)
-                            window.clearChatSearch()
+                            window.settleChatSearch()
                         }
                         // The conversation has to be open before the row can be
                         // found, and jumpToMessage pages back until it is.
                         onMessageChosen: (chatJid, chatTitle, messageId) => {
-                            window.clearChatSearch()
+                            window.settleChatSearch()
                             window.jumpToMessageInChat(chatJid, chatTitle, messageId)
                         }
                     }
@@ -4227,6 +4265,7 @@ ApplicationWindow {
         height: visible ? 64 : 0
         // Hidden in an open chat and in New chat, as in the phone app.
         visible: backend.loggedIn && window.narrow && !window.narrowConversation && !window.newChatOpen
+            && !window.phoneSearch
         color: Theme.navigation
 
         Rectangle {
@@ -4576,6 +4615,7 @@ ApplicationWindow {
             if (window.narrowConversation) { backend.closeChat(); return true }
             if (window.chatSelectionActive) { window.endChatSelection(); return true }
             if (window.newChatOpen) { window.newChatOpen = false; return true }
+            if (window.phoneSearch) { window.leavePhoneSearch(); return true }
             if (window.searching || searchField.text !== "") { window.clearChatSearch(); return true }
             if (window.showArchived) { window.showArchived = false; return true }
         }

@@ -5117,6 +5117,33 @@ QtObject {
             harness->setProperty("openedChatJid", openedBefore);
         }
 
+        // The message a search or a quote led to: on a phone a green band
+        // across the whole row, as in WhatsApp's app; a desktop rings the
+        // bubble instead.
+        {
+            auto *band = groupDelegate->findChild<QQuickItem *>(QStringLiteral("messageJumpBand"));
+            auto *bubble = groupDelegate->findChild<QQuickItem *>(QStringLiteral("messageBubble"));
+            auto *row = qobject_cast<QQuickItem *>(groupDelegate);
+            const auto flash = [&](bool phone) {
+                groupDelegate->setProperty("touchFirst", phone);
+                groupDelegate->setProperty("navigationHighlighted", true);
+                QElapsedTimer waited;
+                waited.start();
+                while (waited.elapsed() < 450)
+                    QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+                const QString seen = QStringLiteral("%1 %2").arg(band && band->isVisible() && qFuzzyCompare(band->width(), row->width()) ? QStringLiteral("band") : QStringLiteral("none"))
+                    .arg(bubble ? bubble->property("border").value<QObject *>()->property("width").toInt() : -1);
+                groupDelegate->setProperty("navigationHighlighted", false);
+                return seen;
+            };
+            const QString phone = flash(true);
+            const QString desktop = flash(false);
+            if (phone != QStringLiteral("band 1") || desktop != QStringLiteral("none 2")) {
+                qWarning() << "the message a jump led to: phone" << phone << "desktop" << desktop;
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+        }
+
         // One-to-one bubbles carry no name at all, so there is nothing to
         // click and nothing to open: the conversation is already this person.
         auto *directDelegate = harness->findChild<QObject *>(QStringLiteral("directSenderDelegate"));
@@ -9848,6 +9875,75 @@ QtObject {
                 QStringLiteral("an empty group left its heading behind"));
 
         standaloneItem->setParentItem(nullptr);
+
+        // WhatsApp's Android app marks the matched words in bold in the
+        // text's own colour; the Web tints them green.
+        {
+            auto *theme = engine.singletonInstance<QObject *>(QStringLiteral("org.whatsappgo"), QStringLiteral("Theme"));
+            const bool wasAndroid = theme->property("androidPalette").toBool();
+            theme->setProperty("androidPalette", true);
+            const bool phone = theme->property("searchMatch").value<QColor>() == theme->property("text").value<QColor>();
+            theme->setProperty("androidPalette", false);
+            const bool web = theme->property("searchMatch").value<QColor>() == theme->property("primary").value<QColor>();
+            theme->setProperty("androidPalette", wasAndroid);
+            require(phone && web, QStringLiteral("the matched words: text colour on a phone %1, green on the Web %2").arg(phone).arg(web));
+        }
+
+        // On a phone a search takes the whole screen, as in WhatsApp's app:
+        // no title, filters or tab bar, and a Back arrow in the field. A hit
+        // puts the keyboard away and keeps the search, so Back from the chat
+        // comes back to the hits; Back there ends the search.
+        {
+            const auto settle = [](int milliseconds) {
+                QElapsedTimer pumping;
+                pumping.start();
+                while (pumping.elapsed() < milliseconds)
+                    QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+            };
+            mainRoot->setProperty("touchFirst", true);
+            mainWindow->resize(400, 800);
+            settle(300);
+            auto *field = mainRoot->findChild<QQuickItem *>(QStringLiteral("chatSearchField"));
+            QStringList missing;
+            for (const char *name : {"chatListHeader", "chatFilterBar", "bottomTabBar", "chatSearchBackButton"})
+                if (!mainRoot->findChild<QQuickItem *>(QLatin1String(name)))
+                    missing << QLatin1String(name);
+            if (!field || !missing.isEmpty()) {
+                qInfo().noquote() << "FAIL: phone search parts missing:" << missing.join(QLatin1Char(' ')) << "field" << bool(field);
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+            const auto screen = [&] {
+                QString shown;
+                for (const char *name : {"chatListHeader", "chatFilterBar", "bottomTabBar", "chatSearchBackButton"})
+                    shown += mainRoot->findChild<QQuickItem *>(QLatin1String(name))->isVisible() ? QLatin1Char('1') : QLatin1Char('0');
+                return shown + QLatin1Char(' ') + field->property("text").toString()
+                    + (field->hasActiveFocus() ? QStringLiteral(" typing") : QString());
+            };
+            const QString list = screen();
+            field->forceActiveFocus();
+            field->setProperty("text", QStringLiteral("hola"));
+            settle(300);
+            const QString typing = screen();
+            QMetaObject::invokeMethod(pane, "messageChosen", Q_ARG(QString, QStringLiteral("573001234567@s.whatsapp.net")),
+                                      Q_ARG(QString, QStringLiteral("Karen Gomez")), Q_ARG(QString, QStringLiteral("m1")));
+            settle(300);
+            const bool inChat = mainRoot->property("narrowConversation").toBool();
+            const QString chosen = QStringLiteral("%1 %2").arg(field->property("text").toString(), backend.chatQuery())
+                + (field->hasActiveFocus() ? QStringLiteral(" typing") : QString());
+            QVariant wentBack;
+            QMetaObject::invokeMethod(mainRoot, "navigateBack", Q_RETURN_ARG(QVariant, wentBack));
+            settle(300);
+            const QString back = screen();
+            QMetaObject::invokeMethod(mainRoot, "navigateBack", Q_RETURN_ARG(QVariant, wentBack));
+            settle(300);
+            const QString done = screen() + QLatin1Char(' ') + backend.chatQuery();
+            require(list == QStringLiteral("1110 ") && typing == QStringLiteral("0001 hola typing") && inChat
+                        && chosen == QStringLiteral("hola hola") && back == QStringLiteral("0001 hola")
+                        && done == QStringLiteral("1110  "),
+                    QStringLiteral("a phone's search: list \"%1\", typing \"%2\", hit opened the chat %3 leaving \"%4\", "
+                                   "Back \"%5\", Back again \"%6\"").arg(list, typing).arg(inChat).arg(chosen, back, done));
+            mainRoot->setProperty("touchFirst", false);
+        }
         return passed ? EXIT_SUCCESS : EXIT_FAILURE;
     }
     if (backendLifecycleTest) {

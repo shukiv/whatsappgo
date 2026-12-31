@@ -815,8 +815,8 @@ Item {
         // hanging beside the bubble with a notch between the two.
         topLeftRadius: (messageTail.visible && !root.modelData.from_me) ? 0 : radius
         topRightRadius: (messageTail.visible && root.modelData.from_me) ? 0 : radius
-        border.color: root.navigationHighlighted ? Theme.primary : Theme.bubbleBorder
-        border.width: root.navigationHighlighted ? 2 : ((root.modelData.from_me || root.stickerKind) ? 0 : 1)
+        border.color: root.navigationHighlighted && !root.touchFirst ? Theme.primary : Theme.bubbleBorder
+        border.width: root.navigationHighlighted && !root.touchFirst ? 2 : ((root.modelData.from_me || root.stickerKind) ? 0 : 1)
 
         HoverHandler { id: bubbleHover }
 
@@ -2780,6 +2780,21 @@ Item {
             }
 
         }
+    }
+
+    // On a phone the message a search or a quote led to flashes as a green
+    // band across the row, as in WhatsApp's app; a desktop rings the bubble.
+    Rectangle {
+        objectName: "messageJumpBand"
+        x: 0
+        y: root.daySeparatorHeight + root.unreadSeparatorHeight
+        width: root.width
+        height: Math.max(0, root.height - y)
+        z: 39
+        color: Theme.touchSelection
+        opacity: root.touchFirst && root.navigationHighlighted ? 1 : 0
+        visible: opacity > 0
+        Behavior on opacity { NumberAnimation { duration: 300 } }
     }
 
     // Selection chrome sits above everything else in the row so a tap always

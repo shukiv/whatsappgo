@@ -171,6 +171,11 @@ unread total is shown on chat and navigation badges. Search above the list
 filters conversations; the search icon in the navigation rail opens and focuses
 chat search. The **Archived** row follows the filter strip.
 
+On a phone, search takes the whole screen: the title, the filters and the tab
+bar make way for the results, and a back arrow in the field ends the search.
+Opening a result closes the keyboard and briefly marks the message with a green
+band. Going back from that chat returns to the same search and results.
+
 Group previews show the latest sender's name (or **You**). Unsent text appears
 as **Draft:** in normal and archived chat lists, scoped to its account; search
 results still show the matching conversation preview. Drafts are kept for the
