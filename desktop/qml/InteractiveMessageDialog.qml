@@ -58,7 +58,7 @@ WhatsAppDialog {
                     required property var modelData
                     objectName: "pollChoice-" + modelData.name
                     Layout.fillWidth: true
-                    text: modelData.name + " · " + qsTr("%1 votes").arg(modelData.count)
+                    text: modelData.name + " · " + (modelData.count === 1 ? qsTr("1 vote") : qsTr("%1 votes").arg(modelData.count))
                     checked: root.selected.indexOf(modelData.name)>=0
                     enabled: !read.busy && !write.busy && !root.submitted
                     contentItem: Label { text: option.text; textFormat: Text.PlainText; color: Theme.text; wrapMode: Text.Wrap; leftPadding: option.indicator.width+option.spacing }

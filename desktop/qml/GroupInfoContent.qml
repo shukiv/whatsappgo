@@ -68,7 +68,7 @@ Column {
                 Layout.leftMargin: 24
                 Layout.fillWidth: true
                 text: root.loading && root.members.length === 0 ? qsTr("Loading members…")
-                    : root.groupInfo.jid ? qsTr("%1 members").arg(root.groupInfo.participant_count || root.members.length) : qsTr("Members")
+                    : root.groupInfo.jid ? ((root.groupInfo.participant_count || root.members.length) === 1 ? qsTr("1 member") : qsTr("%1 members").arg(root.groupInfo.participant_count || root.members.length)) : qsTr("Members")
                 color: Theme.textMuted
                 font.pixelSize: 14
                 font.weight: Font.Medium

@@ -355,7 +355,7 @@ Rectangle {
                         // above; their own name goes here, as "~name" on Web.
                         readonly property string pushName: root.chat && root.chat.unsaved_number && root.chat.push_name ? root.chat.push_name : ""
                         text: pushName ? "~" + pushName
-                            : root.info && root.info.phone ? (root.chat && root.chat.display_phone || "+" + root.info.phone) : (root.isGroup ? (root.groupInfo.jid ? qsTr("Group · %1 members").arg(root.groupInfo.participant_count) : qsTr("Group conversation")) : qsTr("WhatsApp contact"))
+                            : root.info && root.info.phone ? (root.chat && root.chat.display_phone || "+" + root.info.phone) : (root.isGroup ? (root.groupInfo.jid ? (root.groupInfo.participant_count === 1 ? qsTr("Group · 1 member") : qsTr("Group · %1 members").arg(root.groupInfo.participant_count)) : qsTr("Group conversation")) : qsTr("WhatsApp contact"))
                         copyEnabled: !pushName && Boolean(root.info && root.info.phone)
                         copyLabel: qsTr("Copy phone number")
                         onCopyRequested: value => root.copyRequested(value)
@@ -465,7 +465,7 @@ Rectangle {
                 ItemDelegate {
                     width: parent.width
                     height: 72
-                    Accessible.name: qsTr("Media, links and documents, %1 items").arg(root.sharedCount)
+                    Accessible.name: (root.sharedCount === 1 ? qsTr("Media, links and documents, 1 item") : qsTr("Media, links and documents, %1 items").arg(root.sharedCount))
                     onClicked: root.showShared("media")
                     background: Rectangle { color: parent.hovered ? Theme.hoverRow : Theme.surface }
                     contentItem: RowLayout {

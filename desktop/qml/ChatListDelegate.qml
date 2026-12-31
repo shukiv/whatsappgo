@@ -157,7 +157,7 @@ ItemDelegate {
     hoverEnabled: Qt.platform.os !== "android" && Qt.platform.os !== "ios"
     clip: true
     Accessible.name: displayTitle
-        + (modelData.unread_count > 0 ? qsTr(", %1 unread messages").arg(modelData.unread_count) : "")
+        + (modelData.unread_count > 0 ? (modelData.unread_count === 1 ? qsTr(", 1 unread message") : qsTr(", %1 unread messages").arg(modelData.unread_count)) : "")
         + (muted ? qsTr(", notifications muted") : "")
         + (statusGroupIndex >= 0 ? qsTr(", has a status update") : "")
     Accessible.description: (hasDraft ? qsTr("Draft: ") : previewSender ? previewSender + ": " : "") + previewText

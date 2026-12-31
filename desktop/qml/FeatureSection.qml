@@ -286,8 +286,8 @@ RowLayout {
                                                 // The newest post, as Web shows it; the description
                                                 // only while no post is kept here.
                                                 ? root.oneLine(modelData.last_message_preview) || root.oneLine(modelData.description)
-                                                    || qsTr("%1 followers").arg(modelData.subscriber_count || 0)
-                                                : root.oneLine(modelData.description) || qsTr("%1 participants").arg(modelData.participant_count || 0)
+                                                    || (modelData.subscriber_count === 1 ? qsTr("1 follower") : qsTr("%1 followers").arg(modelData.subscriber_count || 0))
+                                                : root.oneLine(modelData.description) || (modelData.participant_count === 1 ? qsTr("1 participant") : qsTr("%1 participants").arg(modelData.participant_count || 0))
                                 text: Theme.plainTextEmoji ? plain : Theme.emojiRichText(plain)
                                 color: root.section === "calls" && modelData.incoming && modelData.result === "missed"
                                        ? Theme.danger : Theme.textMuted

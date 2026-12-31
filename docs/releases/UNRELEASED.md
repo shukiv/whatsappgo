@@ -6,6 +6,10 @@ use them; a rebuild does not replace an already running process.
 
 ## Fixed
 
+- One of something is written in the singular: "1 vote", "1 unread
+  message", "1 member", "1 participant", "1 follower", "1 item". They read
+  "1 votes" and so on.
+
 - WhatsApp's text formatting is shown: *bold*, _italic_, ~strikethrough~,
   `code`, ``` blocks and bulleted lists, with the markers hidden as in
   WhatsApp's apps. Messages showed the markers as typed. Links keep their
