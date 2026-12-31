@@ -832,7 +832,9 @@ ColumnLayout {
                     objectName: "settingsRow_enterIsSend"
                     Layout.fillWidth: true
                     text: qsTr("Enter is send")
-                    description: qsTr("Enter sends the message as well as Ctrl+Enter. Off, Enter starts a new line.")
+                    description: Qt.platform.os === "android"
+                        ? qsTr("The Enter key sends your message. Off, it starts a new line.")
+                        : qsTr("Enter sends the message as well as Ctrl+Enter. Off, Enter starts a new line.")
                     on: composerSettings.enterSends
                     onSwitched: value => composerSettings.enterSends = value
                 }
@@ -849,13 +851,15 @@ ColumnLayout {
                     Layout.fillWidth: true
                     Layout.leftMargin: 22
                     Layout.rightMargin: 22
-                    text: qsTr("Standard resizes JPEG/PNG photos to at most 1600 px; HD to 3840 px. Converted photos use JPEG with a white background. Original sends unchanged bytes, including metadata. Applies to this desktop, including pasted images. Documents, animations and videos stay unchanged.")
+                    text: qsTr("Standard resizes JPEG/PNG photos to at most 1600 px; HD to 3840 px. Converted photos use JPEG with a white background. Original sends unchanged bytes, including metadata. Applies to %1, including pasted images. Documents, animations and videos stay unchanged.").arg(Theme.thisDevice)
                     color: Theme.textMuted
                     font.pixelSize: 13
                     wrapMode: Text.Wrap
                 }
+                // Spell check runs on Aspell, which Android does not have.
                 SettingsToggleRow {
                     objectName: "settingsSpellChecking"
+                    visible: Qt.platform.os !== "android"
                     Layout.fillWidth: true
                     text: qsTr("Spell check")
                     description: qsTr("Underline misspelled words as you type. Right-click a word for suggestions. Uses local Aspell dictionaries; your draft is never sent to a spelling service.")
@@ -864,6 +868,7 @@ ColumnLayout {
                     onSwitched: value => composerSettings.spellChecking = value
                 }
                 SettingsChoiceRow {
+                    visible: Qt.platform.os !== "android"
                     Layout.fillWidth: true
                     text: qsTr("Spelling dictionary")
                     value: composerSettings.spellLanguage
@@ -875,7 +880,7 @@ ColumnLayout {
                 Label {
                     Layout.fillWidth: true
                     Layout.margins: 22
-                    visible: root.spellingError !== ""
+                    visible: root.spellingError !== "" && Qt.platform.os !== "android"
                     text: root.spellingError
                     textFormat: Text.PlainText
                     color: Theme.textMuted
@@ -946,9 +951,9 @@ ColumnLayout {
                 }
                 Repeater {
                     model: [
-                        {key: "previews", label: qsTr("Show message previews"), detail: qsTr("Include message text in desktop notifications. Sender names remain visible.")},
+                        {key: "previews", label: qsTr("Show message previews"), detail: qsTr("Include message text in notifications. Sender names remain visible.")},
                         {key: "sounds", label: qsTr("Allow incoming sounds"), detail: Qt.platform.os === "linux" ? qsTr("Master switch for incoming alert sounds. Choose sounds separately under Messages, Groups, Status and Calls. Desktop sound settings also apply.") : qsTr("Manage notification sounds in your operating system settings.")},
-                        {key: "outgoing_sound", label: qsTr("Play a sound when sending messages"), detail: qsTr("Play the desktop message sound after a text, attachment or forwarded message sends successfully.")}
+                        {key: "outgoing_sound", label: qsTr("Play a sound when sending messages"), detail: qsTr("Play the message sound after a text, attachment or forwarded message sends successfully.")}
                     ]
                     SettingsToggleRow {
                         required property var modelData
@@ -979,7 +984,7 @@ ColumnLayout {
                     objectName: "settingsTestIncomingSound"
                     Layout.fillWidth: true
                     text: qsTr("Test incoming sound")
-                    description: qsTr("Preview the desktop sound without sending a message.")
+                    description: qsTr("Preview the incoming sound without sending a message.")
                     enabled: backend.daemonConnected && Qt.platform.os === "linux"
                     onClicked: backend.testNotificationSound("incoming")
                 }
@@ -993,7 +998,9 @@ ColumnLayout {
                 Label {
                     Layout.fillWidth: true
                     Layout.margins: 22
-                    text: qsTr("Saved for this account on %1. Muted chats remain muted. Your desktop must also allow notifications for WhatsAppGo.").arg(Theme.thisDevice)
+                    text: Qt.platform.os === "android"
+                        ? qsTr("Saved for this account on this phone. Muted chats remain muted. Android must also allow notifications for WhatsAppGo.")
+                        : qsTr("Saved for this account on %1. Muted chats remain muted. Your desktop must also allow notifications for WhatsAppGo.").arg(Theme.thisDevice)
                     font.pixelSize: 13
                     color: Theme.textMuted
                     wrapMode: Text.Wrap

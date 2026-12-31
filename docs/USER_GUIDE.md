@@ -837,9 +837,10 @@ Documents, animations and videos are unchanged. These are WhatsAppGo's local
 resize presets, not a claim to reproduce WhatsApp's HD encoding or badge.
 
 **Chats → Spell check** enables offline Aspell checking in the main chat
-composer. Choose an installed dictionary, then right-click an underlined word
-for suggestions or Ignore word. Shift+F10 opens the same edit menu. Corrections
-support normal Undo. No draft text goes to a spelling service; URLs, addresses
+composer. It is not offered on Android, which has no Aspell. Choose an
+installed dictionary, then right-click an underlined word for suggestions or
+Ignore word. Shift+F10 opens the same edit menu. Corrections support normal
+Undo. No draft text goes to a spelling service; URLs, addresses
 and inline backtick code are skipped. Captions and message-edit dialogs are not
 spell-checked yet. The feature is off by default and requires Aspell plus a
 dictionary; no packages are installed automatically. Drafts over 20,000
