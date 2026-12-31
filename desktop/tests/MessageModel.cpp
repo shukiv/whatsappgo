@@ -96,6 +96,9 @@ int main(int argc, char **argv)
     require(insertions.size() == 1 && model.count() == 4,
             QStringLiteral("a page of messages already shown adds nothing"));
 
+    // An older page can join a run with the row that was first, which is
+    // reported as a change of its own; only the edit is counted below.
+    changedRows.clear();
     auto edited = message(QStringLiteral("b"), QStringLiteral("edited"));
     model.upsert(edited);
     require(insertions.size() == 1, QStringLiteral("editing a message inserts no row"));
@@ -260,6 +263,31 @@ int main(int argc, char **argv)
             QStringLiteral("the replacement did not reach the model"));
     require(days.byId(QStringLiteral("d2")).value(QStringLiteral("starts_day")).toBool(),
             QStringLiteral("replacing a message took its date away"));
+
+    // WhatsApp draws the tail only on the first bubble of a run from one
+    // writer. Another writer, a notice or a new day starts a new run.
+    MessageListModel runs;
+    const auto by = [&](const QString &id, bool mine, const QString &sender, const QString &kind, qint64 timestamp) {
+        return QVariantMap{{QStringLiteral("id"), id}, {QStringLiteral("kind"), kind}, {QStringLiteral("from_me"), mine},
+                           {QStringLiteral("sender_jid"), sender}, {QStringLiteral("timestamp"), timestamp}};
+    };
+    const QString ana = QStringLiteral("1@lid");
+    const QString ben = QStringLiteral("2@lid");
+    const QString plain = QStringLiteral("text");
+    runs.reset(QVariantList{by(QStringLiteral("m1"), true, QString(), plain, firstDay), by(QStringLiteral("m2"), true, QString(), plain, firstDay + 1),
+                            by(QStringLiteral("a1"), false, ana, plain, firstDay + 2), by(QStringLiteral("a2"), false, ana, plain, firstDay + 3),
+                            by(QStringLiteral("b1"), false, ben, plain, firstDay + 4), by(QStringLiteral("n1"), false, QString(), QStringLiteral("system"), firstDay + 5),
+                            by(QStringLiteral("b2"), false, ben, plain, firstDay + 6), by(QStringLiteral("m3"), true, QString(), plain, secondDay),
+                            by(QStringLiteral("m4"), true, QString(), plain, secondDay + 1)});
+    QString pattern;
+    for (int row = 0; row < runs.count(); ++row)
+        pattern += runs.at(row).value(QStringLiteral("continues_run")).toBool() ? QLatin1Char('+') : QLatin1Char('-');
+    require(pattern == QStringLiteral("-+-+----+"),
+            QStringLiteral("runs of bubbles read %1").arg(pattern));
+    // A new message from the same writer continues the run.
+    runs.upsert(by(QStringLiteral("m5"), true, QString(), plain, secondDay + 2));
+    require(runs.byId(QStringLiteral("m5")).value(QStringLiteral("continues_run")).toBool(),
+            QStringLiteral("a new message from the same writer did not continue the run"));
 
     // History sync backfills a conversation that is already open, so a message
     // arriving is not always newer than what is on screen. One from May put at

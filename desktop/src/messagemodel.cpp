@@ -192,6 +192,17 @@ QDate dayOf(const QVariantMap &message)
         return {};
     return QDateTime::fromMSecsSinceEpoch(timestamp).date();
 }
+
+// runKey is who a row speaks for: this account, or in a chat the person who
+// wrote it. A notice speaks for nobody, so it ends a run.
+QString runKey(const QVariantMap &message)
+{
+    if (message.value(QStringLiteral("kind")).toString() == QStringLiteral("system"))
+        return {};
+    if (message.value(QStringLiteral("from_me")).toBool())
+        return QStringLiteral("me");
+    return QStringLiteral("them:") + message.value(QStringLiteral("sender_jid")).toString();
+}
 }
 
 void MessageListModel::refreshDayStarts(int first, int end)
@@ -201,14 +212,22 @@ void MessageListModel::refreshDayStarts(int first, int end)
     QDate previous;
     for (int row = first - 1; row >= 0 && !previous.isValid(); --row)
         previous = dayOf(m_messages.at(row).toMap());
+    QString previousWriter = first > 0 && first <= count() ? runKey(m_messages.at(first - 1).toMap()) : QString();
     for (int row = first; row < count(); ++row) {
         auto message = m_messages.at(row).toMap();
         const auto day = dayOf(message);
         const bool starts = day.isValid() && day != previous;
         if (day.isValid())
             previous = day;
-        if (message.value(QStringLiteral("starts_day")).toBool() != starts) {
+        // WhatsApp draws the tail only on the first bubble of a run from one
+        // writer; a new day starts a new run.
+        const auto writer = runKey(message);
+        const bool continues = !starts && !writer.isEmpty() && writer == previousWriter;
+        previousWriter = writer;
+        if (message.value(QStringLiteral("starts_day")).toBool() != starts
+                || message.value(QStringLiteral("continues_run")).toBool() != continues) {
             message.insert(QStringLiteral("starts_day"), starts);
+            message.insert(QStringLiteral("continues_run"), continues);
             m_messages[row] = message;
             const auto changed = index(count() - 1 - row, 0);
             emit dataChanged(changed, changed, {MessageRole});
@@ -278,8 +297,10 @@ void MessageListModel::upsert(const QVariantMap &message)
         // the date pill above that message with it.
         const auto stored = m_messages.at(row).toMap();
         auto merged = prepared;
-        if (stored.contains(QStringLiteral("starts_day")))
-            merged.insert(QStringLiteral("starts_day"), stored.value(QStringLiteral("starts_day")));
+        for (const auto &key : {QStringLiteral("starts_day"), QStringLiteral("continues_run")}) {
+            if (stored.contains(key))
+                merged.insert(key, stored.value(key));
+        }
         if (stored == merged)
             return;
         m_messages[row] = merged;

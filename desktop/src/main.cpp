@@ -5467,6 +5467,19 @@ QtObject {
         QCoreApplication::processEvents();
         auto *bubble = qobject_cast<QQuickItem *>(messageDelegate->findChild<QObject *>(QStringLiteral("messageBubble")));
         auto *tail = qobject_cast<QQuickItem *>(messageDelegate->findChild<QObject *>(QStringLiteral("messageTail")));
+        // Only the first bubble of a run from one writer has a tail, and its
+        // corner is round again without one.
+        bool runTailHidden = false;
+        if (tail && bubble) {
+            const bool tailFirst = tail->isVisible();
+            QVariantMap continuing = message;
+            continuing.insert(QStringLiteral("continues_run"), true);
+            messageDelegate->setProperty("modelData", continuing);
+            QCoreApplication::processEvents();
+            runTailHidden = tailFirst && !tail->isVisible() && bubble->property("topRightRadius").toReal() > 0;
+            messageDelegate->setProperty("modelData", message);
+            QCoreApplication::processEvents();
+        }
         // Name and preview sit on consecutive lines, so the gap between them is
         // small; the row is no taller than WhatsApp Web's.
         const auto titleBottom = timestamp->mapToItem(chatItem, QPointF(0, timestamp->height())).y();
@@ -5529,6 +5542,7 @@ QtObject {
                 && note(deletedMarked, "a deleted last message has no no-entry mark in the list")
                 && note(bubble && bubble->width() < 360.0, "bubble width")
                 && note(tail && qFuzzyIsNull(tail->rotation()) && tail->z() >= 0.0, "bubble tail")
+                && note(runTailHidden, "a bubble that continues a run has a tail or a square corner")
                 // WhatsApp Web's tail is 8 device pixels wide and 14 tall, and
                 // it starts exactly where the bubble ends: a rounded corner
                 // behind it left a notch between the two.

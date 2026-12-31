@@ -620,6 +620,8 @@ Item {
     // The first message of a calendar day carries the date above it, which is
     // where WhatsApp Web puts one day's end and the next one's start.
     readonly property bool startsDay: Boolean(modelData.starts_day)
+    // A bubble after another from the same writer: no tail, as in WhatsApp.
+    readonly property bool continuesRun: Boolean(modelData.continues_run)
     readonly property real daySeparatorHeight: startsDay ? 42 : 0
     readonly property int unreadCount: actionsEnabled ? Number(modelData.unread_separator_count || 0) : 0
     readonly property real unreadSeparatorHeight: unreadCount > 0 ? 52 : 0
@@ -768,7 +770,7 @@ Item {
             x: root.modelData.from_me ? bubble.width : -width
             property color fillColor: bubble.color
             property color edgeColor: bubble.border.width > 0 ? bubble.border.color : bubble.color
-            visible: root.modelData.kind !== "system" && !root.stickerKind
+            visible: root.modelData.kind !== "system" && !root.stickerKind && !root.continuesRun
 
             renderStrategy: Canvas.Immediate
             antialiasing: true
