@@ -25,9 +25,9 @@ Item {
         const last = user.charAt(user.length - 1)
         return last >= "0" && last <= "9" ? Number(last) : 0
     }
-    // WhatsApp's app draws a group with no picture as the outline of
-    // people on grey, where Web writes its letter.
-    readonly property bool groupIcon: Theme.androidPalette && /@g\.us$/.test(String(root.jid || ""))
+    // WhatsApp's app and Web both draw a group with no picture as the
+    // outline of people on grey, not as its letter.
+    readonly property bool groupIcon: /@g\.us$/.test(String(root.jid || ""))
     readonly property bool paletted: paletteIndex >= 0 && !Theme.dark && !groupIcon
     readonly property color background: paletted ? Theme.avatarPalette[paletteIndex] : Theme.avatar
     readonly property color foreground: paletted ? Theme.avatarPaletteText[paletteIndex] : Theme.avatarText

@@ -3338,18 +3338,19 @@ SelectableMessageText { width: 300; height: 40; plainText: "+57 300 1234567" }
                 qWarning() << "group subtitle:" << line;
                 return WHATSAPPGO_TEST_FAILURE();
             }
-            // With no picture, WhatsApp's app draws a group as the outline of
-            // people; Web, and this app on a desktop, write its letter.
+            // With no picture, WhatsApp's app and Web both draw a group as
+            // the outline of people on grey, not as its letter.
             auto *avatar = applicationWindow->findChild<QObject *>(QStringLiteral("conversationAvatar"));
             auto *theme = engine.singletonInstance<QObject *>(QStringLiteral("org.whatsappgo"), QStringLiteral("Theme"));
-            const bool desktopLetter = avatar && !avatar->property("groupIcon").toBool() && !avatar->property("personIcon").toBool();
+            const bool desktopIcon = avatar && avatar->property("groupIcon").toBool() && avatar->property("personIcon").toBool()
+                && !avatar->property("paletted").toBool();
             theme->setProperty("androidPalette", true);
             settle(50);
             const bool phoneIcon = avatar && avatar->property("groupIcon").toBool() && avatar->property("personIcon").toBool()
                 && !avatar->property("paletted").toBool();
             theme->setProperty("androidPalette", false);
-            if (!desktopLetter || !phoneIcon) {
-                qWarning() << "group placeholder: desktop letter" << desktopLetter << "phone icon" << phoneIcon;
+            if (!desktopIcon || !phoneIcon) {
+                qWarning() << "group placeholder: desktop icon" << desktopIcon << "phone icon" << phoneIcon;
                 return WHATSAPPGO_TEST_FAILURE();
             }
         }
