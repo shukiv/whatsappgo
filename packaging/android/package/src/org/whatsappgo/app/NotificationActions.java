@@ -45,19 +45,21 @@ public final class NotificationActions extends BroadcastReceiver
             Notifications.forget(app, socket, chat, false);
             return;
         }
-        if (!Notifications.validSocket(app, socket))
-            return;
         final boolean reply = Notifications.ACTION_REPLY.equals(action);
         String typed = "";
         if (reply) {
             Bundle results = RemoteInput.getResultsFromIntent(intent);
             CharSequence answer = results == null ? null : results.getCharSequence(Notifications.KEY_REPLY);
             typed = answer == null ? "" : answer.toString().trim();
-            if (typed.isEmpty() || typed.length() > REPLY_MAX) {
-                // Put the notification back, or it spins for ever.
+        }
+        // Every way out puts the notification back: a Reply spins until it is.
+        if (!Notifications.validSocket(app, socket) || !Notifications.answerable(chat)
+                || (reply && (typed.isEmpty() || typed.length() > REPLY_MAX))) {
+            if (reply && !typed.isEmpty())
+                Notifications.replied(app, socket, chat, Notifications.clip(typed, 1024), false);
+            else
                 Notifications.show(app, socket, chat, true);
-                return;
-            }
+            return;
         }
         final String text = typed;
         final PendingResult pending = goAsync();

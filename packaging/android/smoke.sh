@@ -89,6 +89,8 @@ for _ in $(seq 20); do
     sleep 1
 done
 adb shell setprop debug.whatsappgo.notify_test 0
+# What the checks above read, for when one of them fails.
+adb shell dumpsys notification --noredact > "${out}/notifications.txt" 2>&1 || true
 adb shell am start -W -n "${package}/org.whatsappgo.app.WhatsAppGoActivity" >/dev/null
 sleep 3
 cleared=0

@@ -558,3 +558,61 @@ func TestConnectionErrorsAreRewrittenForTheReader(t *testing.T) {
 		t.Fatalf("an ordinary error was rewritten: %v", err)
 	}
 }
+
+// notificationActionGateway records what a notification's actions asked for.
+type notificationActionGateway struct {
+	fakeGateway
+	readChat  string
+	read      bool
+	muteChat  string
+	muted     bool
+	muteUntil time.Duration
+}
+
+func (g *notificationActionGateway) SetChatRead(_ context.Context, chatJID string, read bool) error {
+	g.readChat, g.read = chatJID, read
+	return nil
+}
+
+func (g *notificationActionGateway) SetChatMuted(_ context.Context, chatJID string, muted bool, duration time.Duration) error {
+	g.muteChat, g.muted, g.muteUntil = chatJID, muted, duration
+	return nil
+}
+
+// The Android app's notification actions send these requests, as
+// NotificationActions.java writes them, straight to the daemon.
+func TestTheRequestsAnAndroidNotificationSends(t *testing.T) {
+	st, err := store.Open("file:" + t.Name() + "?mode=memory&cache=shared")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	gw := &notificationActionGateway{}
+	svc := New(st, gw, events.New())
+	defer svc.Close()
+	ctx := context.Background()
+	if _, err := svc.Handle(ctx, "message.send", json.RawMessage(`{"chat_jid":"573001234567@s.whatsapp.net","text":"on my way"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Handle(ctx, "chat.set_read", json.RawMessage(`{"chat_jid":"573001234567@s.whatsapp.net","value":true}`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Handle(ctx, "chat.mute", json.RawMessage(`{"chat_jid":"120363000000000001@g.us","value":true,"duration_seconds":28800}`)); err != nil {
+		t.Fatal(err)
+	}
+	if gw.sentChat != "573001234567@s.whatsapp.net" || gw.sentText != "on my way" {
+		t.Fatalf("Reply sent %q to %q", gw.sentText, gw.sentChat)
+	}
+	if gw.readChat != "573001234567@s.whatsapp.net" || !gw.read {
+		t.Fatalf("Mark as read marked %q read=%v", gw.readChat, gw.read)
+	}
+	if gw.muteChat != "120363000000000001@g.us" || !gw.muted || gw.muteUntil != 8*time.Hour {
+		t.Fatalf("Mute muted %q %v for %v", gw.muteChat, gw.muted, gw.muteUntil)
+	}
+	// A reply cannot become a status or a channel post.
+	for _, target := range []string{"status@broadcast", "120363000000000002@newsletter"} {
+		if _, err := svc.Handle(ctx, "message.send", json.RawMessage(`{"chat_jid":"`+target+`","text":"on my way"}`)); err == nil {
+			t.Fatalf("a notification's reply was sent to %s", target)
+		}
+	}
+}

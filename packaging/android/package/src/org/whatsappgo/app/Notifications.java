@@ -265,7 +265,7 @@ public final class Notifications
         if (picture != null)
             builder.setLargeIcon(compressed(round(picture), Bitmap.CompressFormat.PNG));
         // As WhatsApp's: answer, mark read or mute without opening the app.
-        if (!chat.socket.isEmpty()) {
+        if (!chat.socket.isEmpty() && answerable(chatJid)) {
             Icon actionIcon = Icon.createWithResource(app, smallIcon(app));
             builder.setActions(
                 new Notification.Action.Builder(actionIcon, "Reply", action(app, ACTION_REPLY, chatJid, chat.socket, true))
@@ -320,11 +320,18 @@ public final class Notifications
     {
         synchronized (unread) {
             Chat chat = unread.get(keyOf(socket, chatJid));
-            if (chat != null) {
-                chat.lines.add(new Line(null, null, clip(sent ? text : text + " (not sent)", 1024), System.currentTimeMillis()));
-                while (chat.lines.size() > KEPT)
-                    chat.lines.remove(0);
+            if (chat == null) {
+                // Forgotten, as after the app was restarted: the words are
+                // still shown, so an answer that was not sent is not lost.
+                chat = new Chat();
+                chat.title = "WhatsAppGo";
+                chat.socket = socket;
+                chat.silent = true;
+                unread.put(keyOf(socket, chatJid), chat);
             }
+            chat.lines.add(new Line(null, null, clip(sent ? text : text + " (not sent)", 1024), System.currentTimeMillis()));
+            while (chat.lines.size() > KEPT)
+                chat.lines.remove(0);
         }
         show(app, socket, chatJid, true);
     }
@@ -388,23 +395,29 @@ public final class Notifications
         return chat != null && chat.length() <= 128 && chat.matches("[0-9A-Za-z._:-]+@[0-9A-Za-z.]+");
     }
 
-    // A daemon's socket is in the app's own run directory, where the window
-    // puts them (desktop/src/main.cpp).
+    // A daemon's socket is under the app's own run directory, where the
+    // window puts the daemons (desktop/src/main.cpp): run/whatsappgo/ today.
     static boolean validSocket(Context app, String socket)
     {
         if (socket == null || !socket.endsWith(".sock"))
             return false;
         try {
-            File run = new File(app.getFilesDir(), "run").getCanonicalFile();
-            File file = new File(socket).getCanonicalFile();
-            return run.equals(file.getParentFile());
+            String run = new File(app.getFilesDir(), "run").getCanonicalPath() + File.separator;
+            return new File(socket).getCanonicalPath().startsWith(run);
         } catch (IOException unreadable) {
             return false;
         }
     }
 
+    // A chat one can answer: a person or a group. Not a status, a channel or
+    // a call's own notification address.
+    static boolean answerable(String chat)
+    {
+        return chat.endsWith("@s.whatsapp.net") || chat.endsWith("@lid") || chat.endsWith("@g.us");
+    }
+
     // At most max characters, not splitting a character in two.
-    private static String clip(String text, int max)
+    static String clip(String text, int max)
     {
         if (text == null)
             return "";
