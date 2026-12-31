@@ -5900,19 +5900,20 @@ ApplicationWindow {
         id: choice
         Layout.alignment: Qt.AlignRight
         implicitWidth: choiceLabel.implicitWidth + 36
-        implicitHeight: 38
+        // A phone's are plain green words, as in WhatsApp's app.
+        implicitHeight: window.touchFirst ? 48 : 38
         Accessible.name: text
         background: Rectangle {
             radius: 19
             color: choice.hovered || choice.visualFocus ? Theme.hoverRow : "transparent"
-            border.width: 1
+            border.width: window.touchFirst ? 0 : 1
             border.color: Theme.border
         }
         contentItem: Label {
             id: choiceLabel
             text: choice.text
             color: Theme.primary
-            font.pixelSize: 14
+            font.pixelSize: window.touchFirst ? 16 : 14
             font.weight: Font.Medium
             horizontalAlignment: Text.AlignHCenter
             verticalAlignment: Text.AlignVCenter
@@ -5937,6 +5938,8 @@ ApplicationWindow {
         }
         ColumnLayout {
             Layout.fillWidth: true
+            // Right, also when a layout gives the column only its own width.
+            Layout.alignment: Qt.AlignRight
             Layout.bottomMargin: 20
             spacing: 8
             DeleteChoice {
