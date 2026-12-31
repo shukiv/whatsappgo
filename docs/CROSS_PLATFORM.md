@@ -210,9 +210,13 @@ phones with Android 9 or newer, signed with the project's release key (see
   window cannot post them: Qt stops its event loop while the app is in the
   background. So `android.go` sets the daemon's notifier to one that calls a
   function the app registers (`WhatsAppGoSetNotificationHandler`), which
-  posts through `Notifications.java` straight from the daemon's thread. It
-  posts nothing while the app is on screen, keeps one notification per chat,
-  opens the chat when tapped, and clears them all when the app is opened.
+  posts through `Notifications.java` straight from the daemon's thread. The
+  notification crosses as one JSON object (`cmd/whatsappd/android_payload.go`)
+  that also names the posting daemon's socket. It posts nothing while the app
+  is on screen, keeps one conversation notification per chat with its latest
+  unread messages, opens the chat when tapped, and clears them all when the
+  app is opened. Reply, Mark as read and Mute go from `NotificationActions.java`
+  to that daemon's socket directly, since Qt is not running then.
   `ConnectionService.java` is a foreground service that does nothing but keep
   the process, and the connection in it, from being frozen; it shows a
   "Connection" notification that its channel can hide. The first launch asks

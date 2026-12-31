@@ -151,6 +151,16 @@ notification carries a random secret of this install's as well, kept in the
 app's private storage, and the app opens a chat only for an intent that has
 it, and only when the extra is a chat address.
 
+Reply, Mark as read and Mute on a notification are broadcasts to a receiver
+that is not exported. Each intent carries an HMAC, keyed with that secret, over
+the action, the chat and the daemon's socket. Reply's intent has to be mutable
+for Android to add the typed answer, and the signature keeps an added extra
+from turning the answer to another chat or account. The receiver also checks
+that the chat is a chat address and that the socket is in the app's own run
+directory. An answer is at most 4096 characters. A notification keeps at most
+seven messages, each cut at 1024 characters, until the app is opened, the chat
+is read or muted from it, or it is dismissed.
+
 The app asks for four permissions for this: to post notifications, to run a
 foreground service and its "special use" type (it keeps the connection open in
 the background and does nothing else), and to ask to be let off battery
