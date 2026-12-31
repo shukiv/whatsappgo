@@ -2237,6 +2237,16 @@ ApplicationWindow {
                     return WHATSAPPGO_TEST_FAILURE();
                 }
             }
+            // Names in tooltips are never read as markup, whatever the style.
+            for (const QString &name : {QStringLiteral("<img src=\"http://example.invalid/a.png\">"),
+                                        QStringLiteral("&lt;b&gt;bold&lt;/b&gt;"), QStringLiteral("Ana <b>Bell</b>")}) {
+                QVariant shown;
+                QMetaObject::invokeMethod(theme, "toolTipText", Q_RETURN_ARG(QVariant, shown), Q_ARG(QVariant, name));
+                if (Qt::mightBeRichText(shown.toString()) || shown.toString().remove(QChar(0x2060)) != name) {
+                    qWarning() << "tooltip text" << name << "became" << shown;
+                    return WHATSAPPGO_TEST_FAILURE();
+                }
+            }
             theme->setProperty("touchLinks", true);
             const auto rich = [&](const QString &text) {
                 QVariant answer;

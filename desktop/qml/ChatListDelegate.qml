@@ -330,7 +330,7 @@ ItemDelegate {
                     elide: Text.ElideRight
                     maximumLineCount: 1
                     ToolTip.visible: truncated && (titleHover.hovered || root.activeFocus)
-                    ToolTip.text: root.displayTitle
+                    ToolTip.text: Theme.toolTipText(root.displayTitle)
                     ToolTip.delay: 500
                     HoverHandler { id: titleHover }
                 }

@@ -208,6 +208,14 @@ QtObject {
         return /^\/[A-Za-z]:/.test(path) ? path.substring(1) : path
     }
 
+    // A tooltip decides for itself whether its text is markup, so a name
+    // someone gave themselves, such as "<img src=...>", would be drawn as
+    // markup and could fetch a remote picture. A word joiner after each "<"
+    // and "&" keeps any style from reading it as markup and shows nothing.
+    function toolTipText(value) {
+        return String(value || "").replace(/[<&]/g, character => character + "\u2060")
+    }
+
     function escapeHtml(value) {
         return String(value || "")
             .replace(/&/g, "&amp;")

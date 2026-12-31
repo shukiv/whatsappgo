@@ -2577,7 +2577,7 @@ ApplicationWindow {
                                         color: Theme.textMuted
                                         font.pixelSize: 12
                                         ToolTip.visible: truncated && (contactHeaderButton.hovered || contactHeaderButton.activeFocus)
-                                        ToolTip.text: text
+                                        ToolTip.text: Theme.toolTipText(text)
                                     }
                                 }
                             }

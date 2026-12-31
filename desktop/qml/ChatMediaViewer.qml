@@ -866,7 +866,7 @@ FocusScope {
                                           : qsTr("Couldn't load the full photo; this is a small preview."))
                           + (root.fullError ? " (" + root.fullError + ")" : "")
                     ToolTip.visible: truncated && fullStateHover.hovered
-                    ToolTip.text: text
+                    ToolTip.text: Theme.toolTipText(text)
                     HoverHandler { id: fullStateHover }
                 }
                 Button {
