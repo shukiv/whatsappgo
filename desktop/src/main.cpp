@@ -1160,6 +1160,8 @@ int main(int argc, char *argv[])
     // The narrow run's last chat.mute, how many came, and what it left Alice muted until.
     QJsonObject lastChatMute;
     int chatMuteRequests = 0;
+    // How many message.delete requests the scroll run's stub received.
+    int messageDeletes = 0;
     qint64 aliceMutedUntil = 0;
     if (searchResultsTest || composerDraftTest || messageScrollTest || bugReportTest
             || channelPostsTest || channelRowTest || archivedListTest || videoDownloadTest || narrowLayoutTest
@@ -1174,9 +1176,9 @@ int main(int argc, char *argv[])
                                         .arg(stubPath, stubDaemon.errorString());
             return WHATSAPPGO_TEST_FAILURE();
         }
-        QObject::connect(&stubDaemon, &QLocalServer::newConnection, &app, [&stubDaemon, composerDraftTest, messageScrollTest, channelPostsTest, channelRowTest, archivedListTest, narrowLayoutTest, fixtureChannel, ownedChannel, &channelPostRequests, &rejectedDraftSends, &lastChannelPost, &channelMessageSends, &channelTypingReports, &lastChatMute, &chatMuteRequests, &aliceMutedUntil] {
+        QObject::connect(&stubDaemon, &QLocalServer::newConnection, &app, [&stubDaemon, composerDraftTest, messageScrollTest, channelPostsTest, channelRowTest, archivedListTest, narrowLayoutTest, fixtureChannel, ownedChannel, &channelPostRequests, &rejectedDraftSends, &lastChannelPost, &channelMessageSends, &channelTypingReports, &lastChatMute, &chatMuteRequests, &aliceMutedUntil, &messageDeletes] {
             auto *socket = stubDaemon.nextPendingConnection();
-            QObject::connect(socket, &QLocalSocket::readyRead, socket, [socket, composerDraftTest, messageScrollTest, channelPostsTest, channelRowTest, archivedListTest, narrowLayoutTest, fixtureChannel, ownedChannel, &channelPostRequests, &rejectedDraftSends, &lastChannelPost, &channelMessageSends, &channelTypingReports, &lastChatMute, &chatMuteRequests, &aliceMutedUntil] {
+            QObject::connect(socket, &QLocalSocket::readyRead, socket, [socket, composerDraftTest, messageScrollTest, channelPostsTest, channelRowTest, archivedListTest, narrowLayoutTest, fixtureChannel, ownedChannel, &channelPostRequests, &rejectedDraftSends, &lastChannelPost, &channelMessageSends, &channelTypingReports, &lastChatMute, &chatMuteRequests, &aliceMutedUntil, &messageDeletes] {
                 while (socket->canReadLine()) {
                     const auto request = QJsonDocument::fromJson(socket->readLine()).object();
                     const auto method = request.value(QStringLiteral("method")).toString();
@@ -1185,6 +1187,8 @@ int main(int argc, char *argv[])
                     // not erase its fixture or involve a real account.
                     if (messageScrollTest && method == QStringLiteral("messages.list"))
                         continue;
+                    if (messageScrollTest && method == QStringLiteral("message.delete"))
+                        ++messageDeletes;
                     QJsonValue result = QJsonObject{};
                     // One followed channel whose name and description are both
                     // far wider than the panel, and written right to left.
@@ -2181,7 +2185,7 @@ ApplicationWindow {
             const auto rich = [&](const QString &text) {
                 QVariant answer;
                 QMetaObject::invokeMethod(theme, "messageRichText", Q_RETURN_ARG(QVariant, answer), Q_ARG(QVariant, text),
-                                          Q_ARG(QVariant, QVariant()), Q_ARG(QVariant, false));
+                                          Q_ARG(QVariant, QVariant()), Q_ARG(QVariant, false), Q_ARG(QVariant, false));
                 return answer.toString();
             };
             const QString sample = QStringLiteral("[TEST links] https://example.com/test?a=1 phone +57 300 1234567 mail test@example.com date 31/12/2026");
@@ -2213,13 +2217,26 @@ ApplicationWindow {
                 const QString formatted = rich(QStringLiteral("[TEST fmt] *bold* _italic_ ~strike~ `mono`"));
                 const bool styled = formatted.contains(QStringLiteral("<b>bold</b>"))
                     && formatted.contains(QStringLiteral("<i>italic</i>")) && formatted.contains(QStringLiteral("<s>strike</s>"))
-                    && formatted.contains(QStringLiteral("font-family:monospace\">mono</span>"))
+                    && formatted.contains(QStringLiteral("<code>mono</code>"))
                     && !formatted.contains(QLatin1Char('*')) && !formatted.contains(QLatin1Char('`'));
                 const bool nested = rich(QStringLiteral("*_both_* and _*both*_")).contains(QStringLiteral("<b><i>both</i></b> and <i><b>both</b></i>"));
                 const QString block = rich(QStringLiteral("before\n```\nline *one*\n_two_\n```\nafter *x*"));
-                const bool blockKept = block.contains(QStringLiteral("line *one*<br>_two_</span>"))
+                const bool blockKept = block.contains(QStringLiteral("line *one*<br>_two_</code>"))
                     && block.contains(QStringLiteral("after <b>x</b>"));
                 const bool listed = rich(QStringLiteral("* first\n- second")).startsWith(QStringLiteral("•&nbsp;first<br>•&nbsp;second"));
+                // Text after a mention or a block runs on in its line: a dash
+                // there is not a list.
+                QVariantMap ana;
+                ana.insert(QStringLiteral("jid"), QStringLiteral("15550000001@s.whatsapp.net"));
+                ana.insert(QStringLiteral("name"), QStringLiteral("Ana"));
+                const QVariant mentioned = QVariantList{ana};
+                QVariant afterMention;
+                QMetaObject::invokeMethod(theme, "mentionRichText", Q_RETURN_ARG(QVariant, afterMention),
+                                          Q_ARG(QVariant, QStringLiteral("Thanks @15550000001 - see you * soon, and `x` - y")),
+                                          Q_ARG(QVariant, mentioned), Q_ARG(QVariant, -1));
+                const bool runsOn = afterMention.toString().contains(QStringLiteral("@Ana"))
+                    && !afterMention.toString().contains(QStringLiteral("•"))
+                    && !rich(QStringLiteral("a ```b``` - c")).contains(QStringLiteral("•"));
                 bool untouched = true;
                 for (const auto &plain : {QStringLiteral("snake_case_name"), QStringLiteral("2*3*4"), QStringLiteral("a * b * c"),
                                           QStringLiteral("*not bold *"), QStringLiteral("** __ ~~"), QStringLiteral("``` alone")})
@@ -2234,9 +2251,10 @@ ApplicationWindow {
                 rich(QStringLiteral(" *x").repeated(30000) + QStringLiteral("x* ").repeated(30000));
                 rich(QStringLiteral("```").repeated(30001));
                 const qint64 formattingTook = formatting.elapsed();
-                if (!styled || !nested || !blockKept || !listed || !untouched || !linkWhole || formattingTook > 2000) {
+                if (!styled || !nested || !blockKept || !listed || !runsOn || !untouched || !linkWhole || formattingTook > 2000) {
                     qWarning() << "WhatsApp formatting: styled" << styled << "nested" << nested << "block" << blockKept
-                               << "list" << listed << "plain text untouched" << untouched << "link whole" << linkWhole
+                               << "list" << listed << "no list after a mention" << runsOn << afterMention.toString()
+                               << "plain text untouched" << untouched << "link whole" << linkWhole
                                << "long texts took" << formattingTook << "ms" << formatted << block;
                     return WHATSAPPGO_TEST_FAILURE();
                 }
@@ -6907,6 +6925,60 @@ QtObject {
                 }
                 require(own && theirs && !mainRoot->property("messageSelectionActive").toBool(),
                         QStringLiteral("letting go of the last selected message did not end the selection"));
+                const auto holdOwn = [&] {
+                    Thumb(applicationWindow, thumb).press(0, centre(own), applicationWindow).commit();
+                    pump(int(QGuiApplication::styleHints()->mousePressAndHoldInterval()) + 300);
+                    Thumb(applicationWindow, thumb).release(0, centre(own), applicationWindow).commit();
+                    pump(300);
+                    return mainRoot->property("messageSelectionActive").toBool();
+                };
+                const auto tapItem = [&](QQuickItem *target) {
+                    if (target)
+                        tap(target->mapToScene(QPointF(target->width() / 2, target->height() / 2)).toPoint());
+                };
+                const QString ownId = own ? own->property("modelData").toMap().value(QStringLiteral("id")).toString() : QString();
+                // The bar's Reply answers the message and ends the selection.
+                if (own && holdOwn()) {
+                    tapItem(item("messageSelectionReplyButton"));
+                    require(mainRoot->property("replyTargetId").toString() == ownId
+                                && !mainRoot->property("messageSelectionActive").toBool(),
+                            QStringLiteral("the bar's Reply answered \"%1\", not \"%2\", or left the selection")
+                                .arg(mainRoot->property("replyTargetId").toString(), ownId));
+                    mainRoot->setProperty("replyTargetId", QString());
+                    mainRoot->setProperty("replyPreview", QString());
+                }
+                // The bar's Delete asks first; nothing is deleted until OK.
+                if (own && holdOwn()) {
+                    const int deletesBefore = messageDeletes;
+                    tapItem(item("messageSelectionPhoneDeleteButton"));
+                    auto *question = mainRoot->findChild<QObject *>(QStringLiteral("deleteMessageDialog"));
+                    const bool asked = question && question->property("visible").toBool() && messageDeletes == deletesBefore;
+                    if (question)
+                        QMetaObject::invokeMethod(question, "accept");
+                    for (int waited = 0; waited < 30 && messageDeletes == deletesBefore; ++waited)
+                        pump(50);
+                    require(asked && messageDeletes == deletesBefore + 1,
+                            QStringLiteral("the bar's Delete: asked first %1, deleted %2 time(s) after OK")
+                                .arg(asked).arg(messageDeletes - deletesBefore));
+                    for (int waited = 0; waited < 30 && question && question->property("visible").toBool(); ++waited)
+                        pump(50);
+                }
+                // A reaction from above the message sends and ends the selection.
+                if (own && holdOwn()) {
+                    QQuickItem *reaction = nullptr;
+                    const std::function<void(QQuickItem *)> find = [&](QQuickItem *at) {
+                        for (auto *child : at->childItems()) {
+                            if (!reaction && child->objectName() == QStringLiteral("quickReactionButton") && child->isVisible())
+                                reaction = child;
+                            find(child);
+                        }
+                    };
+                    find(applicationWindow->contentItem()->parentItem() ? applicationWindow->contentItem()->parentItem()
+                                                                        : applicationWindow->contentItem());
+                    tapItem(reaction);
+                    require(reaction && !mainRoot->property("messageSelectionActive").toBool(),
+                            QStringLiteral("a reaction above a selected message did not end the selection (found %1)").arg(reaction != nullptr));
+                }
                 if (own) {
                     Thumb(applicationWindow, thumb).press(0, centre(own), applicationWindow).commit();
                     pump(int(QGuiApplication::styleHints()->mousePressAndHoldInterval()) + 300);

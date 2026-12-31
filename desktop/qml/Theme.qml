@@ -371,7 +371,9 @@ QtObject {
     // a long hostile text stays linear.
     readonly property var formatTags: ({
         "*": ["<b>", "</b>"], "_": ["<i>", "</i>"], "~": ["<s>", "</s>"],
-        "`": ["<span style=\"font-family:monospace\">", "</span>"]
+        // Qt's own fixed-pitch markup; a family named "monospace" is a
+        // fontconfig alias that Android does not have.
+        "`": ["<code>", "</code>"]
     })
     function formatBoundary(character) {
         return character === undefined || /[\s.,!?;:()\[\]{}"'“”‘’<>\-*_~`\/]/.test(character)
@@ -429,8 +431,9 @@ QtObject {
         return html + linkifiedLine(text.slice(plainFrom), linkColor, underlined)
     }
 
-    // afterBlock and beforeBlock: the text runs on from or into a ``` block,
-    // so an empty line there is the block's own line break, not a blank line.
+    // afterBlock and beforeBlock: the text runs on from or into a ``` block
+    // or a mention, so its first line does not start a line: an empty one is
+    // the block's own line break, and "- " there is no list.
     function formattedLines(source, linkColor, underlined, afterBlock, beforeBlock) {
         const lines = String(source || "").split("\n")
         const rendered = []
@@ -439,9 +442,10 @@ QtObject {
                 rendered.push("")
                 continue
             }
-            const quoted = lines[i].startsWith("▎") || /^\s*>\s?/.test(lines[i])
+            const continues = afterBlock && i === 0
+            const quoted = !continues && (lines[i].startsWith("▎") || /^\s*>\s?/.test(lines[i]))
             // "* item" and "- item" are a bulleted list.
-            const bulleted = !quoted && /^\s*[-*•]\s+\S/.test(lines[i])
+            const bulleted = !continues && !quoted && /^\s*[-*•]\s+\S/.test(lines[i])
             if (!quoted) {
                 rendered.push(bulleted
                     ? "•&nbsp;" + formattedLine(lines[i].replace(/^\s*[-*•]\s+/, ""), linkColor, underlined)
@@ -460,7 +464,8 @@ QtObject {
     // shortcut: formatting is read within each part between mentions, so a
     // marker pair around a mention stays as written; join the parts first if
     // that is ever reported.
-    function messageRichText(value, linkColor, underlined) {
+    // continued: the text follows a mention on the same line.
+    function messageRichText(value, linkColor, underlined, continued) {
         // ```A block``` is monospace and kept as written, across lines.
         const parts = String(value || "").split("```")
         // An odd number of fences leaves the last one as written.
@@ -475,7 +480,7 @@ QtObject {
                     ? formatTags["`"][0] + richTextSegment(parts[i].replace(/^\n/, "").replace(/\n$/, "")) + formatTags["`"][1]
                     : richTextSegment("```" + parts[i] + "```")
             } else if (parts.length === 1 || parts[i] !== "") {
-                html += formattedLines(parts[i], linkColor, underlined, i > 0, i < parts.length - 1)
+                html += formattedLines(parts[i], linkColor, underlined, i > 0 || Boolean(continued), i < parts.length - 1)
             }
         }
         return html
@@ -528,8 +533,8 @@ QtObject {
 
     function mentionRichText(value, mentions, focusedMention) {
         let index = 0
-        return mentionParts(value, mentions).map(part => {
-            if (!part.mention) return messageRichText(part.text)
+        return mentionParts(value, mentions).map((part, at) => {
+            if (!part.mention) return messageRichText(part.text, undefined, undefined, at > 0)
             const decoration = index++ === focusedMention ? "underline" : "none"
             return "<a href=\"whatsappgo-mention:" + part.jid + "\" style=\"color:" + primary
                 + ";font-weight:600;text-decoration:" + decoration + "\">" + richTextSegment(part.text) + "</a>"

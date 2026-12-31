@@ -607,6 +607,11 @@ ApplicationWindow {
         ? (selectedMessages[0].message || null) : null
     readonly property bool selectionAllStarred: selectedMessages.length > 0
         && selectedMessages.every(m => m.starred)
+    // What the bar offers holds for every selected message, as in the menu.
+    readonly property bool selectionStarrable: selectedMessages.length > 0
+        && selectedMessages.every(m => messageActionAllowed(m.message, "star"))
+    readonly property bool selectionForwardable: selectedMessages.length > 0
+        && selectedMessages.every(m => messageActionAllowed(m.message, "forward"))
     // Only one's own messages can be deleted for everyone, as in the menu.
     readonly property bool selectionDeletable: selectedMessages.length > 0
         && selectedMessages.every(m => m.from_me && !(m.message && m.message.revoked))
@@ -629,6 +634,10 @@ ApplicationWindow {
             return Boolean(message.from_me)
         case "copy":
             return Boolean(message.body) && !viewOnce && !message.revoked
+        case "copyImage":
+            return (message.kind === "image" || message.kind === "sticker") && !message.revoked
+        case "history":
+            return Boolean(message.edited) || Boolean(message.revoked)
         case "edit":
             // WhatsApp takes an edit for 15 minutes after the send.
             return Boolean(message.from_me) && message.kind === "text" && !message.revoked && !groupAdminsOnly
@@ -653,6 +662,8 @@ ApplicationWindow {
         case "copy": backend.copyText(String(message.body || "")); break
         case "pin": requestPin(id, sender, MessageSummary.body(message)); break
         case "edit": requestEdit(id, String(message.body || "")); break
+        case "copyImage": backend.copyImage(id, String(message.media_path || "")); break
+        case "history": messageHistoryDialog.show(String(backend.selectedChat.jid || ""), message); break
         }
     }
 
@@ -711,7 +722,7 @@ ApplicationWindow {
 
     function toggleMessageSelection(message) {
         const id = String(message.id || "")
-        if (id === "")
+        if (id === "" || message.kind === "system")
             return
         const next = []
         let found = false
@@ -982,6 +993,8 @@ ApplicationWindow {
     // cleared once the message is queued: losing what somebody wrote because a
     // dialog was dismissed would be worse than an unscheduled message.
     function openScheduleDialog() {
+        // The word still being typed is part of the message.
+        Qt.inputMethod.commit()
         if (composer.text.trim().length === 0)
             return false
         return scheduleSendDialog.openFor(composer.text, String(backend.selectedChat.title || ""))
@@ -2210,7 +2223,7 @@ ApplicationWindow {
                             Layout.preferredWidth: 40
                             Layout.preferredHeight: 40
                             visible: !(parent.parent.phone && window.messageActionAllowed(parent.parent.sole, "edit"))
-                            enabled: window.selectedMessages.length > 0
+                            enabled: window.selectionStarrable
                             iconSource: Qt.resolvedUrl(window.selectionAllStarred ? "icons/star-filled.svg" : "icons/star.svg")
                             iconSize: 20
                             Accessible.name: window.selectionAllStarred ? qsTr("Unstar selected messages") : qsTr("Star selected messages")
@@ -2238,7 +2251,7 @@ ApplicationWindow {
                             objectName: "messageSelectionForwardButton"
                             Layout.preferredWidth: 40
                             Layout.preferredHeight: 40
-                            enabled: window.selectedMessages.length > 0
+                            enabled: window.selectionForwardable
                             iconSource: Qt.resolvedUrl("icons/forward.svg")
                             iconSize: 20
                             Accessible.name: qsTr("Forward selected messages")
@@ -2290,6 +2303,17 @@ ApplicationWindow {
                                 anchorItem: messageSelectionMenuButton
                                 readonly property var sole: window.soleSelectedMessage
 
+                                // Official's order, without what WhatsApp's
+                                // linked devices cannot do (security code,
+                                // translate).
+                                WhatsAppMenuItem {
+                                    objectName: "messageSelectionStarItem"
+                                    visible: window.messageActionAllowed(messageSelectionMenu.sole, "edit")
+                                        && window.messageActionAllowed(messageSelectionMenu.sole, "star")
+                                    height: visible ? implicitHeight : 0
+                                    text: messageSelectionMenu.sole && messageSelectionMenu.sole.starred ? qsTr("Unstar") : qsTr("Star")
+                                    onClicked: { messageSelectionMenu.close(); window.runSoleSelectionAction("star") }
+                                }
                                 WhatsAppMenuItem {
                                     objectName: "messageSelectionInfoItem"
                                     visible: window.messageActionAllowed(messageSelectionMenu.sole, "info")
@@ -2305,6 +2329,13 @@ ApplicationWindow {
                                     onClicked: { messageSelectionMenu.close(); window.runSoleSelectionAction("copy") }
                                 }
                                 WhatsAppMenuItem {
+                                    objectName: "messageSelectionCopyImageItem"
+                                    visible: window.messageActionAllowed(messageSelectionMenu.sole, "copyImage")
+                                    height: visible ? implicitHeight : 0
+                                    text: qsTr("Copy image")
+                                    onClicked: { messageSelectionMenu.close(); window.runSoleSelectionAction("copyImage") }
+                                }
+                                WhatsAppMenuItem {
                                     objectName: "messageSelectionPinItem"
                                     visible: window.messageActionAllowed(messageSelectionMenu.sole, "pin")
                                     height: visible ? implicitHeight : 0
@@ -2312,12 +2343,11 @@ ApplicationWindow {
                                     onClicked: { messageSelectionMenu.close(); window.runSoleSelectionAction("pin") }
                                 }
                                 WhatsAppMenuItem {
-                                    objectName: "messageSelectionStarItem"
-                                    visible: window.messageActionAllowed(messageSelectionMenu.sole, "edit")
-                                        && window.messageActionAllowed(messageSelectionMenu.sole, "star")
+                                    objectName: "messageSelectionHistoryItem"
+                                    visible: window.messageActionAllowed(messageSelectionMenu.sole, "history")
                                     height: visible ? implicitHeight : 0
-                                    text: messageSelectionMenu.sole && messageSelectionMenu.sole.starred ? qsTr("Unstar") : qsTr("Star")
-                                    onClicked: { messageSelectionMenu.close(); window.runSoleSelectionAction("star") }
+                                    text: qsTr("Edit history")
+                                    onClicked: { messageSelectionMenu.close(); window.runSoleSelectionAction("history") }
                                 }
                             }
                         }
@@ -2470,7 +2500,7 @@ ApplicationWindow {
                                 WhatsAppMenuItem {
                                     objectName: "conversationScheduleItem"
                                     readonly property bool offered: window.touchFirst && !window.selectedIsChannel
-                                        && composer.text.trim().length > 0
+                                        && (composer.text.trim().length > 0 || composer.preeditText.length > 0)
                                     visible: offered
                                     height: visible ? implicitHeight : 0
                                     text: qsTr("Schedule message")

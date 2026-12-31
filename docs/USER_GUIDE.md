@@ -296,8 +296,8 @@ actions instead of displaying controls that would fail silently.
   delete an eligible sent message for everyone.
 - On a phone, hold a message to select it, as in WhatsApp's app. The top bar
   shows the count with Reply, Star, Delete and Forward, and its menu has Info,
-  Copy and Pin; a message sent less than 15 minutes ago has Edit in the bar
-  instead of Star. Reactions float above the message. Tap more messages to add
+  Copy, Copy image, Pin and Edit history where they apply; a message sent less
+  than 15 minutes ago has Edit in the bar, and Star moves into the menu. Reactions float above the message. Tap more messages to add
   them; with several, the bar keeps Star, Delete and Forward. Tap a selected
   message to let go of it; Back or the arrow ends the selection. Pull a
   message to the right to reply to it.
