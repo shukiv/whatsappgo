@@ -371,12 +371,14 @@ QtObject {
     // a long hostile text stays linear.
     readonly property var formatTags: ({
         "*": ["<b>", "</b>"], "_": ["<i>", "</i>"], "~": ["<s>", "</s>"],
-        // Qt's own fixed-pitch markup; a family named "monospace" is a
-        // fontconfig alias that Android does not have.
-        "`": ["<code style=\"background-color:" + (dark ? "#2a3237" : "#eceff1") + "\">", "</code>"]
+        "`": ["<code style=\"" + monoFamilies + "background-color:" + (dark ? "#2a3237" : "#eceff1") + "\">", "</code>"]
     })
     // A ``` block is monospace on the bubble itself, without the inline box.
-    readonly property var blockTags: ["<code>", "</code>"]
+    readonly property var blockTags: ["<code style=\"" + monoFamilies + "\">", "</code>"]
+    // Qt's <code> asks only for Courier New and courier, which Android does
+    // not have, so a phone drew code in a proportional font. Android's own
+    // fixed-pitch families follow; "monospace" is fontconfig's alias.
+    readonly property string monoFamilies: "font-family:'Courier New',courier,'Droid Sans Mono','Cutive Mono',monospace;"
     function formatBoundary(character) {
         return character === undefined || /[\s.,!?;:()\[\]{}"'“”‘’<>\-*_~`\/]/.test(character)
     }

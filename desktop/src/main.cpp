@@ -2218,6 +2218,8 @@ ApplicationWindow {
                 const bool styled = formatted.contains(QStringLiteral("<b>bold</b>"))
                     && formatted.contains(QStringLiteral("<i>italic</i>")) && formatted.contains(QStringLiteral("<s>strike</s>"))
                     && formatted.contains(QStringLiteral("background-color:")) && formatted.contains(QStringLiteral("\">mono</code>"))
+                    // A phone has none of the families Qt's <code> asks for.
+                    && formatted.contains(QStringLiteral("'Droid Sans Mono'"))
                     && !formatted.contains(QLatin1Char('*')) && !formatted.contains(QLatin1Char('`'));
                 const bool nested = rich(QStringLiteral("*_both_* and _*both*_")).contains(QStringLiteral("<b><i>both</i></b> and <i><b>both</b></i>"));
                 const QString block = rich(QStringLiteral("before\n```\nline *one*\n_two_\n```\nafter *x*"));
@@ -4035,6 +4037,20 @@ QtObject {
         auto *plainDelegate = harness->findChild<QObject *>(QStringLiteral("plainHistoryDelegate"));
         if (editedDelegate == nullptr || deletedDelegate == nullptr || plainDelegate == nullptr)
             return WHATSAPPGO_TEST_FAILURE();
+        // WhatsApp's app writes "Edited" before the time; Web keeps "edited".
+        {
+            auto *mark = editedDelegate->findChild<QQuickItem *>(QStringLiteral("editedMark"));
+            const QString desktopWord = mark ? mark->property("text").toString() : QString();
+            editedDelegate->setProperty("touchFirst", true);
+            QCoreApplication::processEvents();
+            const QString phoneWord = mark ? mark->property("text").toString() : QString();
+            editedDelegate->setProperty("touchFirst", false);
+            QCoreApplication::processEvents();
+            if (!mark || !mark->isVisible() || desktopWord != QStringLiteral("edited") || phoneWord != QStringLiteral("Edited")) {
+                qWarning() << "the edited mark reads" << desktopWord << "on a desktop and" << phoneWord << "on a phone";
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+        }
         // A deleted message says so, as in WhatsApp's apps, in the sender's
         // words or the reader's; it showed "Unsupported message".
         {
@@ -5389,6 +5405,18 @@ QtObject {
             || waitingGreen == QColor(QStringLiteral("#00A884"));
         const bool playedVoiceUnmarked = micTint(voiceChat(false, QStringLiteral("played"))) != waitingGreen;
         const bool ownVoiceUnmarked = micTint(voiceChat(true, QStringLiteral("delivered"))) != waitingGreen;
+        // A deleted last message carries the conversation's no-entry mark.
+        bool deletedMarked = false;
+        {
+            QVariantMap row = chat;
+            row[QStringLiteral("last_message_kind")] = QStringLiteral("revoked");
+            row[QStringLiteral("last_message_preview")] = QStringLiteral("This message was deleted");
+            std::unique_ptr<QObject> delegate(chatComponent.createWithInitialProperties({
+                {QStringLiteral("width"), 436}, {QStringLiteral("modelData"), row}, {QStringLiteral("current"), false}}));
+            QCoreApplication::processEvents();
+            auto *icon = delegate ? qobject_cast<QQuickItem *>(delegate->findChild<QObject *>(QStringLiteral("chatPreviewKindIcon"))) : nullptr;
+            deletedMarked = icon && icon->isVisible() && icon->property("source").toUrl().toString().endsWith(QStringLiteral("icons/block.svg"));
+        }
 
         QQmlComponent messageComponent(&engine, QUrl(QStringLiteral("qrc:/qt/qml/org/whatsappgo/qml/MessageDelegate.qml")));
         const auto shortLine = QStringLiteral("This is one short quoted line.");
@@ -5469,6 +5497,7 @@ QtObject {
                 && note(unplayedVoiceMarked, "unplayed voice note marked in the list")
                 && note(playedVoiceUnmarked, "played voice note no longer marked in the list")
                 && note(ownVoiceUnmarked, "our own recording not marked as waiting")
+                && note(deletedMarked, "a deleted last message has no no-entry mark in the list")
                 && note(bubble && bubble->width() < 360.0, "bubble width")
                 && note(tail && qFuzzyIsNull(tail->rotation()) && tail->z() >= 0.0, "bubble tail")
                 // WhatsApp Web's tail is 8 device pixels wide and 14 tall, and
@@ -6838,6 +6867,15 @@ QtObject {
             QMetaObject::invokeMethod(messageList, "positionViewAtEnd");
             QMetaObject::invokeMethod(messageList, "forceLayout");
             settle();
+            // As on Android, the chat shows no scroll bar while it is still.
+            {
+                auto *bar = mainRoot->findChild<QObject *>(QStringLiteral("messageScrollBar"));
+                auto *handle = bar ? bar->property("contentItem").value<QQuickItem *>() : nullptr;
+                pump(300);
+                require(bar && handle && !bar->property("active").toBool() && qFuzzyIsNull(handle->opacity())
+                            && !bar->property("interactive").toBool(),
+                        QStringLiteral("a phone's chat shows its scroll bar at rest (opacity %1)").arg(handle ? handle->opacity() : -1));
+            }
             const auto rowAt = [&](int index) {
                 QQuickItem *row = nullptr;
                 QMetaObject::invokeMethod(messageList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, index));

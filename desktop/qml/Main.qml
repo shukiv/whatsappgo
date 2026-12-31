@@ -2758,6 +2758,9 @@ ApplicationWindow {
                         bottomMargin: 10
                         boundsBehavior: Flickable.StopAtBounds
                         ScrollBar.vertical: OverlayScrollBar {
+                            objectName: "messageScrollBar"
+                            hideAtRest: window.touchFirst
+                            interactive: !window.touchFirst
                             onPressedChanged: {
                                 if (pressed) {
                                     messageList.releaseTail()

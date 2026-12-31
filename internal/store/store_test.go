@@ -1244,11 +1244,18 @@ func TestDeletedMessagePreviewReadsAsInTheConversation(t *testing.T) {
 	} {
 		message := model.Message{ID: "m1", ChatJID: tc.chat, Timestamp: 10, Kind: "text",
 			Body: "the original text", Status: "read", FromMe: tc.fromMe}
+		if !tc.fromMe {
+			// A photo synced from history already deleted keeps its kind;
+			// the list still shows the no-entry mark, not the photo's.
+			message.Kind, message.Body, message.Revoked = "image", "", true
+		}
 		if err := s.UpsertMessage(ctx, message, "C", false); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.MarkRevoked(ctx, tc.chat, "m1"); err != nil {
-			t.Fatal(err)
+		if tc.fromMe {
+			if err := s.MarkRevoked(ctx, tc.chat, "m1"); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	chats, err := s.ListChats(ctx, 10, 0, "")
@@ -1265,6 +1272,9 @@ func TestDeletedMessagePreviewReadsAsInTheConversation(t *testing.T) {
 				found++
 				if chat.LastMessagePreview != want.preview {
 					t.Errorf("%s reads %q, want %q", chat.JID, chat.LastMessagePreview, want.preview)
+				}
+				if chat.LastMessageKind != "revoked" {
+					t.Errorf("%s last message kind %q, want revoked", chat.JID, chat.LastMessageKind)
 				}
 			}
 		}

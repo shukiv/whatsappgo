@@ -68,6 +68,8 @@ ItemDelegate {
         case "contact": return "contact.svg"
         case "location": return "pin.svg"
         case "view_once": return "view-once.svg"
+        // A deleted message, with the no-entry mark the conversation shows.
+        case "revoked": return "block.svg"
         default: return ""
         }
     }

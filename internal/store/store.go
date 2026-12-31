@@ -825,7 +825,7 @@ func (s *Store) listChats(ctx context.Context, limit, offset int, query string, 
   WHEN m.kind='sticker' THEN 'Sticker'
   ELSE 'Message'
  END,
- COALESCE(m.kind,''),COALESCE(m.from_me,0),COALESCE(m.status,''),COALESCE(m.media_duration,0),
+ CASE WHEN m.revoked=1 THEN 'revoked' ELSE COALESCE(m.kind,'') END,COALESCE(m.from_me,0),COALESCE(m.status,''),COALESCE(m.media_duration,0),
  COALESCE((SELECT GROUP_CONCAT(cl.label_id) FROM chat_labels cl WHERE cl.chat_jid=c.jid),''),
  c.unread_count,c.muted_until,c.pinned,c.pinned_at,c.favorite,c.archived,c.is_group,c.disappearing_seconds,COALESCE(m.mentions,''),
  COALESCE(m.sender_jid,''),COALESCE(m.sender_name,''),pending.count
