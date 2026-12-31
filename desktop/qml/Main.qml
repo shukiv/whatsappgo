@@ -4449,9 +4449,9 @@ ApplicationWindow {
     WhatsAppDialog {
         id: unstarAllDialog
         objectName: "unstarAllDialog"
+        // WhatsApp's app asks in one line, with green Cancel and Unstar all.
         title: qsTr("Unstar all messages?")
         acceptText: qsTr("Unstar all")
-        destructive: true
         onAccepted: backend.unstarLoadedStarred()
     }
 

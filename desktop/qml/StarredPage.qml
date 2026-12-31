@@ -210,6 +210,8 @@ Rectangle {
 
                     Label {
                         objectName: "starredHeading"
+                        // Names and group titles are written by other people.
+                        textFormat: Text.PlainText
                         x: 41
                         anchors.verticalCenter: writerPicture.verticalCenter
                         width: Math.max(0, when.x - x - 8)
@@ -370,6 +372,7 @@ Rectangle {
 
                 Label {
                     objectName: "starredEmptyText"
+                    textFormat: Text.PlainText
                     width: parent.width
                     text: root.loading ? qsTr("Loading starred messages…")
                         : root.errorText !== "" ? root.errorText

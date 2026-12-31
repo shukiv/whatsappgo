@@ -10031,6 +10031,11 @@ QtObject {
                     QMetaObject::invokeMethod(row, "clicked");
                 return row != nullptr;
             };
+            // Names and group titles are other people's text: never markup.
+            QQuickItem *headingRow = nullptr;
+            QMetaObject::invokeMethod(starredList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, headingRow), Q_ARG(int, 1));
+            auto *heading = headingRow ? headingRow->findChild<QQuickItem *>(QStringLiteral("starredHeading")) : nullptr;
+            const bool plainHeading = heading && heading->property("textFormat").toInt() == Qt::PlainText;
             const bool firstRowShown = tapFirstRow();
             settle(300);
             const QString starredTapped = starredScreen() + QLatin1Char(' ') + mainRoot->property("pendingMessageJumpId").toString();
@@ -10080,7 +10085,7 @@ QtObject {
             mainRoot->setProperty("starredOpen", false);
             settle(100);
             require(starredFirst == QStringLiteral("page  [You \u25B8 Karen Gomez, Ana \u25B8 Family]")
-                        && firstRowShown && starredTapped == QStringLiteral("none 573001234567 [] s1")
+                        && plainHeading && firstRowShown && starredTapped == QStringLiteral("none 573001234567 [] s1")
                         && starredBack == QStringLiteral("page  [You \u25B8 Karen Gomez, Ana \u25B8 Family]")
                         && starredSearch == QStringLiteral("page  [Ana \u25B8 Family]")
                         && starredSearchBack == QStringLiteral("page  [You \u25B8 Karen Gomez, Ana \u25B8 Family] search 0")
@@ -10090,9 +10095,9 @@ QtObject {
                         && asked && unstarsBeforeYes == 0 && unstars == 2,
                     QStringLiteral("the phone's Starred page: opened \"%1\", a tap \"%2\", Back \"%3\", search \"%4\", "
                                    "Back from the search \"%5\", Back again \"%6\"; one chat's page: Back \"%7\", Back again \"%8\"; "
-                                   "Unstar all asked %9, unstarred %10 before yes and %11 after")
+                                   "Unstar all asked %9, unstarred %10 before yes and %11 after; headings plain %12")
                         .arg(starredFirst, starredTapped, starredBack, starredSearch, starredSearchBack, starredLeft, chatStarredBack, chatStarredLeft)
-                        .arg(asked).arg(unstarsBeforeYes).arg(unstars));
+                        .arg(asked).arg(unstarsBeforeYes).arg(unstars).arg(plainHeading));
             mainRoot->setProperty("touchFirst", false);
         }
         return passed ? EXIT_SUCCESS : EXIT_FAILURE;
