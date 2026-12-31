@@ -2207,6 +2207,40 @@ ApplicationWindow {
                            << "long texts took" << hostileTook << "ms" << shown;
                 return WHATSAPPGO_TEST_FAILURE();
             }
+            // WhatsApp's formatting: the markers go, the styles stay, and text
+            // that only looks like it is left as written.
+            {
+                const QString formatted = rich(QStringLiteral("[TEST fmt] *bold* _italic_ ~strike~ `mono`"));
+                const bool styled = formatted.contains(QStringLiteral("<b>bold</b>"))
+                    && formatted.contains(QStringLiteral("<i>italic</i>")) && formatted.contains(QStringLiteral("<s>strike</s>"))
+                    && formatted.contains(QStringLiteral("font-family:monospace\">mono</span>"))
+                    && !formatted.contains(QLatin1Char('*')) && !formatted.contains(QLatin1Char('`'));
+                const bool nested = rich(QStringLiteral("*_both_* and _*both*_")).contains(QStringLiteral("<b><i>both</i></b> and <i><b>both</b></i>"));
+                const QString block = rich(QStringLiteral("before\n```\nline *one*\n_two_\n```\nafter *x*"));
+                const bool blockKept = block.contains(QStringLiteral("line *one*<br>_two_</span>"))
+                    && block.contains(QStringLiteral("after <b>x</b>"));
+                const bool listed = rich(QStringLiteral("* first\n- second")).startsWith(QStringLiteral("•&nbsp;first<br>•&nbsp;second"));
+                bool untouched = true;
+                for (const auto &plain : {QStringLiteral("snake_case_name"), QStringLiteral("2*3*4"), QStringLiteral("a * b * c"),
+                                          QStringLiteral("*not bold *"), QStringLiteral("** __ ~~"), QStringLiteral("``` alone")})
+                    untouched = untouched && !rich(plain).contains(QLatin1Char('<'));
+                const bool linkWhole = rich(QStringLiteral("see https://example.com/a_b_c/*x*/~y~ now"))
+                    .contains(QStringLiteral("href=\"https://example.com/a_b_c/*x*/~y~\""));
+                QElapsedTimer formatting;
+                formatting.start();
+                rich(QStringLiteral("*a ").repeated(40000));
+                rich(QString(100000, QLatin1Char('_')));
+                rich(QStringLiteral("*a_b~c`").repeated(15000));
+                rich(QStringLiteral(" *x").repeated(30000) + QStringLiteral("x* ").repeated(30000));
+                rich(QStringLiteral("```").repeated(30001));
+                const qint64 formattingTook = formatting.elapsed();
+                if (!styled || !nested || !blockKept || !listed || !untouched || !linkWhole || formattingTook > 2000) {
+                    qWarning() << "WhatsApp formatting: styled" << styled << "nested" << nested << "block" << blockKept
+                               << "list" << listed << "plain text untouched" << untouched << "link whole" << linkWhole
+                               << "long texts took" << formattingTook << "ms" << formatted << block;
+                    return WHATSAPPGO_TEST_FAILURE();
+                }
+            }
 
             struct Finger : QTest::QTouchEventSequence {
                 Finger(QWindow *window, QPointingDevice *device) : QTest::QTouchEventSequence(window, device, false) {}

@@ -363,24 +363,123 @@ QtObject {
         return rendered + detectedRichText(source.slice(cursor), linkColor, underlined)
     }
 
-    function messageRichText(value, linkColor, underlined) {
-        const lines = String(value || "").split("\n")
+    // WhatsApp's own formatting: *bold*, _italic_, ~strike~ and `code`. A
+    // marker opens at the start or after a space or punctuation, before a
+    // non-space, and closes after a non-space, before the end, a space or
+    // punctuation, so a_b_c and 2*3*4 stay as written. The markers are not
+    // shown. Each level is one pass, and a marker never nests in itself, so
+    // a long hostile text stays linear.
+    readonly property var formatTags: ({
+        "*": ["<b>", "</b>"], "_": ["<i>", "</i>"], "~": ["<s>", "</s>"],
+        "`": ["<span style=\"font-family:monospace\">", "</span>"]
+    })
+    function formatBoundary(character) {
+        return character === undefined || /[\s.,!?;:()\[\]{}"'“”‘’<>\-*_~`\/]/.test(character)
+    }
+    function formattedLine(source, linkColor, underlined, active) {
+        const text = String(source || "")
+        const nested = active || ""
+        // A link is kept whole: no marker in it opens or closes.
+        const inLink = new Uint8Array(text.length)
+        if (/https?:\/\//i.test(text)) {
+            const urlPattern = /https?:\/\/[^\s<>\"']+/gi
+            let link
+            while ((link = urlPattern.exec(text)) !== null)
+                inLink.fill(1, link.index, link.index + link[0].length)
+        }
+        // Where each marker can close, in order; an opener takes the first
+        // one past it.
+        const closers = {}
+        const next = {}
+        for (const marker of ["*", "_", "~", "`"]) {
+            closers[marker] = []
+            next[marker] = 0
+            if (nested.indexOf(marker) >= 0)
+                continue
+            for (let at = text.indexOf(marker, 1); at >= 0; at = text.indexOf(marker, at + 1)) {
+                if (!inLink[at] && !/\s/.test(text[at - 1]) && text[at - 1] !== marker && formatBoundary(text[at + 1]))
+                    closers[marker].push(at)
+            }
+        }
+        let html = ""
+        let plainFrom = 0
+        let at = 0
+        while (at < text.length) {
+            const marker = text[at]
+            const ends = closers[marker]
+            if (ends && ends.length && !inLink[at] && formatBoundary(at > 0 ? text[at - 1] : undefined)
+                    && at + 1 < text.length && !/\s/.test(text[at + 1]) && text[at + 1] !== marker) {
+                while (next[marker] < ends.length && ends[next[marker]] <= at + 1)
+                    ++next[marker]
+                if (next[marker] < ends.length) {
+                    const close = ends[next[marker]]
+                    const inner = text.slice(at + 1, close)
+                    html += linkifiedLine(text.slice(plainFrom, at), linkColor, underlined)
+                        + formatTags[marker][0]
+                        + (marker === "`" ? richTextSegment(inner)
+                                          : formattedLine(inner, linkColor, underlined, nested + marker))
+                        + formatTags[marker][1]
+                    at = close + 1
+                    plainFrom = at
+                    continue
+                }
+            }
+            ++at
+        }
+        return html + linkifiedLine(text.slice(plainFrom), linkColor, underlined)
+    }
+
+    // afterBlock and beforeBlock: the text runs on from or into a ``` block,
+    // so an empty line there is the block's own line break, not a blank line.
+    function formattedLines(source, linkColor, underlined, afterBlock, beforeBlock) {
+        const lines = String(source || "").split("\n")
         const rendered = []
         for (let i = 0; i < lines.length; ++i) {
+            if (lines[i] === "" && ((afterBlock && i === 0) || (beforeBlock && i === lines.length - 1))) {
+                rendered.push("")
+                continue
+            }
             const quoted = lines[i].startsWith("▎") || /^\s*>\s?/.test(lines[i])
+            // "* item" and "- item" are a bulleted list.
+            const bulleted = !quoted && /^\s*[-*•]\s+\S/.test(lines[i])
             if (!quoted) {
-                rendered.push(linkifiedLine(lines[i], linkColor, underlined) || "&nbsp;")
+                rendered.push(bulleted
+                    ? "•&nbsp;" + formattedLine(lines[i].replace(/^\s*[-*•]\s+/, ""), linkColor, underlined)
+                    : formattedLine(lines[i], linkColor, underlined) || "&nbsp;")
                 continue
             }
             const content = lines[i].startsWith("▎")
                 ? lines[i].slice(1).replace(/^\s/, "")
                 : lines[i].replace(/^\s*>\s?/, "")
             rendered.push("<span style=\"color:" + primary + "\">▎</span>&nbsp;"
-                + (linkifiedLine(content, linkColor, underlined) || "&nbsp;"))
+                + (formattedLine(content, linkColor, underlined) || "&nbsp;"))
         }
         return rendered.join("<br>")
     }
 
+    // shortcut: formatting is read within each part between mentions, so a
+    // marker pair around a mention stays as written; join the parts first if
+    // that is ever reported.
+    function messageRichText(value, linkColor, underlined) {
+        // ```A block``` is monospace and kept as written, across lines.
+        const parts = String(value || "").split("```")
+        // An odd number of fences leaves the last one as written.
+        if (parts.length % 2 === 0) {
+            const last = parts.pop()
+            parts[parts.length - 1] += "```" + last
+        }
+        let html = ""
+        for (let i = 0; i < parts.length; ++i) {
+            if (i % 2 === 1) {
+                html += parts[i].trim().length > 0
+                    ? formatTags["`"][0] + richTextSegment(parts[i].replace(/^\n/, "").replace(/\n$/, "")) + formatTags["`"][1]
+                    : richTextSegment("```" + parts[i] + "```")
+            } else if (parts.length === 1 || parts[i] !== "") {
+                html += formattedLines(parts[i], linkColor, underlined, i > 0, i < parts.length - 1)
+            }
+        }
+        return html
+    }
     // Work on plain-text spans, never replace inside HTML or a link's href.
     function mentionParts(value, mentions) {
         const text = String(value || "")

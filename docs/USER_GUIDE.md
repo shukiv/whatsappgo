@@ -303,6 +303,10 @@ actions instead of displaying controls that would fail silently.
   message to the right to reply to it.
 - Select text inside a bubble and copy it normally. HTTP and HTTPS links open
   in the system browser.
+- WhatsApp's formatting is shown as in its apps: `*bold*`, `_italic_`,
+  `~strikethrough~` and `` `code` `` lose their markers and take the style, a
+  block between ```` ``` ```` marks is monospace, and lines starting with `* ` or
+  `- ` are a bulleted list. Copying a message copies the markers too.
 
 When **Save** fails in the message editor, the correction remains in the open
 dialog with an error. Retry after addressing the error; saving disables further

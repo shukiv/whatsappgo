@@ -6,6 +6,11 @@ use them; a rebuild does not replace an already running process.
 
 ## Fixed
 
+- WhatsApp's text formatting is shown: *bold*, _italic_, ~strikethrough~,
+  `code`, ``` blocks and bulleted lists, with the markers hidden as in
+  WhatsApp's apps. Messages showed the markers as typed. Links keep their
+  markers, and a_b_c or 2*3*4 stay as written.
+
 - A message deleted for everyone reads "You deleted this message" to its
   sender and "This message was deleted" to everyone else, as in WhatsApp's
   apps. It showed "Unsupported message".
