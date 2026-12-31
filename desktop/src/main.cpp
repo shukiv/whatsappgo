@@ -4992,6 +4992,42 @@ QtObject {
             }
         }
 
+        // On a phone the writer's picture sits beside the first bubble of
+        // their run, 28 across and 6 from the edge, and each of their bubbles
+        // starts 48 in; the rest of a run has no picture and no name. A
+        // desktop draws no picture.
+        {
+            const QVariantMap original = groupDelegate->property("modelData").toMap();
+            auto *picture = groupDelegate->findChild<QQuickItem *>(QStringLiteral("senderAvatar"));
+            auto *bubble = groupDelegate->findChild<QQuickItem *>(QStringLiteral("messageBubble"));
+            const QString path = QStringLiteral("/nonexistent/avatars/daniel.jpg");
+            const auto layout = [&](bool phone, bool continues) {
+                QVariantMap data = original;
+                data.insert(QStringLiteral("continues_run"), continues);
+                data.insert(QStringLiteral("sender_avatar_path"), path);
+                groupDelegate->setProperty("touchFirst", phone);
+                groupDelegate->setProperty("modelData", data);
+                QCoreApplication::processEvents();
+                const bool shown = picture && picture->isVisible();
+                return QStringLiteral("%1 %2 %3 %4 %5 %6")
+                    .arg(shown ? QStringLiteral("picture") : QStringLiteral("none"))
+                    .arg(shown ? picture->x() : -1).arg(shown ? picture->width() : -1)
+                    .arg(shown && picture->property("source").toUrl().toLocalFile() == path)
+                    .arg(bubble ? bubble->x() : -1)
+                    .arg(senderName->property("visible").toBool() ? QStringLiteral("named") : QStringLiteral("unnamed"));
+            };
+            const QString first = layout(true, false);
+            const QString rest = layout(true, true);
+            const QString desktop = layout(false, false);
+            groupDelegate->setProperty("modelData", original);
+            QCoreApplication::processEvents();
+            if (first != QStringLiteral("picture 6 28 1 48 named") || rest != QStringLiteral("none -1 -1 0 48 unnamed")
+                    || desktop != QStringLiteral("none -1 -1 0 40 named")) {
+                qWarning() << "group sender pictures: first" << first << "rest" << rest << "desktop" << desktop;
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+        }
+
         // One-to-one bubbles carry no name at all, so there is nothing to
         // click and nothing to open: the conversation is already this person.
         auto *directDelegate = harness->findChild<QObject *>(QStringLiteral("directSenderDelegate"));

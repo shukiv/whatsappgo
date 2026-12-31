@@ -632,6 +632,16 @@ Item {
     // WhatsApp's app keeps one writer's run about 3 apart and leaves about 12
     // before the next writer's run.
     readonly property real runGap: touchFirst && !continuesRun ? 9 : 0
+    // WhatsApp's app, in a group: the writer's picture beside the first
+    // bubble of their run, and each of their bubbles moved in after it.
+    readonly property bool senderPictureShown: touchFirst && !modelData.from_me && modelData.kind !== "system"
+        && String(modelData.chat_jid || "").endsWith("@g.us")
+    property string fetchedSenderPicture: ""
+    property string fetchedSenderPictureFor: ""
+    readonly property string senderPicture: String(modelData.sender_avatar_path || "")
+        || (fetchedSenderPictureFor !== "" && fetchedSenderPictureFor === String(modelData.sender_jid || "")
+            ? fetchedSenderPicture : "")
+    readonly property real incomingIndent: senderPictureShown ? 48 : sideMargin
 
     width: ListView.view ? ListView.view.width : 640
     implicitHeight: root.daySeparatorHeight + root.unreadSeparatorHeight + root.runGap
@@ -735,6 +745,38 @@ Item {
         requestVideoPoster()
     }
 
+    Avatar {
+        id: senderPictureItem
+        objectName: "senderAvatar"
+        visible: root.senderPictureShown && !root.continuesRun
+        diameter: 28
+        x: 6
+        y: bubble.y
+        jid: String(root.modelData.sender_jid || "")
+        title: senderLabel.text
+        source: Theme.fileUrl(root.senderPicture)
+        // A picture not here yet is fetched once it is to be drawn, as the
+        // member list fetches its pictures.
+        readonly property string wanted: visible && root.senderPicture === "" ? jid : ""
+        onWantedChanged: if (wanted !== "") backend.refreshChatAvatar(wanted)
+        Component.onCompleted: if (wanted !== "") backend.refreshChatAvatar(wanted)
+        TapHandler {
+            enabled: root.actionsEnabled && !root.selectionActive
+            onTapped: root.openSenderChat()
+        }
+    }
+
+    Connections {
+        target: backend
+        enabled: root.senderPictureShown
+        function onChatAvatarFetched(jid, path, error) {
+            if (path !== "" && jid === String(root.modelData.sender_jid || "")) {
+                root.fetchedSenderPictureFor = jid
+                root.fetchedSenderPicture = path
+            }
+        }
+    }
+
     Rectangle {
         id: bubble
         objectName: "messageBubble"
@@ -749,7 +791,7 @@ Item {
         // reused delegate is rebound to a message from the other side, both
         // anchors are set for an instant. That stretches the bubble across the
         // conversation and discards its width binding for good.
-        x: root.modelData.from_me ? Math.max(0, root.width - width - root.sideMargin) : root.sideMargin
+        x: root.modelData.from_me ? Math.max(0, root.width - width - root.sideMargin) : root.incomingIndent
         y: root.daySeparatorHeight + root.unreadSeparatorHeight + root.runGap
         color: root.stickerKind
             ? "transparent"
@@ -896,8 +938,10 @@ Item {
                     const user = jid.indexOf("@") > 0 ? jid.substring(0, jid.indexOf("@")) : jid
                     return /^[0-9]{6,}$/.test(user) ? "+" + user : ""
                 }
+                // On a phone, once per run, as WhatsApp's app names them.
                 visible: !root.modelData.from_me && text.length > 0
                     && String(root.modelData.chat_jid || "").endsWith("@g.us")
+                    && !(root.touchFirst && root.continuesRun)
                 width: root.contentWidth
                 // The name this phone saved them under, as the chat list and
                 // the members use. Someone it has not saved is, on a phone,

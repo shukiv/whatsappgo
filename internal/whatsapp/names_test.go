@@ -179,6 +179,11 @@ func TestGroupSendersAreNamedAsWhatsAppDoes(t *testing.T) {
 		return types.ContactInfo{}
 	}
 	var _ gateway.SenderNamer = c
+	// The saved member's picture is the one of their own chat, which is
+	// filed under the number.
+	if err := st.UpdateChatAvatar(ctx, savedPN.String(), "/avatars/roberto.jpg"); err != nil {
+		t.Fatal(err)
+	}
 	const group = "120363000000000001@g.us"
 	messages := []model.Message{
 		{ID: "1", ChatJID: group, SenderJID: savedLID.String(), SenderName: "Bob"},
@@ -187,10 +192,12 @@ func TestGroupSendersAreNamedAsWhatsAppDoes(t *testing.T) {
 		{ID: "4", ChatJID: savedPN.String(), SenderJID: savedPN.String(), SenderName: "Bob"},
 	}
 	c.NameGroupSenders(ctx, messages)
-	if got := messages[0]; got.SenderContact != "Roberto Díaz" || got.SenderPhone != "" || got.SenderName != "Bob" {
+	if got := messages[0]; got.SenderContact != "Roberto Díaz" || got.SenderPhone != "" || got.SenderName != "Bob" ||
+		got.SenderAvatarPath != "/avatars/roberto.jpg" {
 		t.Fatalf("the saved member: %+v", got)
 	}
-	if got := messages[1]; got.SenderContact != "" || got.SenderPhone != "+57 300 1234567" || got.SenderName != "NIGHTOWL" {
+	if got := messages[1]; got.SenderContact != "" || got.SenderPhone != "+57 300 1234567" || got.SenderName != "NIGHTOWL" ||
+		got.SenderAvatarPath != "" {
 		t.Fatalf("the unsaved member: %+v", got)
 	}
 	for _, got := range messages[2:] {
@@ -206,7 +213,7 @@ func TestGroupSendersAreNamedAsWhatsAppDoes(t *testing.T) {
 		}
 	}
 	c.emit(gateway.Event{Name: "message.upsert", Data: model.Message{ID: "5", ChatJID: group, SenderJID: savedLID.String()}})
-	if live.SenderContact != "Roberto Díaz" {
+	if live.SenderContact != "Roberto Díaz" || live.SenderAvatarPath != "/avatars/roberto.jpg" {
 		t.Fatalf("a live group message: %+v", live)
 	}
 }
