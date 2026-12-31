@@ -36,7 +36,8 @@ class RpcClient final : public QObject
     Q_PROPERTY(QAbstractItemModel *archivedChatListModel READ archivedChatListModel CONSTANT)
     Q_PROPERTY(int archivedCount READ archivedCount NOTIFY archivedChatsChanged)
     Q_PROPERTY(QAbstractItemModel *messages READ messages CONSTANT)
-    // Nothing older is left to load for the open chat, here or on the phone.
+    // Nothing older is left to load for the open chat here. The phone may
+    // still send older messages; they move the start up when they come.
     Q_PROPERTY(bool historyStartReached READ historyStartReached NOTIFY historyStartReachedChanged)
     Q_PROPERTY(QVariantMap selectedChat READ selectedChat NOTIFY selectedChatChanged)
     Q_PROPERTY(bool conversationActive READ conversationActive WRITE setConversationActive NOTIFY conversationActiveChanged)

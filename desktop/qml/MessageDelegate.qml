@@ -640,7 +640,9 @@ Item {
     // Set by the chat on its oldest message once nothing older is left: on a
     // phone that message carries WhatsApp's encryption notice under its date.
     property bool startsChat: false
+    // Channels are not end-to-end encrypted, so they have none.
     readonly property bool encryptionNoticeShown: startsChat && touchFirst
+        && !String(modelData.chat_jid || "").endsWith("@newsletter")
     // A bubble after another from the same writer: no tail, as in WhatsApp.
     readonly property bool continuesRun: Boolean(modelData.continues_run)
     // The notice sits in the date's space, so everything below moves down.

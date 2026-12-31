@@ -3255,7 +3255,9 @@ bool RpcClient::canLoadOlderMessages() const
 
 void RpcClient::noteHistoryEdge()
 {
-    const bool reached = !canLoadOlderMessages();
+    // Not waiting for the phone: it may never answer, and the official app
+    // shows the chat's start at once. Older messages that do come move it up.
+    const bool reached = !m_hasMore && !m_loadingOlder;
     if (reached == m_historyStartReached)
         return;
     m_historyStartReached = reached;

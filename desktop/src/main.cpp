@@ -9996,32 +9996,48 @@ QtObject {
             mainRoot->setProperty("touchFirst", false);
             settle(200);
             const QString desktop = notices();
+            // Channels are not end-to-end encrypted.
+            mainRoot->setProperty("touchFirst", true);
+            backend.openChat(QStringLiteral("120000000000000001@newsletter"), QStringLiteral("News"));
+            settle(400);
+            if (auto *channelMessages = qobject_cast<MessageListModel *>(backend.messages()))
+                channelMessages->upsert(QVariantMap{{QStringLiteral("id"), QStringLiteral("news-1")}, {QStringLiteral("kind"), QStringLiteral("text")},
+                                                    {QStringLiteral("chat_jid"), QStringLiteral("120000000000000001@newsletter")},
+                                                    {QStringLiteral("body"), QStringLiteral("Hello")}, {QStringLiteral("timestamp"), 1790000000000LL}});
+            settle(200);
+            const QString channel = notices();
+            backend.openChat(alice, QStringLiteral("Alice"));
+            settle(400);
             mainRoot->setProperty("touchFirst", wasTouch);
             settle(100);
             const int count = messageList->property("count").toInt();
             require(count > 1 && phone == QString(count - 1, QLatin1Char('0')) + QStringLiteral("1 start 1")
                         && desktop == QString(count, QLatin1Char('0')) + QStringLiteral(" start 1")
-                        && partial == QStringLiteral("00 start 0"),
-                    QStringLiteral("the encryption notice, newest row first: phone \"%1\", desktop \"%2\", older still to load \"%3\"")
-                        .arg(phone, desktop, partial));
+                        && partial == QStringLiteral("00 start 0") && channel == QStringLiteral("0 start 1"),
+                    QStringLiteral("the encryption notice, newest row first: phone \"%1\", desktop \"%2\", older still to load \"%3\", channel \"%4\"")
+                        .arg(phone, desktop, partial, channel));
         }
         // Asking the phone for older messages waits for an answer, but not
         // forever: with nothing older the phone sends none, and the chat's
         // start (and its notice) must still come.
         {
-            backend.setRemoteHistoryWait(300);
+            backend.setRemoteHistoryWait(1500);
             backend.openChat(QStringLiteral("15550000004@s.whatsapp.net"), QStringLiteral("Fresh"));
             settle(400);
-            const bool before = backend.property("historyStartReached").toBool();
+            // The view may have asked already; then this does nothing.
             backend.loadOlderMessages();
-            settle(50);
-            const bool waiting = backend.property("historyStartReached").toBool();
-            settle(600);
-            const bool after = backend.property("historyStartReached").toBool();
+            // Set at once; the start stays shown while the phone is asked.
+            const bool waiting = backend.canLoadOlderMessages();
+            const bool startShown = backend.property("historyStartReached").toBool();
+            QElapsedTimer waited;
+            waited.start();
+            while (backend.canLoadOlderMessages() && waited.elapsed() < 3000)
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+            const bool after = backend.canLoadOlderMessages();
             backend.setRemoteHistoryWait(20000);
-            require(before && !waiting && after,
-                    QStringLiteral("asking the phone for older messages: start reached before %1, while asking %2, after the wait %3")
-                        .arg(before).arg(waiting).arg(after));
+            require(waiting && startShown && !after,
+                    QStringLiteral("asking the phone for older messages: waiting %1 (start shown %2), after the wait %3")
+                        .arg(waiting).arg(startShown).arg(after));
         }
         // On the desktop, as on WhatsApp Web, a quote of someone not saved
         // names them by the number, with "~" and their own name after it in
