@@ -6940,6 +6940,12 @@ QtObject {
                 // The bar's Reply answers the message and ends the selection.
                 if (own && holdOwn()) {
                     tapItem(item("messageSelectionReplyButton"));
+                    pump(100);
+                    // The strip above the box names the author, as WhatsApp's app does.
+                    auto *replySender = item("replyStripSender");
+                    require(replySender && replySender->isVisible() && replySender->property("text").toString() == QStringLiteral("You"),
+                            QStringLiteral("the reply strip names \"%1\", not \"You\"")
+                                .arg(replySender ? replySender->property("text").toString() : QString()));
                     require(mainRoot->property("replyTargetId").toString() == ownId
                                 && !mainRoot->property("messageSelectionActive").toBool(),
                             QStringLiteral("the bar's Reply answered \"%1\", not \"%2\", or left the selection")
@@ -6966,15 +6972,21 @@ QtObject {
                 // A reaction from above the message sends and ends the selection.
                 if (own && holdOwn()) {
                     QQuickItem *reaction = nullptr;
+                    int reactionsShown = 0;
                     const std::function<void(QQuickItem *)> find = [&](QQuickItem *at) {
                         for (auto *child : at->childItems()) {
-                            if (!reaction && child->objectName() == QStringLiteral("quickReactionButton") && child->isVisible())
-                                reaction = child;
+                            if (child->objectName() == QStringLiteral("quickReactionButton") && child->isVisible()) {
+                                ++reactionsShown;
+                                if (!reaction)
+                                    reaction = child;
+                            }
                             find(child);
                         }
                     };
                     find(applicationWindow->contentItem()->parentItem() ? applicationWindow->contentItem()->parentItem()
                                                                         : applicationWindow->contentItem());
+                    // WhatsApp's app offers seven, 🎉 last.
+                    require(reactionsShown == 7, QStringLiteral("the phone's reaction pill shows %1 reactions, not 7").arg(reactionsShown));
                     tapItem(reaction);
                     require(reaction && !mainRoot->property("messageSelectionActive").toBool(),
                             QStringLiteral("a reaction above a selected message did not end the selection (found %1)").arg(reaction != nullptr));

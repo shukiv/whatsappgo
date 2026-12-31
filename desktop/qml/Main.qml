@@ -65,6 +65,10 @@ ApplicationWindow {
     property bool savingAccountForMove: true
     property string replyTargetId: ""
     property string replyPreview: ""
+    // Who wrote the message being answered, and their colour, for the strip
+    // above the box.
+    property string replySender: ""
+    property color replySenderColor: Theme.primary
     // A draft belongs to the conversation it was written in, the way WhatsApp
     // Web keeps one per chat. Without this, switching chats mid-sentence sent
     // one person's words - and the message they were replying to - to another.
@@ -100,6 +104,7 @@ ApplicationWindow {
         else
             window.chatDrafts[key] = {
                 text: text, replyTargetId: window.replyTargetId, replyPreview: window.replyPreview,
+                replySender: window.replySender, replySenderColor: String(window.replySenderColor),
                 // Copy Qt's reference sequence; a draft must not continue
                 // reading the live document after another chat replaces it.
                 mentions: JSON.parse(JSON.stringify(composerMentions.ranges))
@@ -113,6 +118,8 @@ ApplicationWindow {
         composerMentions.ranges = draft.mentions || []
         window.replyTargetId = String(draft.replyTargetId || "")
         window.replyPreview = String(draft.replyPreview || "")
+        window.replySender = String(draft.replySender || "")
+        window.replySenderColor = draft.replySenderColor || Theme.primary
         window.draftChatJid = String(jid || "")
         window.draftHeldKey = key
     }
@@ -654,7 +661,7 @@ ApplicationWindow {
         const id = String(message.id)
         const sender = String(message.sender_jid || "")
         switch (action) {
-        case "reply": requestReply(id, MessageSummary.body(message)); break
+        case "reply": requestReply(id, MessageSummary.body(message), message); break
         case "star": backend.starMessage(id, sender, Boolean(message.from_me), !message.starred); break
         case "forward": requestForward(id); break
         case "delete": requestDelete([message]); break
@@ -667,13 +674,33 @@ ApplicationWindow {
         }
     }
 
+    // The name and colour WhatsApp's app puts on a quoted message: "You" in
+    // green for one's own, the sender's colour otherwise.
+    function replyAuthorOf(messageId, message) {
+        let found = message
+        if (!found) {
+            const row = messageList.itemAtIndex(backend.messageIndex(messageId))
+            found = row ? row.modelData : null
+        }
+        if (!found)
+            return { name: "", color: Theme.primary }
+        if (found.from_me)
+            return { name: qsTr("You"), color: Theme.primary }
+        const jid = String(found.sender_jid || backend.selectedChat.jid || "")
+        const name = found.sender_name || (backend.selectedChat.is_group ? "" : backend.selectedChat.title)
+        return { name: String(name || jid.split("@")[0]), color: Theme.senderColor(jid) }
+    }
+
     // What a message's menu asks for, whether from the menu or the selection bar.
-    function requestReply(messageId, body) {
+    function requestReply(messageId, body, message) {
         // A post answers nothing: the reply would be dropped.
         if (selectedIsChannel || groupAdminsOnly)
             return
+        const author = replyAuthorOf(messageId, message)
         replyTargetId = messageId
         replyPreview = body
+        replySender = author.name
+        replySenderColor = author.color
         composer.forceActiveFocus()
     }
 
@@ -3139,23 +3166,53 @@ ApplicationWindow {
                             radius: 10
                             color: Theme.composer
                             border.color: Theme.border
+                            // As in WhatsApp's app: a bar in the author's colour,
+                            // their name, then the words being answered.
                             RowLayout {
                                 id: replyRow
                                 anchors.fill: parent
-                                anchors.leftMargin: 12
+                                anchors.leftMargin: 6
                                 anchors.rightMargin: 4
+                                spacing: 8
+                                Rectangle {
+                                    objectName: "replyStripBar"
+                                    Layout.preferredWidth: 4
+                                    Layout.fillHeight: true
+                                    Layout.topMargin: 5
+                                    Layout.bottomMargin: 5
+                                    radius: 2
+                                    color: window.replySenderColor
+                                }
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    Layout.minimumWidth: 0
+                                    Layout.topMargin: 4
+                                    Layout.bottomMargin: 4
+                                    spacing: 1
+                                Label {
+                                    objectName: "replyStripSender"
+                                    Layout.fillWidth: true
+                                    visible: text !== ""
+                                    text: window.replySender
+                                    color: window.replySenderColor
+                                    font.pixelSize: 13
+                                    font.weight: Font.DemiBold
+                                    elide: Text.ElideRight
+                                }
                                 Label {
                                     Layout.fillWidth: true
                                     Layout.minimumWidth: 0
-                                    text: qsTr("Replying to: %1").arg(
-                                        Theme.quotedExcerpt(window.replyPreview))
+                                    text: window.replySender
+                                        ? Theme.quotedExcerpt(window.replyPreview)
+                                        : qsTr("Replying to: %1").arg(Theme.quotedExcerpt(window.replyPreview))
                                     color: Theme.textMuted
-                                    font.pixelSize: 12
+                                    font.pixelSize: 13
                                     // Answering a long message must not push the
                                     // composer off the bottom of the window.
                                     maximumLineCount: Theme.quotedExcerptLines
                                     wrapMode: Text.Wrap
                                     elide: Text.ElideRight
+                                }
                                 }
                                 ThemedToolButton {
                                     Layout.preferredWidth: 36
@@ -4082,9 +4139,7 @@ ApplicationWindow {
                 chatMediaViewer.closePreview()
                 if (window.selectedIsChannel || window.groupAdminsOnly)
                     return
-                window.replyTargetId = message.id
-                window.replyPreview = message.body || qsTr("Photo")
-                composer.forceActiveFocus()
+                window.requestReply(message.id, message.body || qsTr("Photo"), message)
             } else if (action === "forward") {
                 forwardDialog.photoViewerSource = true
                 forwardDialog.messageId = message.id

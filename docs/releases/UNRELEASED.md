@@ -82,6 +82,12 @@ use them; a rebuild does not replace an already running process.
 
 ## Changed
 
+- On Android the reactions above a selected message are WhatsApp's app's
+  seven, ending with 🎉, in larger cells, with the plus in a grey circle.
+- The strip above the box while answering a message shows a bar and the
+  author's name in their colour ("You" in green for one's own), then the
+  words being answered, as in WhatsApp's apps. It read "Replying to: …".
+
 - On Android the calendar button beside the message box is gone, as in
   WhatsApp's app, which has only send there. **Schedule message** is in the
   chat's menu while something is written.

@@ -2419,20 +2419,22 @@ Item {
                 contentItem: Row {
                     id: quickReactionRow
                     spacing: 1
+                    // WhatsApp's app offers a seventh, 🎉, in larger cells.
                     Repeater {
-                        model: ["👍", "❤️", "😂", "😮", "😢", "🙏"]
+                        model: root.touchFirst ? ["👍", "❤️", "😂", "😮", "😢", "🙏", "🎉"]
+                                               : ["👍", "❤️", "😂", "😮", "😢", "🙏"]
                         ToolButton {
                             required property string modelData
                             objectName: "quickReactionButton"
-                            width: 32
-                            height: 32
+                            width: root.touchFirst ? 42 : 32
+                            height: root.touchFirst ? 42 : 32
                             focusPolicy: Qt.TabFocus
                             Accessible.name: qsTr("React with %1").arg(modelData)
                             onClicked: root.reactWith(modelData)
                             contentItem: Label {
                                 text: parent.modelData
                                 font.family: Theme.emojiFontFamily
-                                font.pixelSize: 18
+                                font.pixelSize: root.touchFirst ? 26 : 18
                                 horizontalAlignment: Text.AlignHCenter
                                 verticalAlignment: Text.AlignVCenter
                             }
@@ -2445,20 +2447,24 @@ Item {
                             }
                         }
                     }
+                    // On a phone a filled grey circle, as in WhatsApp's app.
                     ToolButton {
-                        width: 32
-                        height: 32
+                        objectName: "moreReactionsButton"
+                        width: root.touchFirst ? 36 : 32
+                        height: root.touchFirst ? 36 : 32
+                        anchors.verticalCenter: parent.verticalCenter
                         focusPolicy: Qt.TabFocus
                         Accessible.name: qsTr("More reactions")
                         onClicked: root.openFullReactionPicker()
                         contentItem: TintedIcon {
                             source: Qt.resolvedUrl("icons/plus.svg")
-                            tint: Theme.icon
+                            tint: root.touchFirst && Theme.dark ? "#12181c" : Theme.icon
                             anchors.margins: 8
                         }
                         background: Rectangle {
-                            radius: 16
-                            color: parent.down ? Theme.pressedRow
+                            radius: width / 2
+                            color: root.touchFirst ? (Theme.dark ? "#6c757a" : "#d1d7db")
+                                : parent.down ? Theme.pressedRow
                                 : parent.hovered || parent.activeFocus ? Theme.hoverRow : "transparent"
                             border.width: parent.activeFocus ? 2 : 0
                             border.color: Theme.primary
