@@ -428,7 +428,13 @@ func (c *Client) SendText(ctx context.Context, req gateway.TextRequest) (model.M
 	if quoteChatJID == "" {
 		quoteChatJID = req.ChatJID
 	}
-	payload := textMessagePayload(req, c.replyContext(ctx, quoteChatJID, req.ReplyTo))
+	quote := c.replyContext(ctx, quoteChatJID, req.ReplyTo)
+	if quote != nil && quoteChatJID != req.ChatJID {
+		// A reply to another chat's message (a group's, privately, or a
+		// status) says which chat it quotes.
+		quote.RemoteJID = proto.String(quoteChatJID)
+	}
+	payload := textMessagePayload(req, quote)
 	resp, err := c.wa.SendMessage(ctx, chat, payload)
 	if err != nil {
 		return model.Message{}, err
@@ -1432,10 +1438,12 @@ func (c *Client) replyContext(ctx context.Context, chatJID, replyTo string) *waE
 	if replyTo == "" {
 		return nil
 	}
-	info := &waE2E.ContextInfo{StanzaID: proto.String(replyTo), RemoteJID: proto.String(chatJID)}
+	// No RemoteJID: that names another chat the quote comes from, and a
+	// phone given this chat there took the quote for one from elsewhere.
+	info := &waE2E.ContextInfo{StanzaID: proto.String(replyTo)}
 	if quoted, err := c.store.GetMessage(ctx, chatJID, replyTo); err == nil {
-		if quoted.SenderJID != "" {
-			info.Participant = proto.String(quoted.SenderJID)
+		if participant := c.quotedParticipant(chatJID, quoted); participant != "" {
+			info.Participant = proto.String(participant)
 		}
 		if quoted.Kind == "view_once" {
 			// Quote only the protection marker, not the placeholder prose or
@@ -1458,6 +1466,31 @@ func (c *Client) replyContext(ctx context.Context, chatJID, replyTo string) *waE
 		}
 	}
 	return info
+}
+
+// quotedParticipant is the writer of a quoted message as WhatsApp's apps
+// name them in a reply: without the device it was written on, and one's own
+// message in the address space the chat uses. Given this device's address
+// in a chat kept by LID, the other phone did not know the writer and named
+// itself instead (G72).
+func (c *Client) quotedParticipant(chatJID string, quoted model.Message) string {
+	chat, _ := types.ParseJID(chatJID)
+	if quoted.FromMe {
+		if lid := c.wa.Store.GetLID(); chat.Server == types.HiddenUserServer && !lid.IsEmpty() {
+			return lid.ToNonAD().String()
+		}
+		if c.wa.Store.ID != nil {
+			return c.wa.Store.ID.ToNonAD().String()
+		}
+	}
+	if sender, err := types.ParseJID(quoted.SenderJID); err == nil && !sender.IsEmpty() {
+		return sender.ToNonAD().String()
+	}
+	// A one-to-one chat's other writer is the chat.
+	if !quoted.FromMe && (chat.Server == types.DefaultUserServer || chat.Server == types.HiddenUserServer) {
+		return chat.ToNonAD().String()
+	}
+	return ""
 }
 
 func detectMIME(f *os.File, path string) string {
