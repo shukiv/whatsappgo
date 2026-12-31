@@ -1062,8 +1062,16 @@ Item {
                     spacing: 1
                     Label {
                         id: replySender
+                        objectName: "replyQuoteSender"
                         width: parent.width
-                        text: root.modelData.reply_from_me ? qsTr("You") : (root.modelData.reply_sender || qsTr("Message"))
+                        // In a one-to-one chat the other writer is the chat's
+                        // person, named as its title names them (the saved
+                        // name), as the reply strip names them too.
+                        readonly property bool directChat: !String(root.modelData.chat_jid || "").endsWith("@g.us")
+                            && String(backend.selectedChat.jid || "") === String(root.modelData.chat_jid || "")
+                        text: root.modelData.reply_from_me ? qsTr("You")
+                            : ((directChat ? String(backend.selectedChat.title || "") : "")
+                               || root.modelData.reply_sender || qsTr("Message"))
                         textFormat: Text.PlainText
                         color: root.modelData.reply_from_me ? Theme.replyOwnName : Theme.primary
                         font.pixelSize: 11

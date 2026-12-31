@@ -7448,6 +7448,30 @@ QtObject {
                         QStringLiteral("the phone's scroll-down button: small with two chevrons %1, back at the newest %2, keyboard kept shut %3")
                             .arg(shown).arg(messageList->property("followTail").toBool()).arg(!composer->hasActiveFocus()));
             }
+            // A quote of the other person's message in a one-to-one chat names
+            // them as the chat's title does, not by the name they gave
+            // themselves.
+            {
+                const QVariantMap chat = backend.selectedChat();
+                messages->upsert(QVariantMap{
+                    {QStringLiteral("id"), QStringLiteral("scroll-quote")}, {QStringLiteral("kind"), QStringLiteral("text")},
+                    {QStringLiteral("chat_jid"), chat.value(QStringLiteral("jid"))},
+                    {QStringLiteral("body"), QStringLiteral("An answer")}, {QStringLiteral("from_me"), true},
+                    {QStringLiteral("reply_to"), QStringLiteral("scroll-79")}, {QStringLiteral("reply_sender"), QStringLiteral("Pushy")},
+                    {QStringLiteral("reply_preview"), QStringLiteral("the question")},
+                    {QStringLiteral("timestamp"), QDateTime::currentMSecsSinceEpoch() + 5000}, {QStringLiteral("status"), QStringLiteral("read")}});
+                QMetaObject::invokeMethod(messageList, "positionViewAtBeginning");
+                QMetaObject::invokeMethod(messageList, "forceLayout");
+                settle();
+                auto *row = rowAt(0);
+                auto *quoted = row ? row->findChild<QObject *>(QStringLiteral("replyQuoteSender")) : nullptr;
+                const QString named = quoted ? quoted->property("text").toString() : QString();
+                messages->remove(QStringLiteral("scroll-quote"));
+                settle();
+                require(!chat.value(QStringLiteral("title")).toString().isEmpty() && named == chat.value(QStringLiteral("title")).toString(),
+                        QStringLiteral("a quote in a one-to-one chat names its writer \"%1\", not the chat's \"%2\"")
+                            .arg(named, chat.value(QStringLiteral("title")).toString()));
+            }
             // A deleted message, selected on a phone, offers Delete and the
             // menu alone: no Star or Forward, as in WhatsApp's app.
             {
