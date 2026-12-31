@@ -7050,7 +7050,27 @@ QtObject {
                 require(heldOne && noMenu && pill && ownBar,
                         QStringLiteral("holding a message on a phone: selected one %1, no menu %2, reactions above it %3, "
                                        "Reply/Star/Delete/Forward/menu bar %4").arg(heldOne).arg(noMenu).arg(pill).arg(ownBar));
-                tap(centre(theirs));
+                // The reactions float over the next row, and a tap on one of
+                // them reacts. Fonts decide where they land, so the tap goes
+                // to a point of the other bubble that they leave free.
+                QPoint theirPoint = centre(theirs);
+                if (auto *reactions = own->findChild<QObject *>(QStringLiteral("quickReactionPopup")); reactions && popupOpen(own, "quickReactionPopup")) {
+                    const QRectF covered = QRectF(reactions->property("x").toReal(), reactions->property("y").toReal(),
+                                                  reactions->property("width").toReal(), reactions->property("height").toReal())
+                                               .adjusted(-6, -6, 6, 6);
+                    auto *theirBubble = theirs->findChild<QQuickItem *>(QStringLiteral("messageBubble"));
+                    for (const QPointF &at : {QPointF(0.5, 0.5), QPointF(0.15, 0.5), QPointF(0.15, 0.15), QPointF(0.15, 0.85),
+                                              QPointF(0.5, 0.15), QPointF(0.5, 0.85)}) {
+                        const QPoint point = theirBubble
+                            ? theirBubble->mapToScene(QPointF(theirBubble->width() * at.x(), theirBubble->height() * at.y())).toPoint()
+                            : theirPoint;
+                        if (!covered.contains(point)) {
+                            theirPoint = point;
+                            break;
+                        }
+                    }
+                }
+                tap(theirPoint);
                 const bool addedOne = count->property("text").toString() == QStringLiteral("2")
                     && !shown("messageSelectionReplyButton") && !shown("messageSelectionMenuButton")
                     && shown("messageSelectionStarButton") && shown("messageSelectionForwardButton")
