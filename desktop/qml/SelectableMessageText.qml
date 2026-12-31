@@ -175,6 +175,9 @@ Item {
         // own selection took the hold for one word, with its handles drawn
         // elsewhere on the screen.
         selectByMouse: !Theme.touchLinks
+        // Nor does a press give it the focus: a message text holding the
+        // focus swallowed Back, so ending a selection took a second press.
+        activeFocusOnPress: !Theme.touchLinks
         // Keeping a selection alive after the editor loses focus left the
         // highlight painted in every message that had ever been selected, so
         // a drag appeared to select across several bubbles at once.

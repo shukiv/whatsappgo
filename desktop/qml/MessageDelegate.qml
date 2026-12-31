@@ -2392,7 +2392,9 @@ Item {
                 // next message is added with one tap.
                 modal: root.touchFirst && !pairedWithMenu && !root.selectionActive
                 dim: false
-                focus: true
+                // Above a selected message it takes no focus and no Back:
+                // one Back ends the selection, which closes it too.
+                focus: !root.selectionActive
                 // Qt 6.8 added Popup.popupType, and 6.9 opens a plain Popup in its own
                 // window by default. This one is positioned by clamping it inside the
                 // application window - see clampPopupX and clampPopupY - so it has to
@@ -2404,7 +2406,9 @@ Item {
                         popupType = Popup.Item
                 }
                 // Beside the menu, the menu closes both on a press outside.
-                closePolicy: pairedWithMenu ? Popup.CloseOnEscape : Popup.CloseOnEscape | Popup.CloseOnPressOutside
+                closePolicy: pairedWithMenu ? Popup.CloseOnEscape
+                    : root.selectionActive ? Popup.CloseOnPressOutside
+                    : Popup.CloseOnEscape | Popup.CloseOnPressOutside
                 onClosed: {
                     if (pairedWithMenu) {
                         pairedWithMenu = false

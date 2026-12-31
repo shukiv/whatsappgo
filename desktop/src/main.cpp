@@ -6831,7 +6831,10 @@ QtObject {
                 Thumb(QWindow *window, QPointingDevice *device) : QTest::QTouchEventSequence(window, device, false) {}
             };
             QPointingDevice *thumb = QTest::createTouchDevice();
+            // A phone: no text selection in bubbles either (Theme.touchLinks).
+            auto *touchTheme = engine.singletonInstance<QObject *>(QStringLiteral("org.whatsappgo"), QStringLiteral("Theme"));
             mainRoot->setProperty("touchFirst", true);
+            touchTheme->setProperty("touchLinks", true);
             QMetaObject::invokeMethod(messageList, "positionViewAtEnd");
             QMetaObject::invokeMethod(messageList, "forceLayout");
             settle();
@@ -6960,6 +6963,20 @@ QtObject {
                                 .arg(mainRoot->property("replyTargetId").toString(), ownId));
                     mainRoot->setProperty("replyTargetId", QString());
                     mainRoot->setProperty("replyPreview", QString());
+                    // In a one-to-one chat the strip uses the saved contact
+                    // name, as the chat's title does, not the person's own.
+                    const QVariantMap chat = backend.selectedChat();
+                    const QVariant incoming = QVariantMap{{QStringLiteral("from_me"), false},
+                                                          {QStringLiteral("sender_name"), QStringLiteral("Self-given name")},
+                                                          {QStringLiteral("sender_jid"), chat.value(QStringLiteral("jid"))}};
+                    QVariant author;
+                    QMetaObject::invokeMethod(mainRoot, "replyAuthorOf", Q_RETURN_ARG(QVariant, author),
+                                              Q_ARG(QVariant, QString()), Q_ARG(QVariant, incoming));
+                    const QString authorName = author.toMap().value(QStringLiteral("name")).toString();
+                    require(!chat.value(QStringLiteral("is_group")).toBool() && !chat.value(QStringLiteral("title")).toString().isEmpty()
+                                && authorName == chat.value(QStringLiteral("title")).toString(),
+                            QStringLiteral("the reply strip names \"%1\", not the contact name \"%2\"")
+                                .arg(authorName, chat.value(QStringLiteral("title")).toString()));
                 }
                 // The bar's Delete asks first; nothing is deleted until OK.
                 if (own && holdOwn()) {
@@ -7004,17 +7021,21 @@ QtObject {
                     pump(int(QGuiApplication::styleHints()->mousePressAndHoldInterval()) + 300);
                     Thumb(applicationWindow, thumb).release(0, centre(own), applicationWindow).commit();
                     pump(300);
-                    QVariant wentBack;
-                    QMetaObject::invokeMethod(mainRoot, "navigateBack", Q_RETURN_ARG(QVariant, wentBack));
+                    // One Android Back ends it: the reactions above the message
+                    // must not take the key first.
+                    qt_sendShortcutOverrideEvent(applicationWindow, 0, Qt::Key_Back, Qt::NoModifier);
+                    pump(100);
+                    const bool wentBack = !mainRoot->property("messageSelectionActive").toBool();
                     // The reactions fade out.
                     for (int waited = 0; waited < 30 && popupOpen(own, "quickReactionPopup"); ++waited)
                         pump(50);
-                    require(wentBack.toBool() && !mainRoot->property("messageSelectionActive").toBool()
+                    require(wentBack && !mainRoot->property("messageSelectionActive").toBool()
                                 && !popupOpen(own, "quickReactionPopup"),
-                            QStringLiteral("Back did not end the selection and its reactions"));
+                            QStringLiteral("one Back did not end the selection and its reactions"));
                 }
             }
             mainRoot->setProperty("touchFirst", false);
+            touchTheme->setProperty("touchLinks", false);
             settle();
         }
         bool enterSent = false;
