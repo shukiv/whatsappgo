@@ -242,7 +242,9 @@ ColumnLayout {
             spacing: 12
             ThemedToolButton {
                 objectName: "settingsBackButton"
-                visible: !root.tabRoot || root.openSection !== "" || settingsSearch.text !== ""
+                // As on WhatsApp Web, the top page has no way back: the rail
+                // goes elsewhere.
+                visible: root.openSection !== "" || settingsSearch.text !== ""
                 Layout.preferredWidth: 40
                 Layout.preferredHeight: 40
                 iconSource: Qt.resolvedUrl("icons/back.svg")
@@ -254,8 +256,9 @@ ColumnLayout {
             Label {
                 objectName: "settingsTitle"
                 Layout.fillWidth: true
+                // WhatsApp Web titles the top page with the account's name.
                 text: root.openSection !== "" ? root.sectionTitle(root.openSection)
-                    : root.tabRoot ? qsTr("You") : qsTr("Settings")
+                    : root.tabRoot ? qsTr("You") : (backend.status.user_name || qsTr("Settings"))
                 color: Theme.text
                 font.pixelSize: 19
                 font.weight: Font.Medium
@@ -286,14 +289,42 @@ ColumnLayout {
         }
     }
 
-    DialogTextField {
-        id: settingsSearch
-        objectName: "settingsSearch"
+    // A pill with a magnifier, like the chat list's search.
+    Rectangle {
+        objectName: "settingsSearchPill"
         Layout.fillWidth: true
-        Layout.margins: 20
+        Layout.leftMargin: 22
+        Layout.rightMargin: 22
+        Layout.topMargin: 12
+        Layout.bottomMargin: 12
+        Layout.preferredHeight: 40
         visible: root.openSection === ""
-        placeholderText: qsTr("Search settings")
-        Accessible.name: qsTr("Search settings")
+        radius: height / 2
+        color: Theme.surfaceMuted
+        border.width: settingsSearch.activeFocus ? 2 : 0
+        border.color: Theme.primary
+        TintedIcon {
+            anchors.left: parent.left
+            anchors.leftMargin: 13
+            anchors.verticalCenter: parent.verticalCenter
+            width: 18
+            height: 18
+            source: Qt.resolvedUrl("icons/search.svg")
+            tint: Theme.icon
+        }
+        TextField {
+            id: settingsSearch
+            objectName: "settingsSearch"
+            anchors.fill: parent
+            leftPadding: 42
+            rightPadding: 16
+            placeholderText: qsTr("Search")
+            color: Theme.text
+            font.pixelSize: 14
+            Accessible.name: qsTr("Search settings")
+            Keys.onEscapePressed: text = ""
+            background: Item {}
+        }
     }
 
     Flickable {
@@ -317,7 +348,22 @@ ColumnLayout {
                 visible: root.openSection === ""
                 spacing: 0
 
+                // WhatsApp Web shows only a big picture here; the name is the
+                // title. A tap opens the profile.
+                Avatar {
+                    objectName: "settingsProfilePicture"
+                    visible: !root.tabRoot
+                    Layout.alignment: Qt.AlignHCenter
+                    Layout.topMargin: 16
+                    Layout.bottomMargin: 20
+                    Layout.preferredWidth: 120
+                    Layout.preferredHeight: 120
+                    diameter: 120
+                    title: backend.status.user_name || backend.profile
+                    TapHandler { onTapped: root.openSection = "profile" }
+                }
                 RowLayout {
+                    visible: root.tabRoot
                     Layout.fillWidth: true
                     Layout.margins: 22
                     spacing: 16
@@ -348,12 +394,12 @@ ColumnLayout {
                 Repeater {
                     model: [
                         { key: "profile", label: qsTr("Profile"), description: qsTr("Name, phone number and About"), icon: "user.svg" },
-                        { key: "account", label: qsTr("Account"), description: qsTr("Security notifications and account information"), icon: "lock.svg" },
-                        { key: "privacy", label: qsTr("Privacy"), description: qsTr("Personal information, blocked contacts and disappearing messages"), icon: "shield.svg" },
+                        { key: "account", label: qsTr("Account"), description: qsTr("Security notifications and account information"), icon: "key.svg" },
+                        { key: "privacy", label: qsTr("Privacy"), description: qsTr("Personal information, blocked contacts and disappearing messages"), icon: "lock.svg" },
                         { key: "chats", label: qsTr("Chats"), description: qsTr("Theme, wallpaper and composer preferences"), icon: "chats.svg" },
                         { key: "notifications", label: qsTr("Notifications"), description: qsTr("Messages, groups, previews and sounds"), icon: "bell.svg" },
-                        { key: "shortcuts", label: qsTr("Keyboard shortcuts"), description: qsTr("Quick actions"), icon: "edit.svg" },
-                        { key: "help", label: qsTr("Help and feedback"), description: qsTr("Updates and reporting a problem"), icon: "info.svg" },
+                        { key: "shortcuts", label: qsTr("Keyboard shortcuts"), description: qsTr("Quick actions"), icon: "keyboard.svg" },
+                        { key: "help", label: qsTr("Help and feedback"), description: qsTr("Updates and reporting a problem"), icon: "circle-help.svg" },
                         // What WhatsApp Web has no place for: this app's own settings.
                         { key: "app", label: qsTr("WhatsAppGo"), description: qsTr("GIF search, more accounts and the connection"), icon: "settings.svg" }
                     ].filter(item => (item.label + " " + item.description).toLowerCase().indexOf(settingsSearch.text.toLowerCase().trim()) >= 0)
@@ -363,7 +409,6 @@ ColumnLayout {
                         Layout.fillWidth: true
                         text: modelData.label
                         description: modelData.description
-                        showChevron: true
                         iconSource: Qt.resolvedUrl("icons/" + modelData.icon)
                         onClicked: modelData.key === "shortcuts" ? root.shortcutsRequested() : root.openSection = modelData.key
                     }

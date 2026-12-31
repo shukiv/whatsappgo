@@ -1260,6 +1260,9 @@ int main(int argc, char *argv[])
                     if (request.value(QStringLiteral("method")).toString() == QStringLiteral("status.get")) {
                         result = QJsonObject{{QStringLiteral("logged_in"), true},
                                              {QStringLiteral("state"), QStringLiteral("connected")}};
+                        if (searchResultsTest)
+                            result = QJsonObject{{QStringLiteral("logged_in"), true}, {QStringLiteral("state"), QStringLiteral("connected")},
+                                                 {QStringLiteral("user_name"), QStringLiteral("Dana Test")}};
                     }
                     if (narrowLayoutTest && method == QStringLiteral("chat.mute")) {
                         lastChatMute = request.value(QStringLiteral("params")).toObject();
@@ -10503,6 +10506,48 @@ QtObject {
                     QStringLiteral("a tip looks \"%1\"").arg(look));
         } else {
             require(false, QStringLiteral("the chat list is not an item"));
+        }
+
+        // Settings' top page as on WhatsApp Web: the account's name as the
+        // title and no way back, a search pill, a big picture without the
+        // number, and rows with Web's icons and no arrows.
+        {
+            QMetaObject::invokeMethod(mainRoot, "showSection", Q_ARG(QVariant, QStringLiteral("profile")));
+            QCoreApplication::processEvents();
+            // Repeater rows are not QObject children: walk the items.
+            std::function<QQuickItem *(QQuickItem *, const QString &)> walk = [&walk](QQuickItem *from, const QString &name) -> QQuickItem * {
+                if (!from)
+                    return nullptr;
+                if (from->objectName() == name && from->isVisible())
+                    return from;
+                const auto children = from->childItems();
+                for (auto *child : children)
+                    if (auto *hit = walk(child, name))
+                        return hit;
+                return nullptr;
+            };
+            const auto shownItem = [&](const char *name) { return walk(mainWindow->contentItem(), QLatin1String(name)); };
+            auto *title = shownItem("settingsTitle");
+            auto *picture = shownItem("settingsProfilePicture");
+            auto *field = shownItem("settingsSearch");
+            QStringList rows;
+            for (const char *key : {"account", "privacy", "shortcuts", "help"}) {
+                auto *row = shownItem(QByteArray("settingsRow_").append(key).constData());
+                rows << (row ? QStringLiteral("%1:%2%3").arg(QLatin1String(key),
+                                                            QFileInfo(row->property("iconSource").toUrl().path()).baseName(),
+                                                            row->property("showChevron").toBool() ? QStringLiteral(">") : QString())
+                             : QLatin1String(key) + QStringLiteral(":-"));
+            }
+            const QString page = QStringLiteral("%1|back %2|%3|picture %4|%5")
+                .arg(title ? title->property("text").toString() : QStringLiteral("?"))
+                .arg(shownItem("settingsBackButton") ? 1 : 0)
+                .arg(field ? field->property("placeholderText").toString() : QStringLiteral("?"))
+                .arg(picture ? qRound(picture->width()) : 0)
+                .arg(rows.join(QLatin1Char(',')));
+            QMetaObject::invokeMethod(mainRoot, "showSection", Q_ARG(QVariant, QStringLiteral("chats")));
+            QCoreApplication::processEvents();
+            require(page == QStringLiteral("Dana Test|back 0|Search|picture 120|account:key,privacy:lock,shortcuts:keyboard,help:circle-help"),
+                    QStringLiteral("Settings' top page reads \"%1\"").arg(page));
         }
 
         // Grouping is checked on a pane of its own, where the hits can be set
