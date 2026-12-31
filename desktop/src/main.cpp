@@ -722,6 +722,8 @@ int main(int argc, char *argv[])
     parser.addOption(channelPostsTestOption);
     QCommandLineOption touchMenuTestOption(QStringLiteral("touch-menu-test"), QStringLiteral("Verify a tap outside a menu on a phone only closes it, and a tap on a row still runs it"));
     parser.addOption(touchMenuTestOption);
+    QCommandLineOption voiceGestureTestOption(QStringLiteral("voice-gesture-test"), QStringLiteral("Verify the phone's record button: hold sends, slide left cancels, slide up or a tap locks"));
+    parser.addOption(voiceGestureTestOption);
     QCommandLineOption voiceSeekTestOption(QStringLiteral("voice-seek-test"), QStringLiteral("Verify moving through a recording that is not playing survives the decoder"));
     parser.addOption(voiceSeekTestOption);
     QCommandLineOption desktopEntryTestOption(QStringLiteral("desktop-entry-test"), QStringLiteral("Verify the launcher entry and icon this program writes for itself"));
@@ -1049,6 +1051,7 @@ int main(int argc, char *argv[])
     const bool channelPostsTest = parser.isSet(channelPostsTestOption);
     const bool voiceSeekTest = parser.isSet(voiceSeekTestOption);
     const bool touchMenuTest = parser.isSet(touchMenuTestOption);
+    const bool voiceGestureTest = parser.isSet(voiceGestureTestOption);
     const bool stickerAnimationTest = parser.isSet(stickerAnimationTestOption);
     const bool stickerGridTest = parser.isSet(stickerGridTestOption);
     const bool gifGridTest = parser.isSet(gifGridTestOption);
@@ -1063,7 +1066,7 @@ int main(int argc, char *argv[])
         || layoutRegressionTest || mediaPreviewTest || chatFilterTest || chatRowMenuTest || searchResultsTest || archivedListTest || videoDownloadTest || profileRemovalTest
         || backendLifecycleTest || resizeRenderingTest || channelRowTest
         || messageLayoutTest || messageScrollTest || desktopIntegrationTest || contactInfoTest || statusStoriesTest
-        || channelPostsTest || voiceSeekTest || touchMenuTest || stickerAnimationTest
+        || channelPostsTest || voiceSeekTest || touchMenuTest || voiceGestureTest || stickerAnimationTest
         || presenceDisplayTest || bundledFontTest || fileDropTest || bugReportTest || updateSettingsTest
         || styleDetectionTest || fileUrlTest || menuPlacementTest || composerDraftTest || narrowLayoutTest
         || !screenshotPath.isEmpty();
@@ -1824,6 +1827,142 @@ int main(int argc, char *argv[])
             ? EXIT_SUCCESS
             : EXIT_FAILURE;
     }
+    if (voiceGestureTest) {
+        // WhatsApp's phone app records while the green button is held and
+        // sends on release; a slide left throws it away, a slide up or a tap
+        // locks it. Nothing may be sent except by a release after a hold.
+        struct Finger : QTest::QTouchEventSequence {
+            Finger(QWindow *window, QPointingDevice *device) : QTest::QTouchEventSequence(window, device, false) {}
+        };
+        QPointingDevice *finger = QTest::createTouchDevice();
+        const auto wait = [](int milliseconds) {
+            QEventLoop pause;
+            QTimer::singleShot(milliseconds, &pause, &QEventLoop::quit);
+            pause.exec();
+        };
+        QQmlComponent harnessComponent(&engine);
+        harnessComponent.setData(R"QML(
+import QtQuick
+import QtQuick.Controls
+import org.whatsappgo
+ApplicationWindow {
+    id: harness
+    width: 400; height: 600; visible: true
+    property string log: ""
+    function note(what) { log += what + "," }
+    VoiceHoldButton {
+        objectName: "holdButton"
+        x: 330; y: 520; width: 52; height: 52
+        cancelDistance: 130; lockDistance: 90
+        onSendTextRequested: harness.note("text")
+        onRecordStarted: harness.note("start")
+        onRecordLocked: harness.note("lock")
+        onRecordCanceled: harness.note("cancel")
+        onRecordReleased: harness.note("send")
+    }
+    QtObject {
+        id: fakeRecorder
+        objectName: "fakeRecorder"
+        property bool paused: false
+        property bool canPause: true
+        property real elapsed: 15000
+        property var levels: [0.2, 0.8, 0.5]
+    }
+    VoiceRecordingPanel {
+        objectName: "panel"
+        y: 100; width: 400
+        recorder: fakeRecorder
+        onDiscardRequested: harness.note("discard")
+        onPauseRequested: { harness.note("pause"); fakeRecorder.paused = true }
+        onResumeRequested: { harness.note("resume"); fakeRecorder.paused = false }
+        onSendRequested: harness.note("panelsend")
+    }
+}
+)QML", QUrl(QStringLiteral("qrc:/voice-gesture-test.qml")));
+        std::unique_ptr<QObject> harness(harnessComponent.create());
+        auto *window = qobject_cast<QQuickWindow *>(harness.get());
+        auto *button = harness ? harness->findChild<QObject *>(QStringLiteral("holdButton")) : nullptr;
+        auto *panel = harness ? harness->findChild<QObject *>(QStringLiteral("panel")) : nullptr;
+        if (!window || !button || !panel) {
+            qWarning() << "the voice gesture test window did not load" << harnessComponent.errorString();
+            return WHATSAPPGO_TEST_FAILURE();
+        }
+        QCoreApplication::processEvents();
+        const QPoint centre(356, 546);
+        // Presses, holds, slides by the given steps and releases where the
+        // finger ended; returns what the button reported.
+        const auto gesture = [&](int holdMilliseconds, QPoint slide) {
+            harness->setProperty("log", QString());
+            Finger(window, finger).press(0, centre, window).commit();
+            QCoreApplication::processEvents();
+            QPoint at = centre;
+            for (int step = 1; step <= 10; ++step) {
+                at = centre + slide * step / 10;
+                Finger(window, finger).move(0, at, window).commit();
+                QCoreApplication::processEvents();
+            }
+            if (holdMilliseconds > 0)
+                wait(holdMilliseconds);
+            Finger(window, finger).release(0, at, window).commit();
+            QCoreApplication::processEvents();
+            return harness->property("log").toString();
+        };
+        const QString tapped = gesture(0, QPoint());
+        const QString held = gesture(600, QPoint());
+        const QString slidLeft = gesture(600, QPoint(-160, 0));
+        const QString slidUp = gesture(600, QPoint(0, -120));
+        const QString wobbled = gesture(600, QPoint(-40, -30));
+        button->setProperty("hasText", true);
+        const QString textTap = gesture(0, QPoint());
+        const QString textSlidOff = gesture(0, QPoint(-200, 0));
+        button->setProperty("hasText", false);
+        if (tapped != QStringLiteral("start,lock,") || held != QStringLiteral("start,send,")
+                || slidLeft != QStringLiteral("start,cancel,") || slidUp != QStringLiteral("start,lock,")
+                || wobbled != QStringLiteral("start,send,") || textTap != QStringLiteral("text,")
+                || !textSlidOff.isEmpty() || button->property("holding").toBool()) {
+            qWarning() << "the record button reported: tap" << tapped << "hold" << held << "slide left" << slidLeft
+                       << "slide up" << slidUp << "small wobble" << wobbled << "tap with text" << textTap
+                       << "text press slid off" << textSlidOff;
+            return WHATSAPPGO_TEST_FAILURE();
+        }
+        // The locked panel: Pause turns into Continue and shows the length;
+        // the bin and Send report themselves.
+        const auto tapItem = [&](const char *name) {
+            auto *item = qobject_cast<QQuickItem *>(panel->findChild<QObject *>(QLatin1String(name)));
+            if (!item || !item->isVisible())
+                return false;
+            const QPoint at = item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint();
+            Finger(window, finger).press(0, at, window).commit();
+            QCoreApplication::processEvents();
+            Finger(window, finger).release(0, at, window).commit();
+            QCoreApplication::processEvents();
+            return true;
+        };
+        harness->setProperty("log", QString());
+        auto *length = qobject_cast<QQuickItem *>(panel->findChild<QObject *>(QStringLiteral("voiceRecordingLength")));
+        auto *time = qobject_cast<QQuickItem *>(panel->findChild<QObject *>(QStringLiteral("voiceRecordingTime")));
+        const bool runningShown = time && time->isVisible() && length && !length->isVisible()
+            && time->property("text").toString() == QStringLiteral("0:15");
+        const bool paused = tapItem("voicePauseButton") && length->isVisible() && !time->isVisible();
+        const bool resumed = tapItem("voicePauseButton") && !length->isVisible();
+        tapItem("voiceDiscardButton");
+        tapItem("voiceSendButton");
+        const QString panelLog = harness->property("log").toString();
+        if (!runningShown || !paused || !resumed || panelLog != QStringLiteral("pause,resume,discard,panelsend,")) {
+            qWarning() << "the recording panel: running shown" << runningShown << "paused" << paused
+                       << "resumed" << resumed << "reported" << panelLog;
+            return WHATSAPPGO_TEST_FAILURE();
+        }
+        // Without a recorder that can pause there is no Pause to offer.
+        harness->findChild<QObject *>(QStringLiteral("fakeRecorder"))->setProperty("canPause", false);
+        QCoreApplication::processEvents();
+        if (tapItem("voicePauseButton")) {
+            qWarning() << "the recording panel offered Pause to a recorder that cannot pause";
+            return WHATSAPPGO_TEST_FAILURE();
+        }
+        return EXIT_SUCCESS;
+    }
+
     if (touchMenuTest) {
         // On a phone a tap outside a menu only closes it. Let through, it
         // also reached what lay under the menu: closing the chat menu by
@@ -6293,6 +6432,33 @@ QtObject {
         require(qvariant_cast<QFont>(composer->property("font")).pixelSize() == 15
                     && qFuzzyCompare(composer->property("leftPadding").toReal(), 6.0),
                 QStringLiteral("the message text is not 15 px, 6 after the emoji button"));
+        // A phone has WhatsApp's round green button beside the box, and a
+        // locked recording takes the box's place; a desktop keeps its own.
+        {
+            const auto item = [mainRoot](const char *name) {
+                return qobject_cast<QQuickItem *>(mainRoot->findChild<QObject *>(QLatin1String(name)));
+            };
+            auto *hold = item("voiceHoldButton");
+            auto *send = item("messageSendButton");
+            auto *panel = item("voiceRecordingPanel");
+            require(hold && send && panel && pill->isVisible(), QStringLiteral("the composer's voice controls are missing"));
+            const bool desktopFirst = !hold->isVisible() && send->isVisible() && !panel->isVisible();
+            mainRoot->setProperty("touchFirst", true);
+            settle();
+            const bool phoneButtons = hold->isVisible() && !send->isVisible() && qFuzzyCompare(hold->width(), 52.0)
+                && pill->mapToScene(QPointF(pill->width(), 0)).x() + 6 <= hold->mapToScene(QPointF(0, 0)).x() + 0.5
+                && qAbs(pill->mapToScene(QPointF(0, pill->height())).y() - hold->mapToScene(QPointF(0, hold->height())).y()) < 0.5;
+            mainRoot->setProperty("voiceMode", QStringLiteral("locked"));
+            settle();
+            const bool lockedShown = panel->isVisible() && !pill->isVisible() && !hold->isVisible() && panel->width() > 300;
+            mainRoot->setProperty("voiceMode", QString());
+            mainRoot->setProperty("touchFirst", false);
+            settle();
+            const bool desktopBack = !hold->isVisible() && send->isVisible() && pill->isVisible() && !panel->isVisible();
+            require(desktopFirst && phoneButtons && lockedShown && desktopBack,
+                    QStringLiteral("the composer's voice controls: desktop %1, phone %2, locked recording %3, desktop again %4")
+                        .arg(desktopFirst).arg(phoneButtons).arg(lockedShown).arg(desktopBack));
+        }
         bool enterSent = false;
         const auto sentObservation = QObject::connect(&backend, &RpcClient::textSendFinished, &app,
             [&enterSent](const QString &, const QString &, const QString &, const QString &, bool) { enterSent = true; });

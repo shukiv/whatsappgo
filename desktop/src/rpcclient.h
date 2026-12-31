@@ -415,6 +415,10 @@ public:
     Q_INVOKABLE bool nativeVoiceAvailable() const;
     Q_INVOKABLE bool startNativeVoice(const QString &path);
     Q_INVOKABLE bool stopNativeVoice();
+    Q_INVOKABLE bool pauseNativeVoice();
+    Q_INVOKABLE bool resumeNativeVoice();
+    Q_INVOKABLE qreal nativeVoiceLevel();
+    Q_INVOKABLE void hapticTick();
     Q_INVOKABLE void sendClipboardImage(const QString &localUrl, const QString &caption = {}, const QString &replyTo = {}, const QString &photoQuality = QStringLiteral("original"));
     Q_INVOKABLE void discardClipboardImage(const QString &localUrl);
     Q_INVOKABLE void copyImage(const QString &messageId, const QString &path = {});

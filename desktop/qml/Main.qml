@@ -36,8 +36,8 @@ ApplicationWindow {
     readonly property bool narrowConversation: narrow && activeSection === "chats" && Boolean(backend.selectedChat.jid)
     // A phone, where the keyboard is on the screen. Focus there raises it, so
     // the message box takes the focus only when it is tapped, not whenever a
-    // chat opens or a dialog closes.
-    readonly property bool touchFirst: Qt.platform.os === "android" || Qt.platform.os === "ios"
+    // chat opens or a dialog closes. Not read-only so a test can be a phone.
+    property bool touchFirst: Qt.platform.os === "android" || Qt.platform.os === "ios"
     Binding {
         target: backend
         property: "conversationActive"
@@ -56,6 +56,9 @@ ApplicationWindow {
         }
     }
     property bool recordingVoice: Boolean(voiceRecorderLoader.item && voiceRecorderLoader.item.recording)
+    // On a phone: "holding" while a finger records with the green button,
+    // "locked" once the recording goes on without it, otherwise "".
+    property string voiceMode: ""
     // Set while an account file is being saved: true hands the account to
     // another machine and retires this copy, false keeps a copy that must
     // never be run anywhere.
@@ -323,13 +326,28 @@ ApplicationWindow {
 
     function cancelVoiceRecording() {
         window.voiceRecordingContext = null
+        window.voiceMode = ""
         if (voiceRecorderLoader.item)
             voiceRecorderLoader.item.cancel()
+    }
+
+    // Sends what was recorded. A recording still waiting for the microphone
+    // permission has nothing yet, and is dropped: otherwise the answer would
+    // start one with no finger on the button.
+    function stopVoiceRecording() {
+        const recorder = voiceRecorderLoader.item
+        if (!recorder || recorder.waitingForPermission || !recorder.recording) {
+            window.cancelVoiceRecording()
+            return
+        }
+        window.voiceMode = ""
+        recorder.stop()
     }
 
     function sendRecordedVoice(path) {
         const context = window.voiceRecordingContext
         window.voiceRecordingContext = null
+        window.voiceMode = ""
         if (!context || context.profile !== backend.profile
                 || context.chatJid !== String(backend.selectedChat.jid || ""))
             return
@@ -3016,6 +3034,10 @@ ApplicationWindow {
                         Rectangle {
                             objectName: "composerPill"
                             Layout.fillWidth: true
+                            // A phone's send and record button is round and
+                            // green, beside the box, as in WhatsApp's app.
+                            Layout.rightMargin: window.touchFirst ? voiceHoldButton.width + 6 : 0
+                            visible: window.voiceMode !== "locked"
                             // The box grows with the message and then stops and
                             // scrolls. Sizing it to the text's unbounded height
                             // let a long message inflate it to fill the window,
@@ -3336,8 +3358,9 @@ ApplicationWindow {
                                     id: sendButton
                                     objectName: "messageSendButton"
                                     // Empty, it records a voice note, which a
-                                    // channel post cannot be.
-                                    visible: !window.selectedIsChannel || composer.text.trim().length > 0
+                                    // channel post cannot be. A phone has the
+                                    // green button beside the box instead.
+                                    visible: !window.touchFirst && (!window.selectedIsChannel || composer.text.trim().length > 0)
                                     Layout.preferredWidth: composerRow.buttonSize
                                     Layout.preferredHeight: composerRow.buttonSize
                                     iconSource: composer.text.trim().length > 0 ? Qt.resolvedUrl("icons/send.svg") : (window.recordingVoice ? Qt.resolvedUrl("icons/stop.svg") : Qt.resolvedUrl("icons/mic.svg"))
@@ -3372,7 +3395,69 @@ ApplicationWindow {
                                     ToolTip.text: Accessible.name
                                 }
                             }
+
+                            VoiceHoldStrip {
+                                id: voiceHoldStrip
+                                anchors.fill: parent
+                                radius: parent.radius
+                                z: 3
+                                holding: window.voiceMode === "holding"
+                                elapsed: voiceRecorderLoader.item ? voiceRecorderLoader.item.elapsed : 0
+                                dragX: voiceHoldButton.dragX
+                                cancelDistance: voiceHoldButton.cancelDistance
+                            }
                         }
+
+                        VoiceRecordingPanel {
+                            Layout.fillWidth: true
+                            visible: window.voiceMode === "locked"
+                            recorder: voiceRecorderLoader.item
+                            onDiscardRequested: {
+                                backend.hapticTick()
+                                window.cancelVoiceRecording()
+                            }
+                            onPauseRequested: if (voiceRecorderLoader.item) voiceRecorderLoader.item.pause()
+                            onResumeRequested: if (voiceRecorderLoader.item) voiceRecorderLoader.item.resume()
+                            onSendRequested: window.stopVoiceRecording()
+                        }
+                    }
+
+                    VoiceHoldButton {
+                        id: voiceHoldButton
+                        objectName: "voiceHoldButton"
+                        anchors.right: composerColumn.right
+                        anchors.bottom: composerColumn.bottom
+                        width: 52
+                        height: 52
+                        z: 5
+                        // Hidden only once locked, when no finger is on it:
+                        // hiding it under a finger would end the touch.
+                        visible: window.touchFirst && window.voiceMode !== "locked"
+                            && (!window.selectedIsChannel || hasText)
+                        hasText: composer.text.trim().length > 0
+                        cancelDistance: Math.max(100, composerColumn.width / 3)
+                        onSendTextRequested: sendButton.clicked()
+                        onRecordStarted: {
+                            window.startVoiceRecording()
+                            if (window.voiceRecordingContext) {
+                                backend.hapticTick()
+                                window.voiceMode = "holding"
+                            }
+                        }
+                        onRecordLocked: {
+                            if (!window.voiceRecordingContext)
+                                return
+                            backend.hapticTick()
+                            window.voiceMode = "locked"
+                        }
+                        onRecordCanceled: {
+                            if (window.voiceRecordingContext) {
+                                backend.hapticTick()
+                                voiceHoldStrip.discard()
+                            }
+                            window.cancelVoiceRecording()
+                        }
+                        onRecordReleased: window.stopVoiceRecording()
                     }
                     Timer { id: typingTimer; interval: 700; onTriggered: backend.setTyping(composer.text.length > 0) }
                     Timer { id: linkPreviewTimer; interval: 450; onTriggered: backend.requestLinkPreview(composer.text) }

@@ -239,6 +239,9 @@ qt_add_qml_module(whatsappgo
         qml/WhatsAppMenuItem.qml
         qml/WhatsAppMenuDivider.qml
         qml/VoiceRecorder.qml
+        qml/VoiceHoldButton.qml
+        qml/VoiceHoldStrip.qml
+        qml/VoiceRecordingPanel.qml
         qml/MediaPreview.qml
         qml/ScheduleSendDialog.qml
         qml/ScheduledMessagesDialog.qml
@@ -746,6 +749,8 @@ if(BUILD_TESTING)
     # On a phone a tap outside a menu only closes it; a tap on a row runs it.
     add_test(NAME desktop-touch-menu COMMAND whatsappgo --touch-menu-test)
     set_tests_properties(desktop-touch-menu PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30)
+    add_test(NAME desktop-voice-gesture COMMAND whatsappgo --voice-gesture-test)
+    set_tests_properties(desktop-voice-gesture PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30)
     # These three never named the platform plugin, so they aborted on every
     # machine without a display and had been failing in CI since the day it
     # started running this suite.

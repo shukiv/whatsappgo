@@ -284,6 +284,12 @@ actions instead of displaying controls that would fail silently.
   see [file-picker setup](TROUBLESHOOTING.md#file-selection-does-not-use-the-system-picker).
 - The microphone records a voice note; stop it to send. Switching conversations
   or accounts cancels the recording without sending it.
+- On a phone the round green button beside the message box works as in
+  WhatsApp's app. Hold it to record and lift your finger to send. Slide left
+  to throw the recording away, or slide up onto the lock to keep recording
+  with your finger off. A tap also starts a recording that keeps going. A
+  recording that keeps going shows its time and waveform, a bin to throw it
+  away, Pause and Continue (Android 10 and later), and Send.
 - Right-click a message to copy, reply, react, edit eligible sent text, or
   delete an eligible sent message for everyone.
 - Select text inside a bubble and copy it normally. HTTP and HTTPS links open

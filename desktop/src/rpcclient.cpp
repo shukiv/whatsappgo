@@ -4858,6 +4858,42 @@ bool RpcClient::stopNativeVoice()
 #endif
 }
 
+bool RpcClient::pauseNativeVoice()
+{
+#ifdef Q_OS_ANDROID
+    return QJniObject::callStaticMethod<jboolean>("org/whatsappgo/app/VoiceRecording", "pause", "()Z");
+#else
+    return false;
+#endif
+}
+
+bool RpcClient::resumeNativeVoice()
+{
+#ifdef Q_OS_ANDROID
+    return QJniObject::callStaticMethod<jboolean>("org/whatsappgo/app/VoiceRecording", "resume", "()Z");
+#else
+    return false;
+#endif
+}
+
+qreal RpcClient::nativeVoiceLevel()
+{
+#ifdef Q_OS_ANDROID
+    return QJniObject::callStaticMethod<jfloat>("org/whatsappgo/app/VoiceRecording", "level", "()F");
+#else
+    return 0;
+#endif
+}
+
+void RpcClient::hapticTick()
+{
+#ifdef Q_OS_ANDROID
+    const QJniObject context = QNativeInterface::QAndroidApplication::context();
+    QJniObject::callStaticMethod<void>("org/whatsappgo/app/VoiceRecording", "haptic",
+                                       "(Landroid/content/Context;)V", context.object());
+#endif
+}
+
 // rotatedImage writes a turned copy of a picture. The preview turns what is on
 // screen, and the file was sent untouched: the picture arrived the way the
 // camera wrote it, with the turning the reader had asked for thrown away.

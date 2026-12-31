@@ -50,6 +50,15 @@ use them; a rebuild does not replace an already running process.
 
 ## Changed
 
+- On Android, recording a voice message works as in WhatsApp's app. The
+  round green button beside the message box sends what is written, and with
+  nothing written it records: hold it and lift your finger to send, slide
+  left to throw the recording away, or slide up onto the lock to go on with
+  your finger off. A tap also starts a recording that goes on by itself.
+  That recording shows its time and a live waveform, with a bin, Pause or
+  Continue, and Send. Before, a tap started recording and a stop square
+  sent it, with no time shown and no way to throw it away.
+
 - A photo chosen with Photos & videos opens in the preview first, as in
   WhatsApp's apps, so it can get a caption or a turn, or be put back. Before,
   it was sent at once. The photo file itself is left where it was. Videos

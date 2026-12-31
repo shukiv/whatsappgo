@@ -16,6 +16,39 @@ Item {
     signal failed(string message)
     property bool sendWhenStopped: false
 
+    // What the recording panel shows: the time recorded, the loudness of
+    // each tenth of a second for the waveform, and whether it is paused.
+    // Only Android's own recorder can pause and measure loudness.
+    readonly property bool canPause: nativeRecorder
+    property bool paused: false
+    property real elapsed: 0
+    property var levels: []
+    property real lastTick: 0
+    Timer {
+        interval: 100
+        repeat: true
+        running: root.recording && !root.paused
+        onRunningChanged: root.lastTick = Date.now()
+        onTriggered: {
+            const now = Date.now()
+            root.elapsed += now - root.lastTick
+            root.lastTick = now
+            const level = root.nativeRecording ? backend.nativeVoiceLevel() : 0
+            // Square root: quiet speech still shows, as in WhatsApp's.
+            root.levels = root.levels.concat([Math.sqrt(Math.max(0, level))]).slice(-600)
+        }
+    }
+
+    function pause() {
+        if (nativeRecording && !paused && backend.pauseNativeVoice())
+            paused = true
+    }
+
+    function resume() {
+        if (nativeRecording && paused && backend.resumeNativeVoice())
+            paused = false
+    }
+
     // Android records nothing until the microphone is allowed, and Qt then
     // says only "Audio device has invalid preferred format". The question is
     // asked on the first recording; refused, the reader is told where to
@@ -46,6 +79,9 @@ Item {
     }
 
     function begin() {
+        paused = false
+        elapsed = 0
+        levels = []
         const file = StandardPaths.writableLocation(StandardPaths.TempLocation)
                 + "/whatsappgo-voice-" + Date.now() + ".ogg"
         if (nativeRecorder) {
@@ -66,11 +102,17 @@ Item {
 
     function finishNative() {
         nativeRecording = false
+        paused = false
         const shouldSend = sendWhenStopped
         sendWhenStopped = false
-        // A stop straight after the start has nothing to finish.
-        if (backend.stopNativeVoice() && shouldSend)
-            finished(nativeFile)
+        // A stop straight after the start has nothing to finish. Said, so the
+        // window does not wait for a recording that will never come.
+        if (backend.stopNativeVoice()) {
+            if (shouldSend)
+                finished(nativeFile)
+        } else if (shouldSend) {
+            failed(qsTr("The voice message was too short."))
+        }
     }
 
     function stop() {
