@@ -6,6 +6,12 @@ use them; a rebuild does not replace an already running process.
 
 ## Fixed
 
+- A message deleted for everyone updates the chat list at once, and the list
+  reads "You deleted this message" or "This message was deleted" as the
+  conversation does. It kept the deleted text until the chat was opened, and
+  then read "Message deleted".
+- Holding a link offers Copy link first, then Open link, as in WhatsApp's app.
+
 - One of something is written in the singular: "1 vote", "1 unread
   message", "1 member", "1 participant", "1 follower", "1 item". They read
   "1 votes" and so on.

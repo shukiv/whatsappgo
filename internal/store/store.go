@@ -814,7 +814,8 @@ func (s *Store) listChats(ctx context.Context, limit, offset int, query string, 
  c.avatar_path,COALESCE(m.id,''),COALESCE(m.timestamp,c.last_message_at),
  CASE
 	  WHEN m.id IS NULL THEN ''
-  WHEN m.revoked=1 THEN 'Message deleted'
+  WHEN m.revoked=1 AND m.from_me=1 THEN 'You deleted this message'
+  WHEN m.revoked=1 THEN 'This message was deleted'
   WHEN m.kind='view_once' THEN 'View once message'
   WHEN TRIM(m.body)<>'' THEN TRIM(m.body)
   WHEN m.kind='image' THEN 'Image'
@@ -2641,8 +2642,12 @@ func (s *Store) SearchContacts(ctx context.Context, query string, limit int) ([]
 }
 
 func preview(m model.Message) string {
+	// As WhatsApp's apps word it, and as the conversation shows it.
 	if m.Revoked {
-		return "Message deleted"
+		if m.FromMe {
+			return "You deleted this message"
+		}
+		return "This message was deleted"
 	}
 	if m.Kind == "view_once" {
 		return "View once message"

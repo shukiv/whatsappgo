@@ -1231,6 +1231,49 @@ func TestDeletedMessageStaysDeletedWhenHistoryRedeliversIt(t *testing.T) {
 	}
 }
 
+func TestDeletedMessagePreviewReadsAsInTheConversation(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	for _, tc := range []struct {
+		chat   string
+		fromMe bool
+		want   string
+	}{
+		{"mine@s.whatsapp.net", true, "You deleted this message"},
+		{"theirs@s.whatsapp.net", false, "This message was deleted"},
+	} {
+		message := model.Message{ID: "m1", ChatJID: tc.chat, Timestamp: 10, Kind: "text",
+			Body: "the original text", Status: "read", FromMe: tc.fromMe}
+		if err := s.UpsertMessage(ctx, message, "C", false); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.MarkRevoked(ctx, tc.chat, "m1"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	chats, err := s.ListChats(ctx, 10, 0, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := 0
+	for _, chat := range chats {
+		for _, want := range []struct{ chat, preview string }{
+			{"mine@s.whatsapp.net", "You deleted this message"},
+			{"theirs@s.whatsapp.net", "This message was deleted"},
+		} {
+			if chat.JID == want.chat {
+				found++
+				if chat.LastMessagePreview != want.preview {
+					t.Errorf("%s reads %q, want %q", chat.JID, chat.LastMessagePreview, want.preview)
+				}
+			}
+		}
+	}
+	if found != 2 {
+		t.Fatalf("found %d of the two chats", found)
+	}
+}
+
 func TestPagingKeepsMessagesThatShareOneSecond(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()

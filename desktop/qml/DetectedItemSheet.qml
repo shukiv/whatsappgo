@@ -28,9 +28,10 @@ Popup {
         open()
     }
 
+    // In the order of WhatsApp's app: a link's copy comes first.
     readonly property var actions: kind === "link"
-        ? [{ name: qsTr("Open link"), icon: "link", action: "open" },
-           { name: qsTr("Copy link"), icon: "copy", action: "copy" }]
+        ? [{ name: qsTr("Copy link"), icon: "copy", action: "copy" },
+           { name: qsTr("Open link"), icon: "link", action: "open" }]
         : kind === "email"
         ? [{ name: qsTr("Open with email"), icon: "link", action: "open" },
            { name: qsTr("Copy"), icon: "copy", action: "copy" }]

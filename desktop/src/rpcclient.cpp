@@ -1102,6 +1102,9 @@ void RpcClient::processEvent(const QString &name, const QJsonValue &data)
         const auto payload = data.toObject();
         if (payload.value(QStringLiteral("chat_jid")).toString() == m_selectedChat.value(QStringLiteral("jid")).toString())
             refreshOneMessage(payload.value(QStringLiteral("message_id")).toString());
+        // A deleted or edited last message is the chat list's preview too.
+        if (name != QStringLiteral("message.reaction"))
+            refreshChats();
     } else if (name == QStringLiteral("message.starred")) {
         // A star set on the phone reaches us only as this event, so the open
         // conversation has to answer to it as well as to our own action.
