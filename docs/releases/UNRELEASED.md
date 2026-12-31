@@ -12,8 +12,9 @@ use them; a rebuild does not replace an already running process.
   it. Allowed, it records at once, without restarting the app.
 - On a touch screen, two fingers zoom a photo in the photo viewer, a double
   tap zooms in and back out, one finger drags a zoomed photo and swipes to
-  the next or previous one otherwise. The spot under the fingers stays under
-  them, and a photo pinched below its fitted size springs back. Before, a
+  the next or previous one otherwise. The zoom follows the fingers from
+  their first movement, the spot under the fingers stays under them, and a
+  photo pinched below its fitted size springs back. Before, a
   pinch opened the photo's actions menu. Two fingers held on a message no
   longer open its menu.
 - Voice messages now play in WhatsApp's phone, desktop and Web apps. They

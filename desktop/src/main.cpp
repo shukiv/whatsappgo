@@ -6964,36 +6964,87 @@ QtObject {
             const auto at = [&](qreal dx) { return stageItem->mapToScene(centre + QPointF(dx, 0)).toPoint(); };
             // Two fingers spread from either side of a point right of the
             // centre, and back in. The photo's point between them stays there.
+            // Touch moves are held until the next frame, as on a phone.
+            const auto settleTouch = [] {
+                QEventLoop pause;
+                QTimer::singleShot(20, &pause, &QEventLoop::quit);
+                pause.exec();
+            };
+            // Each step's zoom must be the spread over the starting spread,
+            // from the first step: on a phone the pinch did nothing at first
+            // and then jumped. Returns the largest miss.
             const auto pinch = [&](qreal middle, qreal from, qreal to) {
                 ViewerFinger(viewerWindow, viewerTouch).press(0, at(middle - from), viewerWindow)
                     .press(1, at(middle + from), viewerWindow).commit();
-                QCoreApplication::processEvents();
+                settleTouch();
+                const qreal startZoom = nativeViewer->property("zoomFactor").toReal();
+                qreal miss = 0;
                 for (int step = 1; step <= 10; ++step) {
                     const qreal spread = from + (to - from) * step / 10.0;
                     ViewerFinger(viewerWindow, viewerTouch).move(0, at(middle - spread), viewerWindow)
                         .move(1, at(middle + spread), viewerWindow).commit();
-                    QCoreApplication::processEvents();
+                    settleTouch();
+                    const qreal wanted = qBound(0.75, startZoom * spread / from, 5.0);
+                    miss = qMax(miss, qAbs(nativeViewer->property("zoomFactor").toReal() - wanted));
                 }
+                return miss;
             };
             const auto lift = [&](qreal middle, qreal spread) {
                 ViewerFinger(viewerWindow, viewerTouch).release(0, at(middle - spread), viewerWindow)
                     .release(1, at(middle + spread), viewerWindow).commit();
                 QCoreApplication::processEvents();
             };
-            pinch(100, 40, 120);
+            const qreal spreadMiss = pinch(100, 40, 120);
             const qreal pinchedZoom = nativeViewer->property("zoomFactor").toReal();
-            const qreal limitX = qMax(0.0, (nativeViewer->property("drawnSize").toSizeF().width() - stageItem->width()) / 2.0);
-            const qreal expectedPan = qBound(-limitX, 100.0 - 100.0 * pinchedZoom, limitX);
+            // The photo's point between the fingers stays there while they
+            // are down, even past the photo's edge; lifted, it comes back.
+            const qreal expectedPan = 100.0 - 100.0 * pinchedZoom;
             const qreal pinchedPan = nativeViewer->property("panX").toReal();
             lift(100, 120);
+            const qreal limitX = qMax(0.0, (nativeViewer->property("drawnSize").toSizeF().width() - stageItem->width()) / 2.0);
+            const bool backInside = qAbs(nativeViewer->property("panX").toReal()) <= limitX + 0.5;
             const bool pinchOpenedNoMenu = !imageActionMenu->property("visible").toBool();
-            const bool heldUnderFingers = qAbs(pinchedPan - expectedPan) < 1.5;
-            // Pinched in past the fitted size, the photo springs back.
-            pinch(0, 150, 30);
+            const bool heldUnderFingers = qAbs(pinchedPan - expectedPan) < 1.5 && backInside;
+            // From that zoom, pinched in past the fitted size: it follows the
+            // fingers all the way down with no jump, then springs back.
+            const qreal closeMiss = pinch(0, 150, 30);
             const bool wentBelowFit = nativeViewer->property("zoomFactor").toReal() < 1.0;
             lift(0, 30);
             const bool sprangBack = wentBelowFit && qFuzzyCompare(nativeViewer->property("zoomFactor").toReal(), 1.0)
                 && qFuzzyIsNull(nativeViewer->property("panX").toReal());
+            // A pinch whose first finger has already dragged follows the
+            // fingers just the same: the drag must not fight it.
+            ViewerFinger(viewerWindow, viewerTouch).press(0, at(-60), viewerWindow).commit();
+            QCoreApplication::processEvents();
+            for (int step = 1; step <= 4; ++step) {
+                ViewerFinger(viewerWindow, viewerTouch).move(0, at(-60 + 10 * step), viewerWindow).commit();
+                settleTouch();
+            }
+            ViewerFinger(viewerWindow, viewerTouch).move(0, at(-20), viewerWindow).press(1, at(60), viewerWindow).commit();
+            settleTouch();
+            const qreal draggedStart = nativeViewer->property("zoomFactor").toReal();
+            const qreal draggedHeld = (20.0 - nativeViewer->property("panX").toReal()) / draggedStart;
+            for (int step = 1; step <= 10; ++step) {
+                ViewerFinger(viewerWindow, viewerTouch).move(0, at(-20 - 4 * step), viewerWindow)
+                    .move(1, at(60 + 4 * step), viewerWindow).commit();
+                settleTouch();
+            }
+            const qreal draggedZoom = nativeViewer->property("zoomFactor").toReal();
+            // From 80 apart around +20 to 160 apart around the same point.
+            const qreal draggedWanted = draggedStart * 160.0 / 80.0;
+            const qreal draggedPan = nativeViewer->property("panX").toReal();
+            ViewerFinger(viewerWindow, viewerTouch).release(0, at(-60), viewerWindow)
+                .release(1, at(100), viewerWindow).commit();
+            QCoreApplication::processEvents();
+            const bool draggedFollowed = qAbs(draggedZoom - draggedWanted) < 0.01
+                && qAbs(draggedPan - (20.0 - draggedHeld * draggedZoom)) < 1.5;
+            QMetaObject::invokeMethod(nativeViewer, "setZoomAt", Q_ARG(QVariant, 1.0),
+                                      Q_ARG(QVariant, centre.x()), Q_ARG(QVariant, centre.y()));
+            {
+                QEventLoop pause;
+                QTimer::singleShot(QGuiApplication::styleHints()->mouseDoubleClickInterval() + 50, &pause, &QEventLoop::quit);
+                pause.exec();
+            }
             const auto tapAt = [&](QPoint where) {
                 ViewerFinger(viewerWindow, viewerTouch).press(0, where, viewerWindow).commit();
                 QCoreApplication::processEvents();
@@ -7023,13 +7074,16 @@ QtObject {
                     pause.exec();
                 }
             const bool tapOpenedNoMenu = !imageActionMenu->property("visible").toBool();
-            touchZoomReady = menuClosedBeforeTouch && pinchedZoom > 1.3 && heldUnderFingers && sprangBack && pinchOpenedNoMenu
+            touchZoomReady = menuClosedBeforeTouch && spreadMiss < 0.01 && closeMiss < 0.01 && draggedFollowed
+                && qAbs(pinchedZoom - 3.0) < 0.01 && heldUnderFingers && sprangBack && pinchOpenedNoMenu
                 && qAbs(afterFirstDoubleTap - 2.5) < 0.01
                 && qFuzzyCompare(afterSecondDoubleTap, 1.0)
                 && qAbs(afterThirdDoubleTap - 2.5) < 0.01 && tapOpenedNoMenu;
             if (!touchZoomReady)
                 qWarning() << "Image viewer touch zoom failed: menu closed first" << menuClosedBeforeTouch
-                           << "pinched" << pinchedZoom << "pan" << pinchedPan << "expected" << expectedPan
+                           << "pinched" << pinchedZoom << "missed the fingers by" << spreadMiss << closeMiss
+                           << "after a drag" << draggedZoom << "wanted" << draggedWanted << "pan" << draggedPan
+                           << "pan" << pinchedPan << "expected" << expectedPan << "back inside" << backInside
                            << "sprang back" << sprangBack << "menu after pinch"
                            << !pinchOpenedNoMenu << "double taps" << afterFirstDoubleTap << afterSecondDoubleTap
                            << afterThirdDoubleTap << "menu after tap" << !tapOpenedNoMenu;

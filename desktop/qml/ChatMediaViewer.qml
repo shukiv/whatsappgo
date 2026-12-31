@@ -49,6 +49,20 @@ FocusScope {
     signal messageActionRequested(string action, var message)
     signal sessionEnded()
     readonly property real minimumZoom: 1.0
+    // With debug.whatsappgo.logs set on Android, each pinch step and the
+    // frame drawn after it are logged, to tell a slow pinch from a wrong one.
+    readonly property bool pinchLogging: backend.debugLogging()
+    property real pinchLoggedAt: 0
+    Connections {
+        target: root.Window.window
+        enabled: root.pinchLogging
+        function onFrameSwapped() {
+            if (root.pinchLoggedAt <= 0)
+                return
+            console.log("pinch frame", Date.now(), "after", Date.now() - root.pinchLoggedAt, "ms")
+            root.pinchLoggedAt = 0
+        }
+    }
     readonly property real maximumZoom: 5.0
     readonly property real zoomRatio: 1.2
 
@@ -611,49 +625,103 @@ FocusScope {
             anchors.fill: parent
             // Sibling PointHandlers each take a different finger, so both
             // active is two fingers down: a pinch, never a swipe.
+            //
+            // The pinch is worked out from those two fingers, not by a
+            // PinchHandler. On a phone the PinchHandler did nothing for the
+            // first seconds of a pinch, then jumped to the maximum, and let
+            // the photo slide from under the fingers. Here the zoom is the
+            // fingers' distance over their distance when the second one
+            // landed, from the first pixel, and the photo's point that was
+            // between them stays between them.
+            id: touchSurface
             readonly property bool twoFingers: firstFinger.active && secondFinger.active
             property bool pinched: false
-            onTwoFingersChanged: if (twoFingers) pinched = true
-
-            PointHandler { id: firstFinger; acceptedDevices: PointerDevice.TouchScreen }
-            PointHandler { id: secondFinger; acceptedDevices: PointerDevice.TouchScreen }
-
-            PinchHandler {
-                id: photoPinch
-                objectName: "chatMediaViewerPinch"
-                target: null
-                acceptedDevices: PointerDevice.TouchScreen | PointerDevice.TouchPad
-                // A second finger takes over whatever the first one began.
-                grabPermissions: PointerHandler.CanTakeOverFromAnything
-                property real startZoom: 1
-                // The photo's point under the fingers when the pinch began, from
-                // the centre of the photo at its own size. It stays under them.
-                property point held
-                function follow() {
-                    // Below the fitted size the photo gives a little, then
-                    // springs back when the fingers lift.
-                    const zoom = Math.max(root.minimumZoom * 0.75, Math.min(root.maximumZoom, startZoom * activeScale))
-                    root.zoomFactor = zoom
-                    if (zoom <= root.minimumZoom) {
-                        root.panX = 0
-                        root.panY = 0
-                        return
-                    }
-                    root.panX = centroid.position.x - stage.width / 2 - held.x * zoom
-                    root.panY = centroid.position.y - stage.height / 2 - held.y * zoom
+            property real pinchStartDistance: 1
+            property real pinchStartZoom: 1
+            // Set when the second finger lands. The pinch starts once that
+            // touch has been delivered: while the handlers turn active, a
+            // finger's position can still be the one from its last touch.
+            property bool pinchPending: false
+            function startPendingPinch() {
+                if (!pinchPending || !twoFingers)
+                    return
+                pinchPending = false
+                beginPinch()
+            }
+            // The photo's point between the fingers when the pinch began, from
+            // the centre of the photo at its own size.
+            property point held
+            function fingersCentre() {
+                return Qt.point((firstFinger.point.position.x + secondFinger.point.position.x) / 2,
+                                (firstFinger.point.position.y + secondFinger.point.position.y) / 2)
+            }
+            function fingersDistance() {
+                return Math.max(1, Math.hypot(firstFinger.point.position.x - secondFinger.point.position.x,
+                                              firstFinger.point.position.y - secondFinger.point.position.y))
+            }
+            onTwoFingersChanged: {
+                if (twoFingers) {
+                    pinched = true
+                    pinchPending = true
+                    Qt.callLater(startPendingPinch)
+                    return
+                }
+                pinchPending = false
+                // Lifted: a photo pinched below its fitted size springs back,
+                // and one pushed past its edge comes back to it.
+                if (root.zoomFactor < root.minimumZoom)
+                    root.setZoomAt(root.minimumZoom, 0, 0)
+                else
                     root.clampPan()
+            }
+            function beginPinch() {
+                const centre = fingersCentre()
+                pinchStartDistance = fingersDistance()
+                pinchStartZoom = root.zoomFactor
+                held = Qt.point((centre.x - stage.width / 2 - root.panX) / pinchStartZoom,
+                                (centre.y - stage.height / 2 - root.panY) / pinchStartZoom)
+                if (root.pinchLogging)
+                    console.log("pinch start", Date.now(), "distance", pinchStartDistance.toFixed(1),
+                                "zoom", pinchStartZoom.toFixed(3), "pan", root.panX.toFixed(1), root.panY.toFixed(1),
+                                "stage", stage.width.toFixed(1), stage.height.toFixed(1))
+            }
+            function followPinch() {
+                if (!twoFingers)
+                    return
+                if (pinchPending)
+                    return
+                const fingers = fingersCentre()
+                const wanted = pinchStartZoom * fingersDistance() / pinchStartDistance
+                // Below the fitted size the photo gives a little, then springs
+                // back when the fingers lift.
+                const zoom = Math.max(root.minimumZoom * 0.75, Math.min(root.maximumZoom, wanted))
+                root.zoomFactor = zoom
+                // Not held to the photo's edges while the fingers are down:
+                // that moved it from under them.
+                root.panX = fingers.x - stage.width / 2 - held.x * zoom
+                root.panY = fingers.y - stage.height / 2 - held.y * zoom
+                if (root.pinchLogging) {
+                    root.pinchLoggedAt = Date.now()
+                    console.log("pinch", root.pinchLoggedAt,
+                                "fingers", firstFinger.point.position.x.toFixed(1), firstFinger.point.position.y.toFixed(1),
+                                secondFinger.point.position.x.toFixed(1), secondFinger.point.position.y.toFixed(1),
+                                "scale wanted", wanted.toFixed(3), "applied", zoom.toFixed(3),
+                                "photo point under centre",
+                                ((fingers.x - stage.width / 2 - root.panX) / zoom).toFixed(1),
+                                ((fingers.y - stage.height / 2 - root.panY) / zoom).toFixed(1),
+                                "held", held.x.toFixed(1), held.y.toFixed(1))
                 }
-                onActiveChanged: {
-                    if (active) {
-                        startZoom = root.zoomFactor
-                        held = Qt.point((centroid.position.x - stage.width / 2 - root.panX) / startZoom,
-                                        (centroid.position.y - stage.height / 2 - root.panY) / startZoom)
-                    } else if (root.zoomFactor < root.minimumZoom) {
-                        root.setZoomAt(root.minimumZoom, 0, 0)
-                    }
-                }
-                onActiveScaleChanged: if (active) follow()
-                onCentroidChanged: if (active) follow()
+            }
+
+            PointHandler {
+                id: firstFinger
+                acceptedDevices: PointerDevice.TouchScreen
+                onPointChanged: touchSurface.followPinch()
+            }
+            PointHandler {
+                id: secondFinger
+                acceptedDevices: PointerDevice.TouchScreen
+                onPointChanged: touchSurface.followPinch()
             }
 
             DragHandler {
@@ -661,12 +729,12 @@ FocusScope {
                 target: null
                 acceptedDevices: PointerDevice.TouchScreen
                 maximumPointCount: 1
-                property point startPan
                 property vector2d travel
+                property vector2d applied
                 onActiveChanged: {
                     if (active) {
-                        startPan = Qt.point(root.panX, root.panY)
                         travel = Qt.vector2d(0, 0)
+                        applied = Qt.vector2d(0, 0)
                         parent.pinched = parent.twoFingers
                         return
                     }
@@ -685,10 +753,15 @@ FocusScope {
                     if (!active)
                         return
                     travel = activeTranslation
-                    if (root.zoomFactor <= root.minimumZoom)
+                    // By steps, and not while a pinch moves the photo: a
+                    // finger that began as a drag fought the pinch, and the
+                    // one left after a pinch carries on from where it is.
+                    const step = activeTranslation.minus(applied)
+                    applied = activeTranslation
+                    if (parent.twoFingers || root.zoomFactor <= root.minimumZoom)
                         return
-                    root.panX = startPan.x + activeTranslation.x
-                    root.panY = startPan.y + activeTranslation.y
+                    root.panX += step.x
+                    root.panY += step.y
                     root.clampPan()
                 }
             }

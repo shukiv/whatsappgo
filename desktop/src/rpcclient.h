@@ -413,6 +413,7 @@ public:
     // Android's own recorder, which writes the Ogg Opus WhatsApp's apps
     // require; Qt's writes Ogg FLAC there. False where it is not available.
     Q_INVOKABLE bool nativeVoiceAvailable() const;
+    Q_INVOKABLE bool debugLogging() const;
     Q_INVOKABLE bool startNativeVoice(const QString &path);
     Q_INVOKABLE bool stopNativeVoice();
     Q_INVOKABLE bool pauseNativeVoice();

@@ -54,6 +54,9 @@ int WhatsAppGoStopDaemon(char *profile, int timeoutMillis);
 #include <QUuid>
 
 #include <utility>
+#ifdef Q_OS_ANDROID
+#include <sys/system_properties.h>
+#endif
 #include <memory>
 
 namespace {
@@ -4825,6 +4828,19 @@ QString RpcClient::pickedFile(const QString &url)
         return {};
     }
     return QUrl::fromLocalFile(copy.fileName()).toString();
+}
+
+// debugLogging is on with `adb shell setprop debug.whatsappgo.logs 1` on
+// Android, or WHATSAPPGO_DEBUG_LOGS=1 elsewhere. The window then logs what
+// cannot be watched from outside, such as each step of a pinch.
+bool RpcClient::debugLogging() const
+{
+#ifdef Q_OS_ANDROID
+    char value[PROP_VALUE_MAX] = {0};
+    return __system_property_get("debug.whatsappgo.logs", value) > 0 && value[0] == '1';
+#else
+    return qEnvironmentVariable("WHATSAPPGO_DEBUG_LOGS") == QLatin1String("1");
+#endif
 }
 
 bool RpcClient::nativeVoiceAvailable() const
