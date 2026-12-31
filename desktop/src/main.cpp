@@ -2356,7 +2356,7 @@ ApplicationWindow {
                 const QString phoneCode = rich(QStringLiteral("`mono`"));
                 theme->setProperty("androidPalette", codePalette);
                 theme->setProperty("preferredMode", codeMode);
-                const bool codeLook = webCode.contains(QStringLiteral("background-color:#080b141a;color:#b30b141a;font-size:13px;\">mono</code>"))
+                const bool codeLook = webCode.contains(QStringLiteral("background-color:#0a0b141a;color:#a60b141a;font-size:13px;\">mono</code>"))
                     && phoneCode.contains(QStringLiteral("background-color:#eceff1;\">mono</code>"));
                 const QString block = rich(QStringLiteral("before\n```\nline *one*\n_two_\n```\nafter *x*"));
                 const bool blockKept = block.contains(QStringLiteral("line *one*<br>_two_</code>"))

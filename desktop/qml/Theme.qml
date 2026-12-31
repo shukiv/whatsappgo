@@ -415,12 +415,13 @@ QtObject {
     })
     // WhatsApp Web draws `code` at about 85% of the 15 px body, and in the
     // light theme muted on a faint box (measured #566153 on #d6f3cf in a
-    // sent bubble). Translucent colours give that on either bubble colour.
+    // sent bubble, #626262 on #f6f5f4 in a received one). Translucent colours
+    // give both.
     // The phone keeps the app's box at the body's size.
     readonly property string inlineCodeStyle: androidPalette
         ? "background-color:" + (dark ? "#2a3237" : "#eceff1") + ";"
         : dark ? "background-color:#2a3237;font-size:13px;"
-        : "background-color:#080b141a;color:#b30b141a;font-size:13px;"
+        : "background-color:#0a0b141a;color:#a60b141a;font-size:13px;"
     // A ``` block is monospace on the bubble itself, without the inline box.
     readonly property var blockTags: ["<code style=\"" + monoFamilies + "\">", "</code>"]
     // Qt's <code> asks only for Courier New and courier, which Android does
