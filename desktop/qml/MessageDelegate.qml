@@ -707,7 +707,7 @@ Item {
                     : qsTr("%1 unread messages").arg(root.unreadCount)
                 font.pixelSize: 12
                 font.weight: Font.DemiBold
-                color: Theme.text
+                color: Theme.unreadSeparatorText
                 elide: Text.ElideRight
                 Accessible.role: Accessible.StaticText
                 Accessible.name: text

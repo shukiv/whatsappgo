@@ -2230,7 +2230,8 @@ ApplicationWindow {
                     QStringList found;
                     for (const char *name : {"chatBackground", "surface", "incomingBubble", "composer", "outgoingBubble", "primary",
                                              "daySeparator", "textMuted", "replyBackgroundIncoming", "replyBackgroundOutgoing",
-                                             "replyTextOutgoing", "replyOwnName", "replyOtherName", "replyOtherBar"})
+                                             "replyTextOutgoing", "replyOwnName", "replyOtherName", "replyOtherBar",
+                                             "unreadSeparator", "unreadSeparatorText"})
                         found << theme->property(name).value<QColor>().name();
                     return found.join(QLatin1Char(' '));
                 };
@@ -2246,9 +2247,9 @@ ApplicationWindow {
                 const QString webLight = colours();
                 theme->setProperty("preferredMode", previousMode);
                 if (androidDark != QStringLiteral("#0a1014 #0a1014 #20272b #20272b #144d37 #21c063 "
-                                                  "#12181c #8d9599 #1d2429 #134333 #a1b4ad #a6e5c0 #dbd3ff #a791ff")
+                                                  "#12181c #8d9599 #1d2429 #134333 #a1b4ad #a6e5c0 #dbd3ff #a791ff #12181c #f7f8fa")
                         || webDark != QStringLiteral("#0b141a #111b21 #202c33 #202c33 #005c4b #00a884 "
-                                                     "#202c33 #8696a0 #111b21 #111b21 #8696a0 #00a884 #00a884 #00a884")
+                                                     "#202c33 #8696a0 #111b21 #111b21 #8696a0 #00a884 #00a884 #00a884 #202c33 #e9edef")
                         || androidLight != webLight) {
                     qWarning() << "palettes: Android dark" << androidDark << "Web dark" << webDark
                                << "Android light" << androidLight << "Web light" << webLight;
