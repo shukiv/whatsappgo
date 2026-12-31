@@ -145,6 +145,11 @@ type Message struct {
 	ChatJID         string    `json:"chat_jid"`
 	SenderJID       string    `json:"sender_jid,omitempty"`
 	SenderName      string    `json:"sender_name,omitempty"`
+	// In a group, the name this phone saved the sender under, or for someone
+	// it has not saved, their number as WhatsApp writes it. SenderName stays
+	// the name they gave themselves. See gateway.SenderNamer.
+	SenderContact string `json:"sender_contact,omitempty"`
+	SenderPhone   string `json:"sender_phone,omitempty"`
 	Timestamp       int64     `json:"timestamp"`
 	Kind            string    `json:"kind"`
 	Body            string    `json:"body,omitempty"`

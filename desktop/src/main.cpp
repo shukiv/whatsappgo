@@ -4930,6 +4930,33 @@ QtObject {
         if (harness->property("openedChatJid").toString() != QStringLiteral("123456789012345@lid")
                 || harness->property("openedChatName").toString() != QStringLiteral("Daniel Shtrasman"))
             return WHATSAPPGO_TEST_FAILURE();
+        // The name the phone saved them under wins over their own; someone
+        // not saved reads, on a phone, "~ name" with the number after it.
+        {
+            const QVariantMap original = groupDelegate->property("modelData").toMap();
+            auto *phoneLabel = groupDelegate->findChild<QQuickItem *>(QStringLiteral("senderPhoneLabel"));
+            const auto shows = [&](const QVariantMap &extra, bool phone) {
+                QVariantMap data = original;
+                data.insert(extra);
+                groupDelegate->setProperty("touchFirst", phone);
+                groupDelegate->setProperty("modelData", data);
+                QCoreApplication::processEvents();
+                return std::make_pair(senderName->property("text").toString(),
+                                      phoneLabel && phoneLabel->isVisible() ? phoneLabel->property("text").toString() : QString());
+            };
+            const auto saved = shows({{QStringLiteral("sender_contact"), QStringLiteral("Dani from work")},
+                                      {QStringLiteral("sender_phone"), QStringLiteral("+57 300 1234567")}}, true);
+            const auto unsavedPhone = shows({{QStringLiteral("sender_phone"), QStringLiteral("+57 300 1234567")}}, true);
+            const auto unsavedDesktop = shows({{QStringLiteral("sender_phone"), QStringLiteral("+57 300 1234567")}}, false);
+            groupDelegate->setProperty("modelData", original);
+            QCoreApplication::processEvents();
+            if (saved != std::make_pair(QStringLiteral("Dani from work"), QString())
+                    || unsavedPhone != std::make_pair(QStringLiteral("~\u00a0Daniel Shtrasman"), QStringLiteral("+57 300 1234567"))
+                    || unsavedDesktop != std::make_pair(QStringLiteral("Daniel Shtrasman"), QString())) {
+                qWarning() << "group sender names: saved" << saved << "unsaved on a phone" << unsavedPhone << "on a desktop" << unsavedDesktop;
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+        }
 
         // One-to-one bubbles carry no name at all, so there is nothing to
         // click and nothing to open: the conversation is already this person.

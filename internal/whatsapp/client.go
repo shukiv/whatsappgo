@@ -213,6 +213,12 @@ func (c *Client) Subscribe(fn func(gateway.Event)) func() {
 	return func() { once.Do(func() { c.mu.Lock(); delete(c.subs, id); c.mu.Unlock() }) }
 }
 func (c *Client) emit(evt gateway.Event) {
+	// A live group message names its sender as a listed one does.
+	if m, ok := evt.Data.(model.Message); ok && evt.Name == "message.upsert" {
+		named := []model.Message{m}
+		c.NameGroupSenders(context.Background(), named)
+		evt.Data = named[0]
+	}
 	c.mu.RLock()
 	fns := make([]func(gateway.Event), 0, len(c.subs))
 	for _, fn := range c.subs {

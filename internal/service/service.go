@@ -1004,6 +1004,9 @@ func (s *Service) handle(ctx context.Context, method string, raw json.RawMessage
 		for i := range page.Messages {
 			page.Messages[i] = s.resolveMessageMentions(ctx, page.Messages[i])
 		}
+		if namer, ok := s.gateway.(gateway.SenderNamer); ok {
+			namer.NameGroupSenders(ctx, page.Messages)
+		}
 		return page, nil
 	case "messages.search":
 		var p searchParams

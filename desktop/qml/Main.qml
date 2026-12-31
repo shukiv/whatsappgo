@@ -689,7 +689,7 @@ ApplicationWindow {
         const jid = String(found.sender_jid || backend.selectedChat.jid || "")
         // The saved contact name, as the chat's title shows it; the name a
         // person gave themselves only where nothing better is known.
-        const name = (backend.selectedChat.is_group ? "" : backend.selectedChat.title) || found.sender_name
+        const name = (backend.selectedChat.is_group ? "" : backend.selectedChat.title) || found.sender_contact || found.sender_name
         return { name: String(name || jid.split("@")[0]), color: Theme.senderColor(jid) }
     }
 

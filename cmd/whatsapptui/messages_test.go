@@ -304,3 +304,17 @@ func TestMovingTheCursorThroughTheListAsksForNothing(t *testing.T) {
 		t.Fatalf("moving the cursor asked the daemon for %v", asked)
 	}
 }
+
+// A group sender goes by the name the phone saved them under, as on the
+// desktop, and by their own name only when there is none.
+func TestGroupSenderGoesByTheSavedName(t *testing.T) {
+	a := &app{}
+	saved := model.Message{SenderJID: "100000000000098@lid", SenderName: "Bob", SenderContact: "Roberto Díaz"}
+	unsaved := model.Message{SenderJID: "100000000000099@lid", SenderName: "NIGHTOWL"}
+	if got := a.who(saved, true); got != "Roberto Díaz" {
+		t.Fatalf("saved sender reads %q", got)
+	}
+	if got := a.who(unsaved, true); got != "NIGHTOWL" {
+		t.Fatalf("unsaved sender reads %q", got)
+	}
+}

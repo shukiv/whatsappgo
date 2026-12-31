@@ -61,7 +61,7 @@ Item {
         const jid = String(root.modelData.sender_jid || "")
         if (jid === "")
             return false
-        root.mentionRequested(jid, String(root.modelData.sender_name || ""))
+        root.mentionRequested(jid, String(root.modelData.sender_contact || root.modelData.sender_name || ""))
         return true
     }
 
@@ -890,7 +890,18 @@ Item {
                 visible: !root.modelData.from_me && text.length > 0
                     && String(root.modelData.chat_jid || "").endsWith("@g.us")
                 width: root.contentWidth
-                text: root.modelData.sender_name || senderNumber
+                // The name this phone saved them under, as the chat list and
+                // the members use. Someone it has not saved is, on a phone,
+                // "~" and their own name with their number after it, as
+                // WhatsApp's app writes them.
+                readonly property string savedName: String(root.modelData.sender_contact || "")
+                readonly property string ownName: String(root.modelData.sender_name || "")
+                readonly property string otherNumber: root.touchFirst && savedName === "" && ownName !== ""
+                    ? String(root.modelData.sender_phone || "") : ""
+                readonly property bool rightAligned: effectiveHorizontalAlignment === Text.AlignRight
+                text: savedName || (root.touchFirst && ownName !== "" ? "~\u00a0" + ownName : ownName) || senderNumber
+                leftPadding: senderPhoneLabel.visible && rightAligned ? senderPhoneLabel.implicitWidth + 6 : 0
+                rightPadding: senderPhoneLabel.visible && !rightAligned ? senderPhoneLabel.implicitWidth + 6 : 0
                 // Each writer in their own colour, as WhatsApp does (#48).
                 color: Theme.senderColor(root.modelData.sender_jid)
                 font.pixelSize: 12
@@ -911,6 +922,18 @@ Item {
                         && String(root.modelData.sender_jid || "") !== ""
                     cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
                     onClicked: root.openSenderChat()
+                }
+
+                Label {
+                    id: senderPhoneLabel
+                    objectName: "senderPhoneLabel"
+                    visible: senderLabel.otherNumber !== ""
+                    text: senderLabel.otherNumber
+                    color: Theme.textMuted
+                    font.pixelSize: 12
+                    x: senderLabel.rightAligned ? 0
+                        : senderLabel.leftPadding + Math.min(senderLabel.contentWidth, senderLabel.width - senderLabel.rightPadding) + 6
+                    anchors.baseline: parent.baseline
                 }
             }
 

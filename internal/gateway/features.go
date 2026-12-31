@@ -20,3 +20,10 @@ type InteractiveFeatures interface {
 type ChatNamer interface {
 	NameUnsavedChats(context.Context, []model.Chat)
 }
+
+// SenderNamer names the people writing in a group the way WhatsApp does:
+// by the name this phone saved them under, else by their own name and their
+// number. See model.Message.SenderContact.
+type SenderNamer interface {
+	NameGroupSenders(context.Context, []model.Message)
+}

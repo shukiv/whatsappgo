@@ -397,7 +397,7 @@ func (a *app) quotedParts(id string) (who, said string) {
 	message := a.messages[at]
 	who = "You"
 	if !message.FromMe {
-		if who = safeLine(message.SenderName); who == "" {
+		if who = safeLine(pick(message.SenderContact != "", message.SenderContact, message.SenderName)); who == "" {
 			who = safeLine(shortJID(message.SenderJID))
 		}
 	}

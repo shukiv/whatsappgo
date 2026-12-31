@@ -50,6 +50,39 @@ func TestMessagesListConvertsWebPStickersForQt(t *testing.T) {
 	}
 }
 
+// senderNamingGateway names every group sender, to show the list asks it.
+type senderNamingGateway struct{ fakeGateway }
+
+func (g *senderNamingGateway) NameGroupSenders(_ context.Context, messages []model.Message) {
+	for i := range messages {
+		messages[i].SenderContact = "Saved " + messages[i].SenderName
+	}
+}
+
+func TestMessagesListNamesGroupSendersAsTheAddressBookDoes(t *testing.T) {
+	st, err := store.Open("file:" + t.Name() + "?mode=memory&cache=shared")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	const group = "120363000000000001@g.us"
+	if err := st.UpsertMessage(ctx, model.Message{ID: "g1", ChatJID: group, SenderJID: "100000000000098@lid", SenderName: "Bob",
+		Timestamp: 1, Kind: "text", Body: "hola", Status: "received"}, "Group", false); err != nil {
+		t.Fatal(err)
+	}
+	svc := New(st, &senderNamingGateway{}, events.New())
+	defer svc.Close()
+	result, err := svc.Handle(ctx, "messages.list", json.RawMessage(`{"chat_jid":"`+group+`","limit":10}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := result.(model.MessagePage)
+	if len(page.Messages) != 1 || page.Messages[0].SenderContact != "Saved Bob" {
+		t.Fatalf("the list did not name the sender: %#v", page.Messages)
+	}
+}
+
 func TestStatusesListGroupsActiveUpdatesBySender(t *testing.T) {
 	st, err := store.Open("file:" + t.Name() + "?mode=memory&cache=shared")
 	if err != nil {

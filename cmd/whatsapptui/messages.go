@@ -713,7 +713,8 @@ func (a *app) who(message model.Message, group bool) string {
 	if message.FromMe {
 		return "You"
 	}
-	for _, candidate := range []string{message.SenderName, pick(group, "", a.open.Title), shortJID(message.SenderJID)} {
+	// The name the phone saved them under first, as the desktop names them.
+	for _, candidate := range []string{message.SenderContact, message.SenderName, pick(group, "", a.open.Title), shortJID(message.SenderJID)} {
 		if name := safeLine(candidate); name != "" {
 			return name
 		}

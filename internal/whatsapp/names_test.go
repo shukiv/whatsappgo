@@ -140,3 +140,72 @@ func TestAChatUnderItsLIDIsTitledByTheLinkedNumber(t *testing.T) {
 		t.Fatalf("searching the number found %+v", found)
 	}
 }
+
+// In a group, someone this phone saved is named by the saved name, even when
+// the phone saved their number and the group knows them by LID; anyone else
+// by their own name and their number. Own messages and direct chats are left
+// as they are.
+func TestGroupSendersAreNamedAsWhatsAppDoes(t *testing.T) {
+	st, err := localstore.OpenMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	ctx := context.Background()
+	savedLID := types.NewJID("100000000000098", types.HiddenUserServer)
+	savedPN := types.NewJID("573004445566", types.DefaultUserServer)
+	strangerLID := types.NewJID("100000000000099", types.HiddenUserServer)
+	strangerPN := types.NewJID("573001234567", types.DefaultUserServer)
+	c := &Client{store: st, subs: make(map[uint64]func(gateway.Event))}
+	c.lookupIdentity = func(_ context.Context, jid types.JID) types.JID {
+		switch jid {
+		case savedLID:
+			return savedPN
+		case strangerLID:
+			return strangerPN
+		}
+		return types.JID{}
+	}
+	c.lookupContact = func(_ context.Context, jid types.JID) types.ContactInfo {
+		switch jid {
+		case savedLID:
+			return types.ContactInfo{Found: true, PushName: "Bob"}
+		case savedPN:
+			return types.ContactInfo{Found: true, FullName: "Roberto Díaz"}
+		case strangerLID:
+			return types.ContactInfo{Found: true, PushName: "NIGHTOWL"}
+		}
+		return types.ContactInfo{}
+	}
+	var _ gateway.SenderNamer = c
+	const group = "120363000000000001@g.us"
+	messages := []model.Message{
+		{ID: "1", ChatJID: group, SenderJID: savedLID.String(), SenderName: "Bob"},
+		{ID: "2", ChatJID: group, SenderJID: strangerLID.String(), SenderName: "NIGHTOWL"},
+		{ID: "3", ChatJID: group, SenderJID: savedLID.String(), FromMe: true},
+		{ID: "4", ChatJID: savedPN.String(), SenderJID: savedPN.String(), SenderName: "Bob"},
+	}
+	c.NameGroupSenders(ctx, messages)
+	if got := messages[0]; got.SenderContact != "Roberto Díaz" || got.SenderPhone != "" || got.SenderName != "Bob" {
+		t.Fatalf("the saved member: %+v", got)
+	}
+	if got := messages[1]; got.SenderContact != "" || got.SenderPhone != "+57 300 1234567" || got.SenderName != "NIGHTOWL" {
+		t.Fatalf("the unsaved member: %+v", got)
+	}
+	for _, got := range messages[2:] {
+		if got.SenderContact != "" || got.SenderPhone != "" {
+			t.Fatalf("named outside a group or for oneself: %+v", got)
+		}
+	}
+	// A message that arrives while the chat is open is named the same way.
+	var live model.Message
+	c.subs[1] = func(evt gateway.Event) {
+		if m, ok := evt.Data.(model.Message); ok {
+			live = m
+		}
+	}
+	c.emit(gateway.Event{Name: "message.upsert", Data: model.Message{ID: "5", ChatJID: group, SenderJID: savedLID.String()}})
+	if live.SenderContact != "Roberto Díaz" {
+		t.Fatalf("a live group message: %+v", live)
+	}
+}

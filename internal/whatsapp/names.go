@@ -42,6 +42,53 @@ func (c *Client) NameUnsavedChats(ctx context.Context, chats []model.Chat) {
 	}
 }
 
+// NameGroupSenders fills in SenderContact, or SenderPhone for someone this
+// phone has not saved, on group messages from other people.
+func (c *Client) NameGroupSenders(ctx context.Context, messages []model.Message) {
+	if c.store == nil {
+		return
+	}
+	type label struct{ contact, phone string }
+	known := make(map[string]label)
+	for i := range messages {
+		m := &messages[i]
+		if m.FromMe || m.SenderJID == "" || !strings.HasSuffix(m.ChatJID, "@"+types.GroupServer) {
+			continue
+		}
+		found, ok := known[m.SenderJID]
+		if !ok {
+			found = c.groupSenderLabel(ctx, m.SenderJID)
+			known[m.SenderJID] = found
+		}
+		m.SenderContact, m.SenderPhone = found.contact, found.phone
+	}
+}
+
+func (c *Client) groupSenderLabel(ctx context.Context, sender string) (result struct{ contact, phone string }) {
+	jid, err := types.ParseJID(sender)
+	if err != nil || (jid.Server != types.DefaultUserServer && jid.Server != types.HiddenUserServer) {
+		return result
+	}
+	jid = jid.ToNonAD()
+	phone := c.store.ChatPhone(ctx, jid.String())
+	if phone == "" && jid.Server == types.HiddenUserServer {
+		phone = c.mappedIdentity(ctx, jid).User
+	}
+	// As for a direct chat, the saved name may sit on either address.
+	contacts := []types.ContactInfo{c.contactInfo(ctx, jid)}
+	if phone != "" && jid.Server == types.HiddenUserServer {
+		contacts = append(contacts, c.contactInfo(ctx, types.NewJID(phone, types.DefaultUserServer)))
+	}
+	for _, info := range contacts {
+		if name := strings.TrimSpace(firstNonEmpty(info.FullName, info.FirstName, info.BusinessName)); name != "" {
+			result.contact = name
+			return result
+		}
+	}
+	result.phone = displayPhone(phone)
+	return result
+}
+
 // contactInfo is the address book's entry for jid, or nothing.
 func (c *Client) contactInfo(ctx context.Context, jid types.JID) types.ContactInfo {
 	if c.lookupContact != nil {
