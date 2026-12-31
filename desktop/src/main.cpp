@@ -7425,6 +7425,25 @@ QtObject {
                         QStringLiteral("the phone's scroll-down button: small with two chevrons %1, back at the newest %2, keyboard kept shut %3")
                             .arg(shown).arg(messageList->property("followTail").toBool()).arg(!composer->hasActiveFocus()));
             }
+            // A deleted message, selected on a phone, offers Delete and the
+            // menu alone: no Star or Forward, as in WhatsApp's app.
+            {
+                const QVariant gone = QVariantMap{
+                    {QStringLiteral("id"), QStringLiteral("scroll-gone")}, {QStringLiteral("kind"), QStringLiteral("text")},
+                    {QStringLiteral("from_me"), true}, {QStringLiteral("revoked"), true}};
+                const bool began = QMetaObject::invokeMethod(mainRoot, "beginTouchSelection", Q_ARG(QVariant, gone));
+                pump(100);
+                const auto on = [&](const char *name) {
+                    auto *button = item(name);
+                    return button && button->isVisible() ? QStringLiteral("1") : QStringLiteral("0");
+                };
+                const QString bar = on("messageSelectionStarButton") + on("messageSelectionForwardButton")
+                    + on("messageSelectionPhoneDeleteButton") + on("messageSelectionMenuButton");
+                QMetaObject::invokeMethod(mainRoot, "endMessageSelection");
+                pump(100);
+                require(began && bar == QStringLiteral("0011"),
+                        QStringLiteral("a deleted message's bar (star, forward, delete, menu): %1").arg(bar));
+            }
             // The sheet about a group's writer: someone not saved is titled by
             // their number with "~" and their own name under it, and may be
             // saved; someone saved by that name alone.

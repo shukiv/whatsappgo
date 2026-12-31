@@ -2357,7 +2357,9 @@ ApplicationWindow {
                             objectName: "messageSelectionStarButton"
                             Layout.preferredWidth: 40
                             Layout.preferredHeight: 40
+                            // A phone leaves out what a deleted message cannot do.
                             visible: !(parent.parent.phone && window.messageActionAllowed(parent.parent.sole, "edit"))
+                                && (!parent.parent.phone || window.selectionStarrable)
                             enabled: window.selectionStarrable
                             iconSource: Qt.resolvedUrl(window.selectionAllStarred ? "icons/star-filled.svg" : "icons/star.svg")
                             iconSize: 20
@@ -2386,6 +2388,7 @@ ApplicationWindow {
                             objectName: "messageSelectionForwardButton"
                             Layout.preferredWidth: 40
                             Layout.preferredHeight: 40
+                            visible: !parent.parent.phone || window.selectionForwardable
                             enabled: window.selectionForwardable
                             iconSource: Qt.resolvedUrl("icons/forward.svg")
                             iconSize: 20
