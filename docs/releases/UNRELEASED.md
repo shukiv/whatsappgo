@@ -6,6 +6,8 @@ use them; a rebuild does not replace an already running process.
 
 ## Fixed
 
+- A message deleted for everyone starts with WhatsApp's no-entry mark, as in
+  its apps.
 - A message deleted for everyone updates the chat list at once, and the list
   reads "You deleted this message" or "This message was deleted" as the
   conversation does. It kept the deleted text until the chat was opened, and

@@ -4055,9 +4055,17 @@ QtObject {
                 if (label->property("text").toString() == QStringLiteral("Unsupported message") && label->isVisible())
                     unsupportedShown = true;
             }
-            if (!readerWords || !senderWords || unsupportedShown) {
+            // WhatsApp's no-entry mark sits before the words, not over them.
+            auto *icon = deletedDelegate->findChild<QQuickItem *>(QStringLiteral("deletedMessageIcon"));
+            auto *deletedEditor = deletedBody ? deletedBody->findChild<QQuickItem *>(QStringLiteral("messageBody")) : nullptr;
+            const bool marked = icon && icon->isVisible() && deletedEditor
+                && deletedEditor->property("leftPadding").toReal() >= icon->x() + icon->width();
+            auto *plainIcon = plainDelegate->findChild<QQuickItem *>(QStringLiteral("deletedMessageIcon"));
+            const bool plainUnmarked = !plainIcon || !plainIcon->isVisible();
+            if (!readerWords || !senderWords || unsupportedShown || !marked || !plainUnmarked) {
                 qWarning() << "a deleted message: reader's words" << readerWords << "sender's words" << senderWords
-                           << "shown as unsupported" << unsupportedShown << deletedText();
+                           << "shown as unsupported" << unsupportedShown << "marked" << marked
+                           << "an ordinary message unmarked" << plainUnmarked << deletedText();
                 return WHATSAPPGO_TEST_FAILURE();
             }
         }

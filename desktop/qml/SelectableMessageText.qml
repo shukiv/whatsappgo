@@ -15,6 +15,8 @@ Item {
     property int focusedMentionIndex: 0
     readonly property string displayText: Theme.mentionDisplayText(plainText, mentions)
     property real maximumWidth: 420
+    // Room before the text, for an icon the message puts there.
+    property real leadingInset: 0
     property color color: Theme.text
     property font font: Qt.font({ pixelSize: 14 })
     readonly property alias selectedText: editor.selectedText
@@ -24,9 +26,9 @@ Item {
     // given: the width depends on this answer, so reading the editor's line
     // count here would make the two chase each other.
     readonly property bool wrapped: displayText.indexOf("\n") >= 0
-        || Math.ceil(naturalMeasure.implicitWidth) + 2 > maximumWidth
+        || Math.ceil(naturalMeasure.implicitWidth) + leadingInset + 2 > maximumWidth
 
-    implicitWidth: Math.min(maximumWidth, Math.max(24, Math.ceil(naturalMeasure.implicitWidth) + 2))
+    implicitWidth: Math.min(maximumWidth, Math.max(24, Math.ceil(naturalMeasure.implicitWidth) + leadingInset + 2))
     implicitHeight: Math.ceil(editor.contentHeight)
     activeFocusOnTab: navigableMentions.length > 0
     Accessible.role: navigableMentions.length ? Accessible.Link : Accessible.StaticText
@@ -159,6 +161,7 @@ Item {
         objectName: "messageBody"
         property string activeLink: ""
         anchors.fill: parent
+        leftPadding: root.leadingInset
         // A message that is only a number reads left to right whatever the
         // keyboard's direction; see Theme.numberOnly. The block's own
         // direction puts no invisible marks into a copy.

@@ -1737,6 +1737,18 @@ Item {
                 color: root.modelData.revoked ? Theme.textMuted : Theme.text
                 font.pixelSize: root.emojiOnlyBody ? root.emojiBodyFontSize : root.bodyFontSize
                 font.italic: Boolean(root.modelData.revoked)
+                // A deleted message starts with WhatsApp's no-entry mark.
+                leadingInset: root.modelData.revoked ? 20 : 0
+                TintedIcon {
+                    objectName: "deletedMessageIcon"
+                    visible: Boolean(root.modelData.revoked)
+                    x: 0
+                    y: Math.max(0, (Math.min(parent.height, root.bodyFontSize * 1.4) - height) / 2)
+                    width: 15
+                    height: 15
+                    source: Qt.resolvedUrl("icons/block.svg")
+                    tint: Theme.textMuted
+                }
             }
 
             Label {
