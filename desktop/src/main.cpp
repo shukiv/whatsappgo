@@ -72,7 +72,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <functional>
-#include <tuple>
 #include <vector>
 
 #ifdef Q_OS_UNIX
@@ -1358,12 +1357,17 @@ int main(int argc, char *argv[])
                         // Two polls: anyone may pick several in the first, one
                         // in the second, which is this account's own.
                         if (params.value(QStringLiteral("chat_jid")).toString() == QStringLiteral("15550000005@s.whatsapp.net"))
-                            for (const auto &[id, fromMe, question] : {std::tuple{"poll-1", false, "Lunch?"}, std::tuple{"poll-2", true, "Coming?"}})
-                                messages.append(QJsonObject{{QStringLiteral("id"), QString::fromLatin1(id)}, {QStringLiteral("chat_jid"), QStringLiteral("15550000005@s.whatsapp.net")},
+                            // MSVC cannot take structured bindings into the
+                            // lambdas QStringLiteral expands to, so no tuple.
+                            for (int poll = 0; poll < 2; ++poll) {
+                                const bool fromMe = poll == 1;
+                                messages.append(QJsonObject{{QStringLiteral("id"), fromMe ? QStringLiteral("poll-2") : QStringLiteral("poll-1")},
+                                                            {QStringLiteral("chat_jid"), QStringLiteral("15550000005@s.whatsapp.net")},
                                                             {QStringLiteral("sender_jid"), fromMe ? QString() : QStringLiteral("15550000005@s.whatsapp.net")},
                                                             {QStringLiteral("from_me"), fromMe}, {QStringLiteral("kind"), QStringLiteral("poll")},
-                                                            {QStringLiteral("body"), QString::fromLatin1(question)}, {QStringLiteral("timestamp"), 1790000000000LL},
+                                                            {QStringLiteral("body"), fromMe ? QStringLiteral("Coming?") : QStringLiteral("Lunch?")}, {QStringLiteral("timestamp"), 1790000000000LL},
                                                             {QStringLiteral("status"), fromMe ? QStringLiteral("read") : QStringLiteral("received")}});
+                            }
                         // A chat nobody has asked the phone about yet.
                         if (params.value(QStringLiteral("chat_jid")).toString() == QStringLiteral("15550000004@s.whatsapp.net"))
                             messages.append(QJsonObject{{QStringLiteral("id"), QStringLiteral("fresh-1")}, {QStringLiteral("chat_jid"), QStringLiteral("15550000004@s.whatsapp.net")},
