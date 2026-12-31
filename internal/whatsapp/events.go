@@ -736,6 +736,44 @@ func (c *Client) mappedIdentity(ctx context.Context, jid types.JID) types.JID {
 	return other
 }
 
+// editFromItsAuthor reports whether an edit comes from whoever wrote the
+// message it corrects. WhatsApp's apps ignore any other edit; taking it let
+// anyone in a group put words into another member's message.
+func (c *Client) editFromItsAuthor(ctx context.Context, info types.MessageInfo, previous model.Message) bool {
+	if previous.FromMe || info.IsFromMe {
+		return previous.FromMe == info.IsFromMe
+	}
+	// Outside a group only the other person writes to this account, and a
+	// channel's posts are edited in the channel's own name.
+	// shortcut: a group row that never recorded its writer is not checked; such rows predate sender_jid.
+	if info.Chat.Server != types.GroupServer || previous.SenderJID == "" {
+		return true
+	}
+	wrote, err := types.ParseJID(previous.SenderJID)
+	if err != nil {
+		return false
+	}
+	wrote = wrote.ToNonAD()
+	// The message may be filed under the writer's other address.
+	var other types.JID
+	if c.wa != nil && c.wa.Store != nil && c.wa.Store.LIDs != nil {
+		if wrote.Server == types.HiddenUserServer {
+			other, _ = c.wa.Store.LIDs.GetPNForLID(ctx, wrote)
+		} else {
+			other, _ = c.wa.Store.LIDs.GetLIDForPN(ctx, wrote)
+		}
+	}
+	for _, sender := range []types.JID{info.Sender, info.SenderAlt} {
+		if sender.IsEmpty() {
+			continue
+		}
+		if sender = sender.ToNonAD(); sender == wrote || (!other.IsEmpty() && sender == other.ToNonAD()) {
+			return true
+		}
+	}
+	return false
+}
+
 // messageAltAddress picks the other address of the person at the far end: for
 // a message this account sent that is the recipient's, otherwise the sender's.
 func messageAltAddress(evt *waEvents.Message) types.JID {
@@ -909,6 +947,16 @@ func (c *Client) handleMessage(evt *waEvents.Message) {
 	// until the conversation was opened again from the list.
 	msg.ChatJID = c.store.CanonicalChatJID(context.Background(), msg.ChatJID)
 	previous, previousErr := c.store.GetMessage(context.Background(), msg.ChatJID, msg.ID)
+	if messageIsEdit(evt) {
+		// Only the writer may edit a message. In a group an edit for a
+		// message not stored here cannot be checked, so it is not taken.
+		if previousErr != nil && evt.Info.Chat.Server == types.GroupServer {
+			return
+		}
+		if previousErr == nil && !c.editFromItsAuthor(context.Background(), evt.Info, previous) {
+			return
+		}
+	}
 	if messageIsEdit(evt) && previousErr == nil && previous.Body != "" && previous.Body != msg.Body {
 		// Keep the version being replaced before the upsert overwrites it, so
 		// the reader can still see what the message said before.
@@ -1197,6 +1245,9 @@ func (c *Client) handleHistorySync(evt *waEvents.HistorySync) {
 				continue
 			}
 			if previous, err := c.store.GetMessage(context.Background(), msg.ChatJID, msg.ID); err == nil {
+				if messageIsEdit(parsed) && !c.editFromItsAuthor(context.Background(), parsed.Info, previous) {
+					continue
+				}
 				if previous.Kind == "view_once" {
 					msg = model.ViewOncePlaceholder(msg)
 				}

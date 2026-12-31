@@ -2105,3 +2105,48 @@ func TestAnEditKeepsTheTimeTheMessageWasSent(t *testing.T) {
 		t.Fatalf("the edited message: body %q edited %v at %v, sent at %v", got.Body, got.Edited, time.UnixMilli(got.Timestamp), sent)
 	}
 }
+
+// Only the writer may edit a message, as in WhatsApp's apps. Anyone in a group
+// could otherwise send an edit keyed to another member's message and put their
+// own words into it.
+func TestOnlyTheWriterCanEditTheirMessageInAGroup(t *testing.T) {
+	st, err := localstore.OpenMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	ctx := context.Background()
+	group := types.NewJID("120363000000000001", types.GroupServer)
+	writer := types.NewJID("573001110001", types.DefaultUserServer)
+	other := types.NewJID("573001110002", types.DefaultUserServer)
+	sent := time.Now().Add(-time.Hour).Truncate(time.Second)
+	if err := st.UpsertMessage(ctx, model.Message{ID: "original", ChatJID: group.String(), SenderJID: writer.String(), Timestamp: sent.UnixMilli(), Kind: "text", Body: "what I wrote", Status: "received"}, "", false); err != nil {
+		t.Fatal(err)
+	}
+	c := &Client{store: st}
+	edit := func(id string, from types.JID, text string) {
+		c.handleMessage(&waEvents.Message{
+			Info:   types.MessageInfo{MessageSource: types.MessageSource{Chat: group, Sender: from, IsGroup: true}, ID: types.MessageID("edit-" + text), PushName: "Ana", Timestamp: sent.Add(time.Minute)},
+			IsEdit: true,
+			Message: &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{
+				Type:          waE2E.ProtocolMessage_MESSAGE_EDIT.Enum(),
+				Key:           &waCommon.MessageKey{ID: proto.String(id)},
+				EditedMessage: &waE2E.Message{Conversation: proto.String(text)},
+			}},
+		})
+	}
+	edit("original", other, "words put in my mouth")
+	if got, _ := st.GetMessage(ctx, group.String(), "original"); got.Body != "what I wrote" || got.Edited {
+		t.Fatalf("another member's edit was taken: %q edited %v", got.Body, got.Edited)
+	}
+	onAnotherDevice := writer
+	onAnotherDevice.Device = 5
+	edit("original", onAnotherDevice, "what I meant")
+	if got, _ := st.GetMessage(ctx, group.String(), "original"); got.Body != "what I meant" || !got.Edited {
+		t.Fatalf("the writer's own edit was refused: %q edited %v", got.Body, got.Edited)
+	}
+	edit("never-seen", other, "a message nobody wrote")
+	if got, err := st.GetMessage(ctx, group.String(), "never-seen"); err == nil {
+		t.Fatalf("an edit for a message not stored here became one: %#v", got)
+	}
+}
