@@ -63,6 +63,12 @@
                 android:value="Keeps the WhatsApp linked-device connection open so new messages arrive and notify" />
         </service>
 
+        <!-- Reply, Mark as read and Mute on a message notification. Only this
+             app's own signed notification intents reach it. -->
+        <receiver
+            android:name="org.whatsappgo.app.NotificationActions"
+            android:exported="false" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.qtprovider"

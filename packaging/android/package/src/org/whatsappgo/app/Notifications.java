@@ -7,6 +7,7 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Person;
+import android.app.RemoteInput;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -24,7 +25,10 @@ import android.os.PowerManager;
 import android.provider.Settings;
 import android.util.Base64;
 
+import java.io.File;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.ArrayList;
@@ -32,6 +36,12 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+
+import org.json.JSONException;
+import org.json.JSONObject;
 
 // Android notifications for the daemon running inside this app. The daemon
 // decides what deserves one - mutes, previews and sounds are its settings -
@@ -41,6 +51,13 @@ import java.util.Map;
 public final class Notifications
 {
     static final String EXTRA_CHAT = "org.whatsappgo.chat_jid";
+    static final String EXTRA_SOCKET = "org.whatsappgo.socket";
+    static final String EXTRA_SIGNATURE = "org.whatsappgo.signature";
+    static final String KEY_REPLY = "org.whatsappgo.reply";
+    static final String ACTION_REPLY = "org.whatsappgo.action.REPLY";
+    static final String ACTION_READ = "org.whatsappgo.action.READ";
+    static final String ACTION_MUTE = "org.whatsappgo.action.MUTE";
+    static final String ACTION_DISMISS = "org.whatsappgo.action.DISMISS";
     private static final String EXTRA_TOKEN = "org.whatsappgo.notification_token";
     static final String CHANNEL_CONNECTION = "connection";
     private static final String CHANNEL_MESSAGES = "messages";
@@ -57,11 +74,12 @@ public final class Notifications
 
     private static volatile boolean appVisible;
 
-    // What each chat's notification shows, until the app is opened. Read and
-    // written from the daemon's threads.
+    // What each chat's notification shows, until the app is opened, the chat
+    // is read or muted from it, or it is put away. Read and written from the
+    // daemon's threads and from NotificationActions.
     private static final class Line
     {
-        final String sender;
+        final String sender; // null: this account's own reply
         final String key;
         final String text;
         final long when;
@@ -73,7 +91,17 @@ public final class Notifications
             this.when = when;
         }
     }
-    private static final Map<String, List<Line>> unread = new HashMap<>();
+    private static final class Chat
+    {
+        String title = "";
+        String icon = "";
+        // The daemon the notification came from, which its actions go to.
+        String socket = "";
+        boolean group;
+        boolean silent;
+        final List<Line> lines = new ArrayList<>();
+    }
+    private static final Map<String, Chat> unread = new HashMap<>();
 
     private Notifications() {}
 
@@ -118,13 +146,64 @@ public final class Notifications
 
     // One notification per chat, a conversation as in WhatsApp's app: each
     // message beside its writer, the latest few kept, replaced as more come.
-    // Called from the daemon's thread.
-    public static void post(Context context, String chatJid, String title, String body, String iconPath,
-                            boolean silent, String sender, String senderJid, String text, boolean group)
+    // notification is a JSON object, androidNotification in
+    // cmd/whatsappd/android.go. Called from the daemon's thread.
+    public static void post(Context context, String notification)
     {
-        if (appVisible || chatJid == null || chatJid.isEmpty())
+        JSONObject n;
+        try {
+            n = new JSONObject(notification);
+        } catch (JSONException malformed) {
             return;
-        Context app = context.getApplicationContext();
+        }
+        String chatJid = n.optString("chat");
+        if (appVisible || !validChat(chatJid))
+            return;
+        // Bounded, so seven of them stay well under Binder's limit.
+        String title = clip(n.optString("title"), 128);
+        String text = n.optString("text");
+        String said = clip(text.isEmpty() ? n.optString("body") : text, 1024);
+        boolean group = n.optBoolean("group");
+        String sender = n.optString("sender");
+        String writer = group && !sender.isEmpty() ? clip(sender, 128) : title;
+        // Two writers may share a name; their addresses tell them apart.
+        String senderJid = n.optString("sender_jid");
+        String key = group && !senderJid.isEmpty() ? senderJid : chatJid;
+        synchronized (unread) {
+            Chat chat = unread.get(chatJid);
+            if (chat == null) {
+                chat = new Chat();
+                unread.put(chatJid, chat);
+            }
+            chat.title = title;
+            chat.icon = n.optString("icon");
+            chat.socket = n.optString("socket");
+            chat.group = group;
+            chat.silent = n.optBoolean("silent");
+            chat.lines.add(new Line(writer, key, said, System.currentTimeMillis()));
+            while (chat.lines.size() > KEPT)
+                chat.lines.remove(0);
+        }
+        show(context.getApplicationContext(), chatJid, false);
+    }
+
+    // Posts a chat's notification from what is kept for it, and the summary.
+    // quietly: put back after one of its actions, which must not ring again.
+    static void show(Context app, String chatJid, boolean quietly)
+    {
+        Chat chat;
+        List<Line> lines;
+        synchronized (unread) {
+            chat = unread.get(chatJid);
+            if (chat == null) {
+                // Nothing kept, as after the app was restarted: the
+                // notification has nothing left to say.
+                manager(app).cancel(chatJid, 1);
+                summarize(app);
+                return;
+            }
+            lines = new ArrayList<>(chat.lines);
+        }
         createChannels(app);
         Intent open = new Intent(app, WhatsAppGoActivity.class)
             .putExtra(EXTRA_CHAT, chatJid)
@@ -132,59 +211,75 @@ public final class Notifications
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent pending = PendingIntent.getActivity(app, chatJid.hashCode(), open,
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        long now = System.currentTimeMillis();
-        // Bounded, so seven of them stay well under Binder's limit.
-        String said = clip(text == null || text.isEmpty() ? body : text, 1024);
-        String writer = clip(group && sender != null && !sender.isEmpty() ? sender : title, 128);
-        // Two writers may share a name; their addresses tell them apart.
-        String key = group && senderJid != null && !senderJid.isEmpty() ? senderJid : chatJid;
-        List<Line> lines;
-        int waiting = 0;
-        synchronized (unread) {
-            List<Line> kept = unread.get(chatJid);
-            if (kept == null) {
-                kept = new ArrayList<>();
-                unread.put(chatJid, kept);
-            }
-            kept.add(new Line(writer, key, said, now));
-            while (kept.size() > KEPT)
-                kept.remove(0);
-            lines = new ArrayList<>(kept);
-            for (List<Line> chat : unread.values())
-                waiting += chat.size();
-        }
         // Small and compressed: every message carries its writer's picture
         // into the notification, which must stay well under Binder's 1 MB.
-        Bitmap picture = square(iconPath);
+        Bitmap picture = square(chat.icon);
         Icon pictureIcon = picture != null ? compressed(picture, Bitmap.CompressFormat.JPEG) : null;
         Notification.MessagingStyle style = new Notification.MessagingStyle(new Person.Builder().setName("You").build())
-            .setConversationTitle(group ? title : null)
-            .setGroupConversation(group);
+            .setConversationTitle(chat.group ? chat.title : null)
+            .setGroupConversation(chat.group);
         for (Line line : lines) {
-            Person.Builder writerBuilder = new Person.Builder().setName(line.sender).setKey(line.key);
-            // A one-to-one chat's picture is its writer's.
-            if (!group && pictureIcon != null)
-                writerBuilder.setIcon(pictureIcon);
-            style.addMessage(line.text, line.when, writerBuilder.build());
+            Person writer = null;
+            if (line.sender != null) {
+                Person.Builder writerBuilder = new Person.Builder().setName(line.sender).setKey(line.key);
+                // A one-to-one chat's picture is its writer's.
+                if (!chat.group && pictureIcon != null)
+                    writerBuilder.setIcon(pictureIcon);
+                writer = writerBuilder.build();
+            }
+            style.addMessage(line.text, line.when, writer);
         }
-        Notification.Builder builder = new Notification.Builder(app, silent ? CHANNEL_QUIET : CHANNEL_MESSAGES)
+        Line last = lines.get(lines.size() - 1);
+        Notification.Builder builder = new Notification.Builder(app, chat.silent ? CHANNEL_QUIET : CHANNEL_MESSAGES)
             .setSmallIcon(smallIcon(app))
             .setColor(ACCENT)
-            .setContentTitle(title)
-            .setContentText(body)
+            .setContentTitle(chat.title)
+            .setContentText(chat.group && last.sender != null ? last.sender + ": " + last.text : last.text)
             .setStyle(style)
             .setCategory(Notification.CATEGORY_MESSAGE)
             .setContentIntent(pending)
+            .setDeleteIntent(action(app, ACTION_DISMISS, chatJid, chat.socket, false))
             .setGroup(GROUP)
             .setAutoCancel(true)
+            .setOnlyAlertOnce(quietly)
             .setShowWhen(true)
-            .setWhen(now);
+            .setWhen(last.when);
         if (picture != null)
             builder.setLargeIcon(compressed(round(picture), Bitmap.CompressFormat.PNG));
-        NotificationManager manager = manager(app);
-        manager.notify(chatJid, 1, builder.build());
-        // The summary heads the bundle and is all a watch or a crowded shade
-        // shows. It stays silent: the chat's own notification made the sound.
+        // As WhatsApp's: answer, mark read or mute without opening the app.
+        if (!chat.socket.isEmpty()) {
+            Icon actionIcon = Icon.createWithResource(app, smallIcon(app));
+            builder.setActions(
+                new Notification.Action.Builder(actionIcon, "Reply", action(app, ACTION_REPLY, chatJid, chat.socket, true))
+                    .addRemoteInput(new RemoteInput.Builder(KEY_REPLY).setLabel("Reply").build())
+                    .setSemanticAction(Notification.Action.SEMANTIC_ACTION_REPLY)
+                    .build(),
+                new Notification.Action.Builder(actionIcon, "Mark as read", action(app, ACTION_READ, chatJid, chat.socket, false))
+                    .setSemanticAction(Notification.Action.SEMANTIC_ACTION_MARK_AS_READ)
+                    .build(),
+                new Notification.Action.Builder(actionIcon, "Mute", action(app, ACTION_MUTE, chatJid, chat.socket, false))
+                    .setSemanticAction(Notification.Action.SEMANTIC_ACTION_MUTE)
+                    .build());
+        }
+        manager(app).notify(chatJid, 1, builder.build());
+        summarize(app);
+    }
+
+    // The summary heads the bundle and is all a watch or a crowded shade
+    // shows. It stays silent: the chat's own notification made the sound.
+    private static void summarize(Context app)
+    {
+        int waiting = 0;
+        synchronized (unread) {
+            for (Chat chat : unread.values())
+                for (Line line : chat.lines)
+                    if (line.sender != null)
+                        waiting++;
+        }
+        if (waiting == 0) {
+            manager(app).cancel(SUMMARY_TAG, 1);
+            return;
+        }
         Notification summary = new Notification.Builder(app, CHANNEL_QUIET)
             .setSmallIcon(smallIcon(app))
             .setColor(ACCENT)
@@ -199,7 +294,90 @@ public final class Notifications
             .setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN)
             .setAutoCancel(true)
             .build();
-        manager.notify(SUMMARY_TAG, 1, summary);
+        manager(app).notify(SUMMARY_TAG, 1, summary);
+    }
+
+    // After Reply: the answer joins the conversation, marked when it failed.
+    static void replied(Context app, String chatJid, String text, boolean sent)
+    {
+        synchronized (unread) {
+            Chat chat = unread.get(chatJid);
+            if (chat != null) {
+                chat.lines.add(new Line(null, null, clip(sent ? text : text + " (not sent)", 1024), System.currentTimeMillis()));
+                while (chat.lines.size() > KEPT)
+                    chat.lines.remove(0);
+            }
+        }
+        show(app, chatJid, true);
+    }
+
+    // The chat was read or muted from its notification, or the notification
+    // was put away: nothing of it is kept any longer.
+    static void forget(Context app, String chatJid, boolean cancel)
+    {
+        synchronized (unread) {
+            unread.remove(chatJid);
+        }
+        if (cancel)
+            manager(app).cancel(chatJid, 1);
+        summarize(app);
+    }
+
+    // A broadcast to NotificationActions for one chat's notification. The
+    // signature binds the action, the chat and the daemon together: Reply's
+    // intent is mutable, so that Android can add the typed answer, and an
+    // extra added to it must not be able to send that answer elsewhere.
+    private static PendingIntent action(Context app, String name, String chatJid, String socket, boolean mutable)
+    {
+        Intent intent = new Intent(app, NotificationActions.class)
+            .setAction(name)
+            .putExtra(EXTRA_CHAT, chatJid)
+            .putExtra(EXTRA_SOCKET, socket)
+            .putExtra(EXTRA_SIGNATURE, sign(app, name, chatJid, socket));
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT
+            | (mutable ? (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0) : PendingIntent.FLAG_IMMUTABLE);
+        return PendingIntent.getBroadcast(app, (name + chatJid).hashCode(), intent, flags);
+    }
+
+    private static String sign(Context app, String name, String chatJid, String socket)
+    {
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(token(app).getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+            byte[] signature = mac.doFinal((name + "\n" + chatJid + "\n" + socket).getBytes(StandardCharsets.UTF_8));
+            return Base64.encodeToString(signature, Base64.NO_WRAP | Base64.URL_SAFE);
+        } catch (GeneralSecurityException impossible) {
+            return "";
+        }
+    }
+
+    static boolean signed(Context app, String name, String chatJid, String socket, String signature)
+    {
+        if (name == null || chatJid == null || socket == null || signature == null)
+            return false;
+        String expected = sign(app, name, chatJid, socket);
+        return !expected.isEmpty() && MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8),
+                                                             signature.getBytes(StandardCharsets.UTF_8));
+    }
+
+    static boolean validChat(String chat)
+    {
+        return chat != null && chat.length() <= 128 && chat.matches("[0-9A-Za-z._:-]+@[0-9A-Za-z.]+");
+    }
+
+    // A daemon's socket is in the app's own run directory, where the window
+    // puts them (desktop/src/main.cpp).
+    static boolean validSocket(Context app, String socket)
+    {
+        if (socket == null || !socket.endsWith(".sock"))
+            return false;
+        try {
+            File run = new File(app.getFilesDir(), "run").getCanonicalFile();
+            File file = new File(socket).getCanonicalFile();
+            return run.equals(file.getParentFile());
+        } catch (IOException unreadable) {
+            return false;
+        }
     }
 
     // At most max characters, not splitting a character in two.
@@ -278,7 +456,7 @@ public final class Notifications
         if (given == null || !MessageDigest.isEqual(given.getBytes(StandardCharsets.UTF_8),
                                                      token(context).getBytes(StandardCharsets.UTF_8)))
             return "";
-        if (chat.length() > 128 || !chat.matches("[0-9A-Za-z._:-]+@[0-9A-Za-z.]+"))
+        if (!validChat(chat))
             return "";
         return chat;
     }

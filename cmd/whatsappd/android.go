@@ -34,12 +34,10 @@ static int whatsappgo_notify_test_wanted(void) {
 }
 
 // The app's function that posts an Android notification. Go cannot call a C
-// function pointer itself, so these hold it and call it.
-// Keep in step with postAndroidNotification in desktop/src/main.cpp: the
-// function crosses as a bare pointer, so a mismatch compiles and then fails.
-typedef void (*whatsappgo_notify_fn)(const char *chat, const char *title, const char *body,
-                                     const char *icon, int silent, const char *sender,
-                                     const char *sender_jid, const char *text, int group);
+// function pointer itself, so these hold it and call it. The notification
+// crosses as one JSON object: the function is a bare pointer, and a list of
+// arguments that changed on one side only would compile and then fail.
+typedef void (*whatsappgo_notify_fn)(const char *notification);
 static whatsappgo_notify_fn whatsappgo_notify_handler;
 
 static void whatsappgo_set_notify_handler(void *handler) {
@@ -50,12 +48,11 @@ static int whatsappgo_has_notify_handler(void) {
 	return __atomic_load_n(&whatsappgo_notify_handler, __ATOMIC_ACQUIRE) != NULL;
 }
 
-static int whatsappgo_notify(const char *chat, const char *title, const char *body, const char *icon, int silent,
-                             const char *sender, const char *sender_jid, const char *text, int group) {
+static int whatsappgo_notify(const char *notification) {
 	whatsappgo_notify_fn handler = __atomic_load_n(&whatsappgo_notify_handler, __ATOMIC_ACQUIRE);
 	if (handler == NULL)
 		return 0;
-	handler(chat, title, body, icon, silent, sender, sender_jid, text, group);
+	handler(notification);
 	return 1;
 }
 */
@@ -96,30 +93,26 @@ func init() {
 // registers the function that does it before it starts a daemon. Android has
 // no notification service a process can reach without Java, and the window
 // cannot present them: its event loop stops while it is in the background,
-// which is when they matter.
-type androidNotifier struct{}
+// which is when they matter. socket is the daemon's own, so that what is done
+// from a notification reaches the account it came from.
+type androidNotifier struct{ socket string }
+
+// forSocket is the notifier of the daemon listening on socket.
+func (n androidNotifier) forSocket(socket string) notify.Notifier {
+	n.socket = socket
+	return n
+}
 
 var errNoNotificationHandler = errors.New("the app registered no notification handler")
 
-func (androidNotifier) Notify(_ context.Context, message notify.Message) error {
-	texts := make([]*C.char, 0, 7)
-	for _, text := range []string{message.ChatJID, message.Title, message.Body, message.IconPath, message.Sender, message.SenderJID, message.Text} {
-		texts = append(texts, C.CString(text))
+func (n androidNotifier) Notify(_ context.Context, message notify.Message) error {
+	payload, err := androidPayload(message, n.socket)
+	if err != nil {
+		return err
 	}
-	defer func() {
-		for _, text := range texts {
-			C.free(unsafe.Pointer(text))
-		}
-	}()
-	silent := C.int(0)
-	if message.Silent {
-		silent = 1
-	}
-	group := C.int(0)
-	if message.Group {
-		group = 1
-	}
-	if C.whatsappgo_notify(texts[0], texts[1], texts[2], texts[3], silent, texts[4], texts[5], texts[6], group) == 0 {
+	text := C.CString(string(payload))
+	defer C.free(unsafe.Pointer(text))
+	if C.whatsappgo_notify(text) == 0 {
 		return errNoNotificationHandler
 	}
 	return nil
@@ -154,10 +147,8 @@ func notificationSelfTest() {
 }
 
 // WhatsAppGoSetNotificationHandler registers the app's function that posts a
-// notification: void (const char *chat, const char *title, const char *body,
-// const char *icon, int silent, const char *sender, const char *sender_jid,
-// const char *text, int group).
-// It is called on one of the daemon's threads.
+// notification: void (const char *notification), a JSON object (see
+// androidPayload). It is called on one of the daemon's threads.
 //
 //export WhatsAppGoSetNotificationHandler
 func WhatsAppGoSetNotificationHandler(handler unsafe.Pointer) {
