@@ -1342,6 +1342,12 @@ int main(int argc, char *argv[])
                                                             {QStringLiteral("from_me"), true}, {QStringLiteral("kind"), QStringLiteral("text")},
                                                             {QStringLiteral("body"), QStringLiteral("Later")}, {QStringLiteral("timestamp"), 1790000000000LL},
                                                             {QStringLiteral("status"), QStringLiteral("read")}});
+                        // A chat nobody has asked the phone about yet.
+                        if (params.value(QStringLiteral("chat_jid")).toString() == QStringLiteral("15550000004@s.whatsapp.net"))
+                            messages.append(QJsonObject{{QStringLiteral("id"), QStringLiteral("fresh-1")}, {QStringLiteral("chat_jid"), QStringLiteral("15550000004@s.whatsapp.net")},
+                                                        {QStringLiteral("from_me"), true}, {QStringLiteral("kind"), QStringLiteral("text")},
+                                                        {QStringLiteral("body"), QStringLiteral("Hi")}, {QStringLiteral("timestamp"), 1790000000000LL},
+                                                        {QStringLiteral("status"), QStringLiteral("read")}});
                         result = QJsonObject{{QStringLiteral("messages"), messages}, {QStringLiteral("has_more"), partial}};
                     }
                     // Sixty chats, enough to scroll, and two archived ones.
@@ -9998,6 +10004,24 @@ QtObject {
                         && partial == QStringLiteral("00 start 0"),
                     QStringLiteral("the encryption notice, newest row first: phone \"%1\", desktop \"%2\", older still to load \"%3\"")
                         .arg(phone, desktop, partial));
+        }
+        // Asking the phone for older messages waits for an answer, but not
+        // forever: with nothing older the phone sends none, and the chat's
+        // start (and its notice) must still come.
+        {
+            backend.setRemoteHistoryWait(300);
+            backend.openChat(QStringLiteral("15550000004@s.whatsapp.net"), QStringLiteral("Fresh"));
+            settle(400);
+            const bool before = backend.property("historyStartReached").toBool();
+            backend.loadOlderMessages();
+            settle(50);
+            const bool waiting = backend.property("historyStartReached").toBool();
+            settle(600);
+            const bool after = backend.property("historyStartReached").toBool();
+            backend.setRemoteHistoryWait(20000);
+            require(before && !waiting && after,
+                    QStringLiteral("asking the phone for older messages: start reached before %1, while asking %2, after the wait %3")
+                        .arg(before).arg(waiting).arg(after));
         }
         // On the desktop, as on WhatsApp Web, a quote of someone not saved
         // names them by the number, with "~" and their own name after it in

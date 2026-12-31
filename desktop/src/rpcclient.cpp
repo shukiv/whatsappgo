@@ -1161,14 +1161,21 @@ void RpcClient::processEvent(const QString &name, const QJsonValue &data)
         refreshStatuses();
         refreshCalls();
 		const auto syncedChats = data.toObject().value(QStringLiteral("chat_jids")).toArray();
+		bool openChatSynced = false;
 		for (const auto &chat : syncedChats) {
 			if (chat.toString() == m_selectedChat.value(QStringLiteral("jid")).toString()) {
 				refreshOpenMessages();
+				openChatSynced = true;
 				break;
 			}
 		}
-		if (m_waitingRemoteHistory && !m_selectedChat.isEmpty())
+		// Older messages for the open chat that came after the wait ended
+		// still load.
+		const bool late = openChatSynced && m_lateHistoryChat == m_selectedChat.value(QStringLiteral("jid")).toString();
+		if ((m_waitingRemoteHistory || late) && !m_selectedChat.isEmpty()) {
+			m_lateHistoryChat.clear();
 			loadRemoteHistoryPage();
+		}
     } else if (name == QStringLiteral("schedule.updated")) {
         refreshScheduledMessages();
         // The chat list says which conversations hold a message waiting to go,
@@ -3267,6 +3274,17 @@ void RpcClient::requestRemoteHistory()
 	m_requestedHistoryBoundaries.insert(boundary);
 	m_waitingRemoteHistory = true;
 	noteHistoryEdge();
+	// With nothing older the phone never answers; without an end to the wait
+	// the chat's start, and its encryption notice, never showed.
+	const auto request = ++m_remoteHistoryRequest;
+	const auto chatJid = m_selectedChat.value(QStringLiteral("jid")).toString();
+	QTimer::singleShot(m_remoteHistoryWaitMs, this, [this, request, chatJid] {
+		if (request != m_remoteHistoryRequest || !m_waitingRemoteHistory)
+			return;
+		m_waitingRemoteHistory = false;
+		m_lateHistoryChat = chatJid;
+		noteHistoryEdge();
+	});
 	sendRequest(QStringLiteral("history.request"),
 		{{QStringLiteral("chat_jid"), m_selectedChat.value(QStringLiteral("jid")).toString()},
 		 {QStringLiteral("limit"), 50}},

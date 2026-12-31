@@ -353,6 +353,8 @@ public:
     // after a reconnection, when anything that arrived meanwhile is missing.
     Q_INVOKABLE void refreshOpenMessages();
     Q_INVOKABLE bool canLoadOlderMessages() const;
+    // For tests: how long to wait for the phone's older messages.
+    Q_INVOKABLE void setRemoteHistoryWait(int milliseconds) { m_remoteHistoryWaitMs = qMax(0, milliseconds); }
     bool historyStartReached() const { return m_historyStartReached; }
     Q_INVOKABLE void sendMessage(const QString &text, const QString &replyTo = {}, const QString &mentionText = {}, const QVariantList &mentions = {});
     Q_INVOKABLE void sendStatusReply(const QString &recipientJid, const QString &statusMessageId, const QString &text);
@@ -781,6 +783,12 @@ private:
     // by id, so the cursor needs both halves to page past them.
     QString m_nextBeforeId;
     QSet<QString> m_requestedHistoryBoundaries;
+    // The phone answers an on-demand history request only when it has older
+    // messages, so the wait for one ends after this long.
+    int m_remoteHistoryWaitMs = 20000;
+    quint64 m_remoteHistoryRequest = 0;
+    // The chat whose wait ended unanswered, so a late answer still loads.
+    QString m_lateHistoryChat;
     bool m_waitingRemoteHistory = false;
     QString m_pendingCopyImageId;
     QString m_pendingCopyImageChat;
