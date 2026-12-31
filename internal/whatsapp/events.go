@@ -229,7 +229,13 @@ func (c *Client) handleEvent(raw any) {
 		}
 	case *waEvents.Mute:
 		if evt.Action != nil {
-			_ = c.store.UpdateChatMuted(context.Background(), evt.JID.String(), normalizeMuteTime(uint64(evt.Action.GetMuteEndTimestamp())))
+			// "Not muted" wins over any end time beside it: this app's own
+			// unmutes carried one, and the chat stayed muted until then.
+			var until int64
+			if evt.Action.GetMuted() {
+				until = normalizeMuteTime(uint64(evt.Action.GetMuteEndTimestamp()))
+			}
+			_ = c.store.UpdateChatMuted(context.Background(), evt.JID.String(), until)
 			c.emit(gateway.Event{Name: "chat.updated", Data: map[string]string{"jid": evt.JID.String()}})
 		}
 	case *waEvents.Archive:

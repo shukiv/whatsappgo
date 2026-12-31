@@ -243,7 +243,11 @@ func (c *Client) SetChatMuted(ctx context.Context, chatJID string, muted bool, d
 	if err != nil {
 		return err
 	}
-	if duration <= 0 {
+	if !muted {
+		// An unmute carries no end time. Sent with one, it came back from the
+		// server as a mute until then, and the chat could not be unmuted.
+		duration = 0
+	} else if duration <= 0 {
 		duration = mutedForever
 	}
 	if err := c.sendAppStatePatch(ctx, appstate.BuildMute(target, muted, duration)); err != nil {

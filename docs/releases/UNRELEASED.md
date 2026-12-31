@@ -6,6 +6,11 @@ use them; a rebuild does not replace an already running process.
 
 ## Fixed
 
+- A chat muted from this app can be unmuted again. The unmute was sent with
+  an end time 100 years ahead, and the server's copy of it came back as a
+  mute until then, so every way of unmuting left the chat muted. A chat stuck
+  that way is unmuted by unmuting it once more.
+
 - On Android, the first voice message asks for the microphone. Before, the
   app never asked, so nothing could be recorded until the microphone was
   allowed by hand in Android's settings; refused, it now says where to allow
