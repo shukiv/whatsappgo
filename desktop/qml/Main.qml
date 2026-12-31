@@ -244,12 +244,18 @@ ApplicationWindow {
     // WhatsApp Web searches inside the open conversation from a panel beside
     // it, not from a dialog over the whole window.
     property bool chatSearchOpen: false
+    readonly property bool phoneChatSearch: chatSearchOpen && touchFirst
     function openConversationSearch() {
         if (!backend.selectedChat.jid)
             return
         chatSearchOpen = true
         backend.searchMessages("")
-        chatSearchPanel.focusField()
+        if (touchFirst) {
+            conversationSearchField.text = ""
+            conversationSearchField.forceActiveFocus()
+        } else {
+            chatSearchPanel.focusField()
+        }
     }
     function closeConversationSearch() {
         chatSearchOpen = false
@@ -2727,10 +2733,102 @@ ApplicationWindow {
                     }
                 }
 
+                // On a phone the search lives in the header, as in WhatsApp's
+                // app: the chat stays in view under it while the keyboard is up.
+                Rectangle {
+                    id: conversationSearchBar
+                    objectName: "conversationSearchBar"
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: visible ? 64 : 0
+                    visible: window.phoneChatSearch && !window.messageSelectionActive
+                    color: Theme.surface
+                    // Results come newest first: Enter goes to the newest,
+                    // the up arrow to older ones.
+                    property int hit: -1
+                    readonly property var results: backend.searchResults
+                    readonly property string hitId: hit >= 0 && hit < results.length ? String(results[hit].id || "") : ""
+                    onResultsChanged: hit = -1
+                    function go(index) {
+                        if (index < 0 || index >= results.length)
+                            return
+                        hit = index
+                        window.jumpToMessage(hitId)
+                    }
+
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 4
+                        anchors.rightMargin: 4
+                        spacing: 4
+
+                        ThemedToolButton {
+                            objectName: "conversationSearchBackButton"
+                            Layout.preferredWidth: 44
+                            Layout.preferredHeight: 44
+                            iconSource: Qt.resolvedUrl("icons/back.svg")
+                            iconSize: 22
+                            Accessible.name: qsTr("Close search")
+                            onClicked: window.closeConversationSearch()
+                            background: Rectangle { radius: 22; color: parent.down ? Theme.pressedRow : "transparent" }
+                        }
+                        TextField {
+                            id: conversationSearchField
+                            objectName: "conversationSearchField"
+                            Layout.fillWidth: true
+                            placeholderText: qsTr("Search…")
+                            placeholderTextColor: Theme.textMuted
+                            color: Theme.text
+                            font.pixelSize: 18
+                            inputMethodHints: Qt.ImhNoPredictiveText
+                            EnterKey.type: Qt.EnterKeySearch
+                            background: Item {}
+                            Accessible.name: qsTr("Search messages in this chat")
+                            onTextEdited: backend.searchMessages(text)
+                            onAccepted: conversationSearchBar.go(0)
+                        }
+                        ThemedToolButton {
+                            objectName: "conversationSearchOlderButton"
+                            visible: conversationSearchBar.results.length > 0
+                            Layout.preferredWidth: 44
+                            Layout.preferredHeight: 44
+                            iconSource: Qt.resolvedUrl("icons/chevron-down.svg")
+                            rotation: 180
+                            iconSize: 22
+                            enabled: conversationSearchBar.hit < conversationSearchBar.results.length - 1
+                            Accessible.name: qsTr("Older match")
+                            onClicked: conversationSearchBar.go(conversationSearchBar.hit + 1)
+                            background: Rectangle { radius: 22; color: parent.down ? Theme.pressedRow : "transparent" }
+                        }
+                        ThemedToolButton {
+                            objectName: "conversationSearchNewerButton"
+                            visible: conversationSearchBar.results.length > 0
+                            Layout.preferredWidth: 44
+                            Layout.preferredHeight: 44
+                            iconSource: Qt.resolvedUrl("icons/chevron-down.svg")
+                            iconSize: 22
+                            enabled: conversationSearchBar.hit > 0
+                            Accessible.name: qsTr("Newer match")
+                            onClicked: conversationSearchBar.go(conversationSearchBar.hit - 1)
+                            background: Rectangle { radius: 22; color: parent.down ? Theme.pressedRow : "transparent" }
+                        }
+                        ThemedToolButton {
+                            objectName: "conversationSearchDateButton"
+                            visible: conversationSearchBar.results.length === 0
+                            Layout.preferredWidth: 44
+                            Layout.preferredHeight: 44
+                            iconSource: Qt.resolvedUrl("icons/calendar.svg")
+                            iconSize: 22
+                            Accessible.name: qsTr("Go to date")
+                            onClicked: messageDateDialog.open()
+                            background: Rectangle { radius: 22; color: parent.down ? Theme.pressedRow : "transparent" }
+                        }
+                    }
+                }
+
                 Rectangle {
                     Layout.fillWidth: true
                     Layout.preferredHeight: visible ? 64 : 0
-                    visible: !window.messageSelectionActive
+                    visible: !window.messageSelectionActive && !window.phoneChatSearch
                     color: Theme.surface
 
                     RowLayout {
@@ -4228,7 +4326,7 @@ ApplicationWindow {
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
                 width: Math.min(460, parent ? parent.width : 460)
-                visible: window.chatSearchOpen
+                visible: window.chatSearchOpen && !window.touchFirst
                 query: backend.conversationQuery
                 results: backend.searchResults
                 loading: backend.searchLoading
@@ -4852,7 +4950,7 @@ ApplicationWindow {
                 else window.infoDrawerOpen = false
                 return true
             }
-            if (window.chatSearchOpen) { window.chatSearchOpen = false; return true }
+            if (window.chatSearchOpen) { window.closeConversationSearch(); return true }
             if (window.messageSelectionActive) { window.endMessageSelection(); return true }
             if (window.composerEditId !== "") { window.endComposerEdit(); return true }
             if (window.narrowConversation) {

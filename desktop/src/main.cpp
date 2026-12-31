@@ -1316,6 +1316,11 @@ int main(int argc, char *argv[])
                         }
                         result = chats;
                     }
+                    // Two matches in Alice's chat, newest first, for any words.
+                    if (narrowLayoutTest && method == QStringLiteral("messages.search")
+                            && request.value(QStringLiteral("params")).toObject().value(QStringLiteral("chat_jid")).toString() == QStringLiteral("15550000001@s.whatsapp.net"))
+                        result = QJsonArray{QJsonObject{{QStringLiteral("id"), QStringLiteral("narrow-long")}, {QStringLiteral("chat_jid"), QStringLiteral("15550000001@s.whatsapp.net")}},
+                                            QJsonObject{{QStringLiteral("id"), QStringLiteral("narrow-1")}, {QStringLiteral("chat_jid"), QStringLiteral("15550000001@s.whatsapp.net")}}};
                     if (narrowLayoutTest && method == QStringLiteral("messages.list")) {
                         const auto params = request.value(QStringLiteral("params")).toObject();
                         QJsonArray messages;
@@ -10036,6 +10041,59 @@ QtObject {
                         && partial == QStringLiteral("00 start 0") && channel == QStringLiteral("0 start 1"),
                     QStringLiteral("the encryption notice, newest row first: phone \"%1\", desktop \"%2\", older still to load \"%3\", channel \"%4\"")
                         .arg(phone, desktop, partial, channel));
+        }
+        // On a phone the chat's search lives in its header, as in WhatsApp's
+        // app: the chat stays in view, the keyboard comes up, Enter goes to
+        // the newest match and the arrows step through the others.
+        {
+            const bool wasTouch = mainRoot->property("touchFirst").toBool();
+            mainRoot->setProperty("touchFirst", true);
+            backend.openChat(alice, QStringLiteral("Alice"));
+            settle(400);
+            QMetaObject::invokeMethod(mainRoot, "openConversationSearch");
+            settle(200);
+            auto *searchBar = item("conversationSearchBar");
+            auto *searchField = item("conversationSearchField");
+            auto *contactHeader = item("contactHeaderButton");
+            auto *panel = item("chatSearchPanel");
+            const auto shown = [&](const char *name) {
+                auto *found = item(name);
+                return found && found->isVisible() ? QLatin1Char('1') : QLatin1Char('0');
+            };
+            const auto searchScreen = [&] {
+                return QStringLiteral("%1%2%3%4 %5%6%7")
+                    .arg(searchBar && searchBar->isVisible()).arg(contactHeader && contactHeader->isVisible())
+                    .arg(panel && panel->isVisible()).arg(messageList->isVisible())
+                    .arg(shown("conversationSearchDateButton")).arg(shown("conversationSearchOlderButton"))
+                    .arg(shown("conversationSearchNewerButton"));
+            };
+            const QString opened = searchScreen() + (searchField && searchField->hasActiveFocus() ? QStringLiteral(" typing") : QString());
+            if (searchField) {
+                searchField->setProperty("text", QStringLiteral("station"));
+                QMetaObject::invokeMethod(searchField, "textEdited");
+            }
+            settle(300);
+            const QString found = searchScreen();
+            const auto hitId = [&] { return searchBar ? searchBar->property("hitId").toString() : QString(); };
+            if (searchField)
+                QMetaObject::invokeMethod(searchField, "accepted");
+            settle(100);
+            const QString newest = hitId();
+            if (auto *older = item("conversationSearchOlderButton"))
+                QMetaObject::invokeMethod(older, "clicked");
+            settle(100);
+            const QString olderHit = hitId();
+            QVariant wentBack;
+            QMetaObject::invokeMethod(mainRoot, "navigateBack", Q_RETURN_ARG(QVariant, wentBack));
+            settle(200);
+            const QString closed = searchScreen() + QLatin1Char(' ') + backend.property("conversationQuery").toString();
+            mainRoot->setProperty("touchFirst", wasTouch);
+            settle(100);
+            require(opened == QStringLiteral("1001 100 typing") && found == QStringLiteral("1001 011")
+                        && newest == QStringLiteral("narrow-long") && olderHit == QStringLiteral("narrow-1")
+                        && closed.startsWith(QStringLiteral("0101 ")) && closed.endsWith(QLatin1Char(' ')),
+                    QStringLiteral("the phone's chat search (bar, header, panel, chat; date, older, newer): opened \"%1\", found \"%2\", "
+                                   "Enter went to %3, up to %4, Back left \"%5\"").arg(opened, found, newest, olderHit, closed));
         }
         // Asking the phone for older messages waits for an answer, but not
         // forever: with nothing older the phone sends none, and the chat's
