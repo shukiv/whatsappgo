@@ -637,9 +637,15 @@ Item {
     // The first message of a calendar day carries the date above it, which is
     // where WhatsApp Web puts one day's end and the next one's start.
     readonly property bool startsDay: Boolean(modelData.starts_day)
+    // Set by the chat on its oldest message once nothing older is left: on a
+    // phone that message carries WhatsApp's encryption notice under its date.
+    property bool startsChat: false
+    readonly property bool encryptionNoticeShown: startsChat && touchFirst
     // A bubble after another from the same writer: no tail, as in WhatsApp.
     readonly property bool continuesRun: Boolean(modelData.continues_run)
-    readonly property real daySeparatorHeight: startsDay ? 42 : 0
+    // The notice sits in the date's space, so everything below moves down.
+    readonly property real daySeparatorHeight: (startsDay ? 42 : 0)
+        + (encryptionNoticeShown ? encryptionNotice.height + 10 : 0)
     readonly property int unreadCount: actionsEnabled ? Number(modelData.unread_separator_count || 0) : 0
     readonly property real unreadSeparatorHeight: unreadCount > 0 ? 52 : 0
     // WhatsApp's app keeps one writer's run about 3 apart and leaves about 12
@@ -679,6 +685,39 @@ Item {
             font.pixelSize: 13
             Accessible.name: text
         }
+    }
+
+    Rectangle {
+        id: encryptionNotice
+        objectName: "encryptionNotice"
+        visible: root.encryptionNoticeShown
+        width: Math.min(root.width - 48, encryptionNoticeText.implicitWidth + 24)
+        height: visible ? encryptionNoticeText.height + 16 : 0
+        x: Math.round((root.width - width) / 2)
+        y: root.startsDay ? 42 : 8
+        radius: 8
+        color: Theme.encryptionNotice
+
+        Label {
+            id: encryptionNoticeText
+            objectName: "encryptionNoticeText"
+            x: 12
+            y: 8
+            width: Math.min(implicitWidth, encryptionNotice.width - 24)
+            textFormat: Text.StyledText
+            text: qsTr("Messages and calls are end-to-end encrypted. Only people in this chat can read, listen to, or share them.")
+                + " <b>" + qsTr("Learn more") + "</b>"
+            color: Theme.encryptionNoticeText
+            font.pixelSize: 13
+            wrapMode: Text.Wrap
+            horizontalAlignment: Text.AlignHCenter
+        }
+
+        TapHandler {
+            onTapped: Qt.openUrlExternally("https://www.whatsapp.com/security")
+        }
+        Accessible.role: Accessible.Link
+        Accessible.name: qsTr("Messages and calls are end-to-end encrypted. Learn more")
     }
 
     Rectangle {

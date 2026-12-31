@@ -2994,6 +2994,9 @@ ApplicationWindow {
                             }
                         }
                         delegate: MessageDelegate {
+                            required property int index
+                            // The view runs bottom to top: the last row is the oldest.
+                            startsChat: index === messageList.count - 1 && backend.historyStartReached
                             animationSelected: window.currentAnimationId !== ""
                                 && window.currentAnimationId === String(modelData.id || "")
                                 && window.chatAnimationsAllowed

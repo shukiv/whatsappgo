@@ -1325,7 +1325,15 @@ int main(int argc, char *argv[])
                             messages.append(message(QStringLiteral("narrow-2"), true, QStringLiteral("Yes, see you at the station at eight"), 1789999950000LL));
                             messages.append(message(QStringLiteral("narrow-long"), false, QStringList(120, QStringLiteral("chorizo")).join(QLatin1Char(' ')), 1790000000000LL));
                         }
-                        result = QJsonObject{{QStringLiteral("messages"), messages}, {QStringLiteral("has_more"), false}};
+                        // A chat with older messages still to load.
+                        const bool partial = params.value(QStringLiteral("chat_jid")).toString() == QStringLiteral("15550000003@s.whatsapp.net");
+                        if (partial)
+                            for (const auto &id : {QStringLiteral("partial-1"), QStringLiteral("partial-2")})
+                                messages.append(QJsonObject{{QStringLiteral("id"), id}, {QStringLiteral("chat_jid"), QStringLiteral("15550000003@s.whatsapp.net")},
+                                                            {QStringLiteral("from_me"), true}, {QStringLiteral("kind"), QStringLiteral("text")},
+                                                            {QStringLiteral("body"), QStringLiteral("Later")}, {QStringLiteral("timestamp"), 1790000000000LL},
+                                                            {QStringLiteral("status"), QStringLiteral("read")}});
+                        result = QJsonObject{{QStringLiteral("messages"), messages}, {QStringLiteral("has_more"), partial}};
                     }
                     // Sixty chats, enough to scroll, and two archived ones.
                     // Each answer moves one more chat from the bottom to the
@@ -9852,6 +9860,46 @@ QtObject {
         require(!mainRoot->property("narrow").toBool() && sidebar->isVisible() && pane->isVisible()
                     && rail->isVisible() && !back->isVisible(),
                 QStringLiteral("a wide window does not show the list and the conversation side by side"));
+        // On a phone, as in WhatsApp's app, the oldest message of a chat
+        // whose whole history is here has the encryption notice under its
+        // date; no other row has it, and the desktop shows none.
+        {
+            backend.openChat(alice, QStringLiteral("Alice"));
+            settle(400);
+            const auto notices = [&] {
+                QMetaObject::invokeMethod(messageList, "forceLayout");
+                QString shown;
+                const int count = messageList->property("count").toInt();
+                for (int index = 0; index < count; ++index) {
+                    QQuickItem *row = nullptr;
+                    QMetaObject::invokeMethod(messageList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, index));
+                    auto *notice = row ? row->findChild<QQuickItem *>(QStringLiteral("encryptionNotice")) : nullptr;
+                    shown += !row ? QLatin1Char('?') : notice && notice->isVisible() && notice->height() > 0 ? QLatin1Char('1') : QLatin1Char('0');
+                }
+                return shown + QStringLiteral(" start ") + QString::number(backend.property("historyStartReached").toBool());
+            };
+            const bool wasTouch = mainRoot->property("touchFirst").toBool();
+            mainRoot->setProperty("touchFirst", true);
+            settle(200);
+            const QString phone = notices();
+            // Not while older messages are still to come.
+            backend.openChat(QStringLiteral("15550000003@s.whatsapp.net"), QStringLiteral("Partial"));
+            settle(400);
+            const QString partial = notices();
+            backend.openChat(alice, QStringLiteral("Alice"));
+            settle(400);
+            mainRoot->setProperty("touchFirst", false);
+            settle(200);
+            const QString desktop = notices();
+            mainRoot->setProperty("touchFirst", wasTouch);
+            settle(100);
+            const int count = messageList->property("count").toInt();
+            require(count > 1 && phone == QString(count - 1, QLatin1Char('0')) + QStringLiteral("1 start 1")
+                        && desktop == QString(count, QLatin1Char('0')) + QStringLiteral(" start 1")
+                        && partial == QStringLiteral("00 start 0"),
+                    QStringLiteral("the encryption notice, newest row first: phone \"%1\", desktop \"%2\", older still to load \"%3\"")
+                        .arg(phone, desktop, partial));
+        }
         // On the desktop, as on WhatsApp Web, a quote of someone not saved
         // names them by the number, with "~" and their own name after it in
         // grey.

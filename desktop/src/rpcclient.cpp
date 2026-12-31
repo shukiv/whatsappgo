@@ -1575,6 +1575,7 @@ void RpcClient::openChat(const QString &jid, const QString &title)
 		rememberMessages(previousJid, m_messages.items());
 	m_waitingRemoteHistory = false;
     m_loadingOlder = false;
+    noteHistoryEdge();
     m_mediaQueue.clear();
     m_requestedMedia.clear();
     clearChatInfo();
@@ -1593,6 +1594,7 @@ void RpcClient::openChat(const QString &jid, const QString &title)
     else
         m_messages.clear();
     m_hasMore = false;
+    noteHistoryEdge();
     m_nextBefore = 0;
     m_nextBeforeId.clear();
     emit selectedChatChanged();
@@ -1643,6 +1645,7 @@ void RpcClient::openChat(const QString &jid, const QString &title)
                     }
                     upgradeSmallLinkPreviews(loadedMessages);
                     m_hasMore = page.value(QStringLiteral("has_more")).toBool();
+                    noteHistoryEdge();
                     m_nextBefore = page.value(QStringLiteral("next_before")).toVariant().toLongLong();
                     m_nextBeforeId = page.value(QStringLiteral("next_before_id")).toString();
                     acknowledgeOpenConversation();
@@ -1931,6 +1934,7 @@ void RpcClient::closeChat()
 		rememberMessages(previousJid, m_messages.items());
 	m_waitingRemoteHistory = false;
     m_loadingOlder = false;
+    noteHistoryEdge();
     clearComposerLinkPreview();
     m_selectedChat.clear();
     m_selectedPresence.clear();
@@ -3206,6 +3210,7 @@ void RpcClient::loadOlderMessages()
 		return;
     }
     m_loadingOlder = true;
+    noteHistoryEdge();
     const auto chatJid = m_selectedChat.value(QStringLiteral("jid")).toString();
     sendRequest(QStringLiteral("messages.list"),
                 {{QStringLiteral("chat_jid"), chatJid},
@@ -3214,6 +3219,7 @@ void RpcClient::loadOlderMessages()
                     if (m_selectedChat.value(QStringLiteral("jid")).toString() != chatJid)
                         return;
                     m_loadingOlder = false;
+                    noteHistoryEdge();
                     if (!error.isEmpty())
                         return;
                     const auto page = result.toObject();
@@ -3221,6 +3227,7 @@ void RpcClient::loadOlderMessages()
                     m_messages.prepend(loadedMessages);
                     upgradeSmallLinkPreviews(loadedMessages);
                     m_hasMore = page.value(QStringLiteral("has_more")).toBool();
+                    noteHistoryEdge();
                     m_nextBefore = page.value(QStringLiteral("next_before")).toVariant().toLongLong();
                     m_nextBeforeId = page.value(QStringLiteral("next_before_id")).toString();
 					if (!m_hasMore)
@@ -3239,6 +3246,15 @@ bool RpcClient::canLoadOlderMessages() const
     return m_hasMore || m_loadingOlder || m_waitingRemoteHistory;
 }
 
+void RpcClient::noteHistoryEdge()
+{
+    const bool reached = !canLoadOlderMessages();
+    if (reached == m_historyStartReached)
+        return;
+    m_historyStartReached = reached;
+    emit historyStartReachedChanged();
+}
+
 void RpcClient::requestRemoteHistory()
 {
 	if (m_waitingRemoteHistory || m_messages.isEmpty() || m_selectedChat.isEmpty())
@@ -3250,6 +3266,7 @@ void RpcClient::requestRemoteHistory()
 		return;
 	m_requestedHistoryBoundaries.insert(boundary);
 	m_waitingRemoteHistory = true;
+	noteHistoryEdge();
 	sendRequest(QStringLiteral("history.request"),
 		{{QStringLiteral("chat_jid"), m_selectedChat.value(QStringLiteral("jid")).toString()},
 		 {QStringLiteral("limit"), 50}},
@@ -3257,6 +3274,7 @@ void RpcClient::requestRemoteHistory()
 			if (!error.isEmpty()) {
 				m_requestedHistoryBoundaries.remove(boundary);
 				m_waitingRemoteHistory = false;
+				noteHistoryEdge();
 			}
 		},
 		// Nobody asked for this page: scrolling did. The daemon refuses one
@@ -3271,6 +3289,7 @@ void RpcClient::loadRemoteHistoryPage()
 	if (m_loadingOlder || m_selectedChat.isEmpty())
 		return;
 	m_loadingOlder = true;
+	noteHistoryEdge();
 	const auto chatJid = m_selectedChat.value(QStringLiteral("jid")).toString();
 	// Older than what is on screen. The cursor from the opening page is 0 when
 	// that page was empty, and a conversation that has since been written in
@@ -3284,6 +3303,7 @@ void RpcClient::loadRemoteHistoryPage()
 		[this, chatJid](const QJsonValue &result, const QJsonObject &error) {
 			m_loadingOlder = false;
 			m_waitingRemoteHistory = false;
+			noteHistoryEdge();
 			if (!error.isEmpty() || m_selectedChat.value(QStringLiteral("jid")).toString() != chatJid)
 				return;
 			const auto page = result.toObject();
@@ -3291,6 +3311,7 @@ void RpcClient::loadRemoteHistoryPage()
 			m_messages.prepend(loadedMessages);
 			upgradeSmallLinkPreviews(loadedMessages);
 			m_hasMore = page.value(QStringLiteral("has_more")).toBool();
+			noteHistoryEdge();
 			m_nextBefore = page.value(QStringLiteral("next_before")).toVariant().toLongLong();
 			m_nextBeforeId = page.value(QStringLiteral("next_before_id")).toString();
 		});
@@ -3316,6 +3337,7 @@ void RpcClient::refreshOpenMessages()
 			m_messages.reset(loadedMessages);
 			upgradeSmallLinkPreviews(loadedMessages);
 			m_hasMore = page.value(QStringLiteral("has_more")).toBool();
+			noteHistoryEdge();
 			m_nextBefore = page.value(QStringLiteral("next_before")).toVariant().toLongLong();
 			m_nextBeforeId = page.value(QStringLiteral("next_before_id")).toString();
 			// One page is all the daemon serves. A reader who had scrolled
@@ -3905,6 +3927,7 @@ void RpcClient::startPairing()
     m_pairingCode.clear();
 	m_requestedHistoryBoundaries.clear();
 	m_waitingRemoteHistory = false;
+	noteHistoryEdge();
     emit pairingCodeChanged();
     sendRequest(QStringLiteral("pairing.start"), {});
 }

@@ -77,6 +77,11 @@ QtObject {
     // Web floats it over the wallpaper: white in the light theme, and the same
     // panel colour it uses for received bubbles in the dark one.
     readonly property color daySeparator: androidDark ? "#12181C" : dark ? "#202C33" : "#FFFFFF"
+    // The encryption notice at the top of a chat, sampled off the app's dark
+    // theme. shortcut: the light theme borrows the date chip's colours until
+    // the app's light notice is sampled.
+    readonly property color encryptionNotice: daySeparator
+    readonly property color encryptionNoticeText: androidDark ? "#FFD279" : textMuted
     readonly property color unreadSeparator: androidDark ? "#12181C" : dark ? "#202C33" : "#FFFFFF"
     readonly property color unreadSeparatorText: androidDark ? "#F7F8FA" : text
     readonly property color unreadSeparatorBand: dark ? "#33202C33" : "#08000000"

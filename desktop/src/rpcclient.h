@@ -36,6 +36,8 @@ class RpcClient final : public QObject
     Q_PROPERTY(QAbstractItemModel *archivedChatListModel READ archivedChatListModel CONSTANT)
     Q_PROPERTY(int archivedCount READ archivedCount NOTIFY archivedChatsChanged)
     Q_PROPERTY(QAbstractItemModel *messages READ messages CONSTANT)
+    // Nothing older is left to load for the open chat, here or on the phone.
+    Q_PROPERTY(bool historyStartReached READ historyStartReached NOTIFY historyStartReachedChanged)
     Q_PROPERTY(QVariantMap selectedChat READ selectedChat NOTIFY selectedChatChanged)
     Q_PROPERTY(bool conversationActive READ conversationActive WRITE setConversationActive NOTIFY conversationActiveChanged)
     Q_PROPERTY(QVariantMap selectedPresence READ selectedPresence NOTIFY selectedPresenceChanged)
@@ -351,6 +353,7 @@ public:
     // after a reconnection, when anything that arrived meanwhile is missing.
     Q_INVOKABLE void refreshOpenMessages();
     Q_INVOKABLE bool canLoadOlderMessages() const;
+    bool historyStartReached() const { return m_historyStartReached; }
     Q_INVOKABLE void sendMessage(const QString &text, const QString &replyTo = {}, const QString &mentionText = {}, const QVariantList &mentions = {});
     Q_INVOKABLE void sendStatusReply(const QString &recipientJid, const QString &statusMessageId, const QString &text);
     Q_INVOKABLE void requestLinkPreview(const QString &text);
@@ -445,6 +448,7 @@ public:
 
 signals:
     void conversationActiveChanged();
+    void historyStartReachedChanged();
     void messageEditFinished(const QString &token, const QString &profile, const QString &chat,
                              const QString &messageId, bool success, const QString &error);
     void daemonConnectedChanged();
@@ -766,6 +770,9 @@ private:
     QString m_initialChat;
     bool m_loadingOlder = false;
     bool m_hasMore = false;
+    bool m_historyStartReached = true;
+    // Called after each change to the three flags canLoadOlderMessages reads.
+    void noteHistoryEdge();
     qint64 m_nextBefore = 0;
     // Paired with m_nextBefore: messages sharing a timestamp are only ordered
     // by id, so the cursor needs both halves to page past them.
