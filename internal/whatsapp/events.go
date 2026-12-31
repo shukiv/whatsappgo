@@ -988,8 +988,14 @@ func (c *Client) handleMessage(evt *waEvents.Message) {
 		// A failed preference read must not leak a preview that was disabled.
 		if !muted && preferenceErr == nil && preferences[category] {
 			body := notificationBody(msg, evt.Info.IsGroup)
+			text := notificationBody(msg, false)
 			if !preferences["previews"] {
 				body = "New message"
+				text = body
+			}
+			sender := ""
+			if evt.Info.IsGroup {
+				sender = msg.SenderName
 			}
 			// handled tells the desktop client whether this daemon already put
 			// the message on screen. On Linux the freedesktop service does it
@@ -1020,7 +1026,8 @@ func (c *Client) handleMessage(evt *waEvents.Message) {
 					log.Printf("deliver desktop notification: %v", err)
 					c.notificationFailed(notification)
 				}
-			}(notify.Message{ChatJID: msg.ChatJID, Title: notifyTitle, Body: body, IconPath: chatInfo.AvatarPath, Silent: !preferences["sounds"] || !preferences[category+"_sound"]})
+			}(notify.Message{ChatJID: msg.ChatJID, Title: notifyTitle, Body: body, IconPath: chatInfo.AvatarPath,
+				Silent: !preferences["sounds"] || !preferences[category+"_sound"], Sender: sender, Text: text, Group: evt.Info.IsGroup})
 		}
 	}
 	if downloadable := downloadableFromMessage(evt.Message); downloadable != nil && !evt.IsViewOnce {

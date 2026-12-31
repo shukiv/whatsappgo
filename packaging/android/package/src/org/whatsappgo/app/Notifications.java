@@ -6,12 +6,18 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.app.Person;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.BitmapShader;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Shader;
+import android.graphics.drawable.Icon;
 import android.net.Uri;
 import android.os.Build;
 import android.os.PowerManager;
@@ -21,7 +27,11 @@ import android.util.Base64;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 
 // Android notifications for the daemon running inside this app. The daemon
 // decides what deserves one - mutes, previews and sounds are its settings -
@@ -37,8 +47,26 @@ public final class Notifications
     private static final String CHANNEL_QUIET = "messages_quiet";
     private static final String PREFERENCES = "notifications";
     private static final int PERMISSION_REQUEST = 7301;
+    // WhatsApp's green, which tints the notification's icon and actions.
+    private static final int ACCENT = 0xFF21C063;
+    // The per-chat notifications are bundled under one summary, as WhatsApp's.
+    private static final String GROUP = "org.whatsappgo.messages";
+    private static final String SUMMARY_TAG = "org.whatsappgo.summary";
+    // A chat's notification lists its latest messages, at most this many.
+    private static final int KEPT = 7;
 
     private static volatile boolean appVisible;
+
+    // What each chat's notification shows, until the app is opened. Read and
+    // written from the daemon's threads.
+    private static final class Line
+    {
+        final String sender;
+        final String text;
+        final long when;
+        Line(String sender, String text, long when) { this.sender = sender; this.text = text; this.when = when; }
+    }
+    private static final Map<String, List<Line>> unread = new HashMap<>();
 
     private Notifications() {}
 
@@ -49,6 +77,9 @@ public final class Notifications
             return;
         // Opening the app is reading what its notifications were about, as
         // in the phone app. The connection's own notification stays.
+        synchronized (unread) {
+            unread.clear();
+        }
         manager(activity).cancelAll();
         ConnectionService.start(activity);
         prepare(activity);
@@ -78,10 +109,11 @@ public final class Notifications
         manager(context).createNotificationChannels(Arrays.asList(messages, quiet, connection));
     }
 
-    // One notification per chat, replaced by the next message in it. Called
-    // from the daemon's thread.
+    // One notification per chat, a conversation as in WhatsApp's app: each
+    // message beside its writer, the latest few kept, replaced as more come.
+    // Called from the daemon's thread.
     public static void post(Context context, String chatJid, String title, String body, String iconPath,
-                            boolean silent)
+                            boolean silent, String sender, String text, boolean group)
     {
         if (appVisible || chatJid == null || chatJid.isEmpty())
             return;
@@ -93,22 +125,105 @@ public final class Notifications
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent pending = PendingIntent.getActivity(app, chatJid.hashCode(), open,
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        long now = System.currentTimeMillis();
+        String said = text == null || text.isEmpty() ? body : text;
+        String writer = group && sender != null && !sender.isEmpty() ? sender : title;
+        List<Line> lines;
+        int waiting = 0;
+        synchronized (unread) {
+            List<Line> kept = unread.get(chatJid);
+            if (kept == null) {
+                kept = new ArrayList<>();
+                unread.put(chatJid, kept);
+            }
+            kept.add(new Line(writer, said, now));
+            while (kept.size() > KEPT)
+                kept.remove(0);
+            lines = new ArrayList<>(kept);
+            for (List<Line> chat : unread.values())
+                waiting += chat.size();
+        }
+        // Small and compressed: every message carries its writer's picture
+        // into the notification, which must stay well under Binder's 1 MB.
+        Bitmap picture = square(iconPath);
+        Icon pictureIcon = picture != null ? compressed(picture, Bitmap.CompressFormat.JPEG) : null;
+        Notification.MessagingStyle style = new Notification.MessagingStyle(new Person.Builder().setName("You").build())
+            .setConversationTitle(group ? title : null)
+            .setGroupConversation(group);
+        for (Line line : lines) {
+            Person.Builder writerBuilder = new Person.Builder().setName(line.sender).setKey(group ? line.sender : chatJid);
+            // A one-to-one chat's picture is its writer's.
+            if (!group && pictureIcon != null)
+                writerBuilder.setIcon(pictureIcon);
+            style.addMessage(line.text, line.when, writerBuilder.build());
+        }
         Notification.Builder builder = new Notification.Builder(app, silent ? CHANNEL_QUIET : CHANNEL_MESSAGES)
             .setSmallIcon(smallIcon(app))
+            .setColor(ACCENT)
             .setContentTitle(title)
             .setContentText(body)
-            .setStyle(new Notification.BigTextStyle().bigText(body))
+            .setStyle(style)
             .setCategory(Notification.CATEGORY_MESSAGE)
             .setContentIntent(pending)
+            .setGroup(GROUP)
             .setAutoCancel(true)
             .setShowWhen(true)
-            .setWhen(System.currentTimeMillis());
-        if (iconPath != null && !iconPath.isEmpty()) {
-            Bitmap avatar = BitmapFactory.decodeFile(iconPath);
-            if (avatar != null)
-                builder.setLargeIcon(avatar);
-        }
-        manager(app).notify(chatJid, 1, builder.build());
+            .setWhen(now);
+        if (picture != null)
+            builder.setLargeIcon(compressed(round(picture), Bitmap.CompressFormat.PNG));
+        NotificationManager manager = manager(app);
+        manager.notify(chatJid, 1, builder.build());
+        // The summary heads the bundle and is all a watch or a crowded shade
+        // shows. It stays silent: the chat's own notification made the sound.
+        Notification summary = new Notification.Builder(app, CHANNEL_QUIET)
+            .setSmallIcon(smallIcon(app))
+            .setColor(ACCENT)
+            .setContentTitle("WhatsAppGo")
+            .setContentText(waiting == 1 ? "1 new message" : waiting + " new messages")
+            .setCategory(Notification.CATEGORY_MESSAGE)
+            .setContentIntent(PendingIntent.getActivity(app, 0,
+                new Intent(app, WhatsAppGoActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE))
+            .setGroup(GROUP)
+            .setGroupSummary(true)
+            .setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN)
+            .setAutoCancel(true)
+            .build();
+        manager.notify(SUMMARY_TAG, 1, summary);
+    }
+
+    // A chat's picture, its middle square at most PICTURE pixels across;
+    // null when there is none or it does not decode.
+    private static final int PICTURE = 128;
+    private static Bitmap square(String path)
+    {
+        if (path == null || path.isEmpty())
+            return null;
+        Bitmap source = BitmapFactory.decodeFile(path);
+        if (source == null)
+            return null;
+        int side = Math.min(source.getWidth(), source.getHeight());
+        Bitmap middle = Bitmap.createBitmap(source, (source.getWidth() - side) / 2, (source.getHeight() - side) / 2, side, side);
+        return side > PICTURE ? Bitmap.createScaledBitmap(middle, PICTURE, PICTURE, true) : middle;
+    }
+
+    // The picture cut to a circle, as WhatsApp's notifications show it.
+    private static Bitmap round(Bitmap square)
+    {
+        int side = square.getWidth();
+        Bitmap circle = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888);
+        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        paint.setShader(new BitmapShader(square, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP));
+        new Canvas(circle).drawCircle(side / 2f, side / 2f, side / 2f, paint);
+        return circle;
+    }
+
+    private static Icon compressed(Bitmap bitmap, Bitmap.CompressFormat format)
+    {
+        java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+        bitmap.compress(format, 85, bytes);
+        byte[] data = bytes.toByteArray();
+        return Icon.createWithData(data, 0, data.length);
     }
 
     // A secret of this install's, which only this app's notifications carry.

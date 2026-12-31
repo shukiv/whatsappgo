@@ -74,9 +74,16 @@ adb shell input keyevent KEYCODE_HOME
 sleep 3
 adb shell setprop debug.whatsappgo.notify_test 1
 posted=0
+conversation=0
 for _ in $(seq 20); do
     if adb shell dumpsys notification --noredact | grep -qF "${test_key}"; then
         posted=1
+        # A conversation, as WhatsApp's: the record from its key to the next.
+        if adb shell dumpsys notification --noredact \
+                | awk -v key="${test_key}" 'index($0, key) { on = 1 } on && /NotificationRecord\(/ && !index($0, key) { exit } on' \
+                | grep -qF 'Notification$MessagingStyle'; then
+            conversation=1
+        fi
         break
     fi
     sleep 1
@@ -110,6 +117,10 @@ if [ "${service}" -ne 1 ]; then
 fi
 if [ "${posted}" -ne 1 ]; then
     echo "The daemon's test notification never showed; see ${out}/logcat.txt" >&2
+    exit 1
+fi
+if [ "${conversation}" -ne 1 ]; then
+    echo "The daemon's test notification is not a conversation (MessagingStyle); see ${out}/logcat.txt" >&2
     exit 1
 fi
 if [ "${cleared}" -ne 1 ]; then

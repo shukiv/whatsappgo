@@ -35,8 +35,11 @@ static int whatsappgo_notify_test_wanted(void) {
 
 // The app's function that posts an Android notification. Go cannot call a C
 // function pointer itself, so these hold it and call it.
+// Keep in step with postAndroidNotification in desktop/src/main.cpp: the
+// function crosses as a bare pointer, so a mismatch compiles and then fails.
 typedef void (*whatsappgo_notify_fn)(const char *chat, const char *title, const char *body,
-                                     const char *icon, int silent);
+                                     const char *icon, int silent, const char *sender,
+                                     const char *text, int group);
 static whatsappgo_notify_fn whatsappgo_notify_handler;
 
 static void whatsappgo_set_notify_handler(void *handler) {
@@ -47,11 +50,12 @@ static int whatsappgo_has_notify_handler(void) {
 	return __atomic_load_n(&whatsappgo_notify_handler, __ATOMIC_ACQUIRE) != NULL;
 }
 
-static int whatsappgo_notify(const char *chat, const char *title, const char *body, const char *icon, int silent) {
+static int whatsappgo_notify(const char *chat, const char *title, const char *body, const char *icon, int silent,
+                             const char *sender, const char *text, int group) {
 	whatsappgo_notify_fn handler = __atomic_load_n(&whatsappgo_notify_handler, __ATOMIC_ACQUIRE);
 	if (handler == NULL)
 		return 0;
-	handler(chat, title, body, icon, silent);
+	handler(chat, title, body, icon, silent, sender, text, group);
 	return 1;
 }
 */
@@ -98,8 +102,8 @@ type androidNotifier struct{}
 var errNoNotificationHandler = errors.New("the app registered no notification handler")
 
 func (androidNotifier) Notify(_ context.Context, message notify.Message) error {
-	texts := make([]*C.char, 0, 4)
-	for _, text := range []string{message.ChatJID, message.Title, message.Body, message.IconPath} {
+	texts := make([]*C.char, 0, 6)
+	for _, text := range []string{message.ChatJID, message.Title, message.Body, message.IconPath, message.Sender, message.Text} {
 		texts = append(texts, C.CString(text))
 	}
 	defer func() {
@@ -111,7 +115,11 @@ func (androidNotifier) Notify(_ context.Context, message notify.Message) error {
 	if message.Silent {
 		silent = 1
 	}
-	if C.whatsappgo_notify(texts[0], texts[1], texts[2], texts[3], silent) == 0 {
+	group := C.int(0)
+	if message.Group {
+		group = 1
+	}
+	if C.whatsappgo_notify(texts[0], texts[1], texts[2], texts[3], silent, texts[4], texts[5], group) == 0 {
 		return errNoNotificationHandler
 	}
 	return nil
@@ -135,7 +143,7 @@ func notificationSelfTest() {
 		if C.whatsappgo_notify_test_wanted() == 0 {
 			continue
 		}
-		message := notify.Message{ChatJID: notificationTestChat, Title: "WhatsAppGo", Body: "Notification test"}
+		message := notify.Message{ChatJID: notificationTestChat, Title: "WhatsAppGo", Body: "Notification test", Text: "Notification test"}
 		if err := (androidNotifier{}).Notify(context.Background(), message); err != nil {
 			log.Printf("the test notification was not posted: %v", err)
 		} else {
@@ -147,7 +155,8 @@ func notificationSelfTest() {
 
 // WhatsAppGoSetNotificationHandler registers the app's function that posts a
 // notification: void (const char *chat, const char *title, const char *body,
-// const char *icon, int silent). It is called on one of the daemon's threads.
+// const char *icon, int silent, const char *sender, const char *text, int group).
+// It is called on one of the daemon's threads.
 //
 //export WhatsAppGoSetNotificationHandler
 func WhatsAppGoSetNotificationHandler(handler unsafe.Pointer) {

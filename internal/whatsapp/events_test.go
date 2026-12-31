@@ -2024,3 +2024,50 @@ func TestStatusUpdatesFromBeforeLinkingAreKept(t *testing.T) {
 		t.Fatalf("status groups = %+v, want George's one update", groups)
 	}
 }
+
+// Android's conversation notification names each message's writer beside
+// it, so the notifier gets the writer and the message apart, not only the
+// "Writer: message" line the desktop shows.
+func TestAGroupNotificationCarriesItsWriterApart(t *testing.T) {
+	st, err := localstore.OpenMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	ctx := context.Background()
+	group := types.NewJID("120363000000000001", types.GroupServer)
+	writer := types.NewJID("573001234567", types.DefaultUserServer)
+	// Pictures on file keep the notifications from fetching them.
+	for _, chat := range []model.Chat{
+		{JID: group.String(), Title: "Book club", AvatarPath: "/nonexistent/group.jpg"},
+		{JID: writer.String(), Title: "Carl", AvatarPath: "/nonexistent/carl.jpg"},
+	} {
+		if err := st.UpsertChat(ctx, chat); err != nil {
+			t.Fatal(err)
+		}
+	}
+	notifier := &recordingNotifier{got: make(chan notify.Message, 2)}
+	c := &Client{store: st, baseCtx: ctx, notifier: notifier, subs: make(map[uint64]func(gateway.Event))}
+	receive := func(chat types.JID, isGroup bool, id string) notify.Message {
+		c.handleMessage(&waEvents.Message{
+			Info: types.MessageInfo{MessageSource: types.MessageSource{Chat: chat, Sender: writer, IsGroup: isGroup},
+				ID: id, PushName: "Carl", Timestamp: time.UnixMilli(5)},
+			Message: &waE2E.Message{Conversation: proto.String("see you at eight")},
+		})
+		select {
+		case shown := <-notifier.got:
+			return shown
+		case <-time.After(2 * time.Second):
+			t.Fatalf("no notification for %s", id)
+			return notify.Message{}
+		}
+	}
+	inGroup := receive(group, true, "group-1")
+	if inGroup.Body != "Carl: see you at eight" || inGroup.Sender != "Carl" || inGroup.Text != "see you at eight" || !inGroup.Group {
+		t.Fatalf("a group's notification: %#v", inGroup)
+	}
+	direct := receive(writer, false, "direct-1")
+	if direct.Body != "see you at eight" || direct.Sender != "" || direct.Text != "see you at eight" || direct.Group {
+		t.Fatalf("a one-to-one notification: %#v", direct)
+	}
+}
