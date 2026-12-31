@@ -3010,13 +3010,14 @@ ApplicationWindow {
                         anchors.bottom: parent.bottom
                         anchors.rightMargin: 16
                         anchors.bottomMargin: 12
-                        width: 44
-                        height: 44
+                        // WhatsApp's app: a smaller button with a double chevron.
+                        width: window.touchFirst ? 36 : 44
+                        height: width
                         z: 2
                         visible: messageList.count > 0 && !messageList.followTail
                                  && !messageList.nearTail()
-                        iconSource: Qt.resolvedUrl("icons/chevron-down.svg")
-                        iconSize: 22
+                        iconSource: Qt.resolvedUrl(window.touchFirst ? "icons/chevrons-down.svg" : "icons/chevron-down.svg")
+                        iconSize: window.touchFirst ? 20 : 22
                         iconTint: Theme.iconMuted
                         focusPolicy: Qt.StrongFocus
                         Accessible.name: qsTr("Scroll to latest message")
@@ -3025,7 +3026,9 @@ ApplicationWindow {
                         ToolTip.delay: 650
                         onClicked: {
                             messageList.jumpToLatest()
-                            composer.forceActiveFocus()
+                            // On a phone the focus would open the keyboard.
+                            if (!window.touchFirst)
+                                composer.forceActiveFocus()
                         }
                         background: Item {
                             Rectangle {

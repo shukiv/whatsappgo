@@ -6936,7 +6936,6 @@ QtObject {
                     && shown("messageSelectionPhoneDeleteButton") && shown("messageSelectionForwardButton")
                     && shown("messageSelectionMenuButton") && !shown("messageSelectionDeleteButton")
                     && !shown("messageSelectionEditButton");
-                for (const char *name : {"messageSelectionReplyButton", "messageSelectionStarButton", "messageSelectionPhoneDeleteButton", "messageSelectionForwardButton", "messageSelectionMenuButton", "messageSelectionDeleteButton", "messageSelectionEditButton"})
                 require(heldOne && noMenu && pill && ownBar,
                         QStringLiteral("holding a message on a phone: selected one %1, no menu %2, reactions above it %3, "
                                        "Reply/Star/Delete/Forward/menu bar %4").arg(heldOne).arg(noMenu).arg(pill).arg(ownBar));
@@ -7071,6 +7070,25 @@ QtObject {
                                 && !popupOpen(own, "quickReactionPopup"),
                             QStringLiteral("one Back did not end the selection and its reactions"));
                 }
+            }
+            // WhatsApp's app: a small button with a double chevron, and a tap
+            // only scrolls; it does not open the keyboard.
+            {
+                messageList->forceActiveFocus();
+                browseOlder();
+                auto *jump = qobject_cast<QQuickItem *>(mainRoot->findChild<QObject *>(QStringLiteral("jumpToLatestButton")));
+                const bool shown = jump && jump->isVisible() && jump->width() <= 36.0
+                    && jump->property("iconSource").toUrl().toString().endsWith(QStringLiteral("icons/chevrons-down.svg"));
+                if (jump) {
+                    const QPoint at = jump->mapToScene(QPointF(jump->width() / 2, jump->height() / 2)).toPoint();
+                    Thumb(applicationWindow, thumb).press(0, at, applicationWindow).commit();
+                    pump(60);
+                    Thumb(applicationWindow, thumb).release(0, at, applicationWindow).commit();
+                    settle();
+                }
+                require(shown && messageList->property("followTail").toBool() && !composer->hasActiveFocus(),
+                        QStringLiteral("the phone's scroll-down button: small with two chevrons %1, back at the newest %2, keyboard kept shut %3")
+                            .arg(shown).arg(messageList->property("followTail").toBool()).arg(!composer->hasActiveFocus()));
             }
             mainRoot->setProperty("touchFirst", false);
             touchTheme->setProperty("touchLinks", false);
