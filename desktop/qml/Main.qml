@@ -5938,7 +5938,10 @@ ApplicationWindow {
         }
         ColumnLayout {
             Layout.fillWidth: true
-            // Right, also when a layout gives the column only its own width.
+            // A layout of buttons that do not stretch is no wider than they
+            // are, and the dialog's body with it; then "right" is the body's
+            // right, not the dialog's.
+            Layout.maximumWidth: Number.POSITIVE_INFINITY
             Layout.alignment: Qt.AlignRight
             Layout.bottomMargin: 20
             spacing: 8

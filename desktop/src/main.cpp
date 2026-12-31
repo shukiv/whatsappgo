@@ -7253,17 +7253,19 @@ QtObject {
                     const bool asked = question && question->property("visible").toBool() && messageDeletes == deletesBefore
                         && shown("deleteForEveryoneButton") && shown("deleteForMeButton");
                     // WhatsApp's app: plain green words, one under another,
-                    // flush with the dialog's right side.
+                    // flush with the dialog's right side, inside its 24 of
+                    // padding. The dialog's own edge, not its body's: the body
+                    // can be narrower than the dialog.
                     QStringList choices;
+                    auto *card = question->property("contentItem").value<QQuickItem *>();
                     for (const char *name : {"deleteForEveryoneButton", "deleteForMeButton", "deleteCancelButton"}) {
                         auto *choice = item(name);
                         auto *frame = choice ? choice->property("background").value<QQuickItem *>() : nullptr;
-                        auto *body = question->findChild<QQuickItem *>(QStringLiteral("dialogBody"));
                         const qreal right = choice ? choice->mapToScene(QPointF(choice->width(), 0)).x() : -1;
-                        const qreal bodyRight = body ? body->mapToScene(QPointF(body->width(), 0)).x() : -2;
-                        choices << QStringLiteral("%1/%2").arg(qRound(bodyRight - right)).arg(frame ? frame->property("border").value<QObject *>()->property("width").toInt() : -1);
+                        const qreal cardRight = card ? card->mapToScene(QPointF(card->width(), 0)).x() : -2;
+                        choices << QStringLiteral("%1/%2").arg(qRound(cardRight - right)).arg(frame ? frame->property("border").value<QObject *>()->property("width").toInt() : -1);
                     }
-                    require(choices.join(QLatin1Char(' ')) == QStringLiteral("0/0 0/0 0/0"),
+                    require(choices.join(QLatin1Char(' ')) == QStringLiteral("24/0 24/0 24/0"),
                             QStringLiteral("the phone's delete choices (gap to the right side/border): %1").arg(choices.join(QLatin1Char(' '))));
                     tapItem(item("deleteForEveryoneButton"));
                     for (int waited = 0; waited < 30 && messageDeletes == deletesBefore; ++waited)
