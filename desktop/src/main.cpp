@@ -2336,6 +2336,19 @@ ApplicationWindow {
                     && formatted.contains(QStringLiteral("'Droid Sans Mono'"))
                     && !formatted.contains(QLatin1Char('*')) && !formatted.contains(QLatin1Char('`'));
                 const bool nested = rich(QStringLiteral("*_both_* and _*both*_")).contains(QStringLiteral("<b><i>both</i></b> and <i><b>both</b></i>"));
+                // WhatsApp Web's code is smaller and muted on a faint box; the
+                // phone keeps the body's size.
+                const QString codeMode = theme->property("preferredMode").toString();
+                const bool codePalette = theme->property("androidPalette").toBool();
+                theme->setProperty("preferredMode", QStringLiteral("light"));
+                theme->setProperty("androidPalette", false);
+                const QString webCode = rich(QStringLiteral("`mono`"));
+                theme->setProperty("androidPalette", true);
+                const QString phoneCode = rich(QStringLiteral("`mono`"));
+                theme->setProperty("androidPalette", codePalette);
+                theme->setProperty("preferredMode", codeMode);
+                const bool codeLook = webCode.contains(QStringLiteral("background-color:#080b141a;color:#b30b141a;font-size:13px;\">mono</code>"))
+                    && phoneCode.contains(QStringLiteral("background-color:#eceff1;\">mono</code>"));
                 const QString block = rich(QStringLiteral("before\n```\nline *one*\n_two_\n```\nafter *x*"));
                 const bool blockKept = block.contains(QStringLiteral("line *one*<br>_two_</code>"))
                     && block.contains(QStringLiteral("after <b>x</b>"));
@@ -2367,8 +2380,8 @@ ApplicationWindow {
                 rich(QStringLiteral(" *x").repeated(30000) + QStringLiteral("x* ").repeated(30000));
                 rich(QStringLiteral("```").repeated(30001));
                 const qint64 formattingTook = formatting.elapsed();
-                if (!styled || !nested || !blockKept || !listed || !runsOn || !untouched || !linkWhole || formattingTook > 2000) {
-                    qWarning() << "WhatsApp formatting: styled" << styled << "nested" << nested << "block" << blockKept
+                if (!styled || !nested || !codeLook || !blockKept || !listed || !runsOn || !untouched || !linkWhole || formattingTook > 2000) {
+                    qWarning() << "WhatsApp formatting: styled" << styled << "nested" << nested << "code" << webCode << phoneCode << "block" << blockKept
                                << "list" << listed << "no list after a mention" << runsOn << afterMention.toString()
                                << "plain text untouched" << untouched << "link whole" << linkWhole
                                << "long texts took" << formattingTook << "ms" << formatted << block;
