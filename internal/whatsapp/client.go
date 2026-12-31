@@ -428,7 +428,7 @@ func (c *Client) SendText(ctx context.Context, req gateway.TextRequest) (model.M
 	if quoteChatJID == "" {
 		quoteChatJID = req.ChatJID
 	}
-	quote := c.replyContext(ctx, quoteChatJID, req.ReplyTo)
+	quote := c.replyContextIn(ctx, req.ChatJID, quoteChatJID, req.ReplyTo)
 	if quote != nil && quoteChatJID != req.ChatJID {
 		// A reply to another chat's message (a group's, privately, or a
 		// status) says which chat it quotes.
@@ -1435,6 +1435,12 @@ func (c *Client) selfJID() string {
 }
 
 func (c *Client) replyContext(ctx context.Context, chatJID, replyTo string) *waE2E.ContextInfo {
+	return c.replyContextIn(ctx, chatJID, chatJID, replyTo)
+}
+
+// replyContextIn quotes a message of chatJID in a reply sent to destination,
+// which differs for a private reply to a group's message or to a status.
+func (c *Client) replyContextIn(ctx context.Context, destination, chatJID, replyTo string) *waE2E.ContextInfo {
 	if replyTo == "" {
 		return nil
 	}
@@ -1442,7 +1448,7 @@ func (c *Client) replyContext(ctx context.Context, chatJID, replyTo string) *waE
 	// phone given this chat there took the quote for one from elsewhere.
 	info := &waE2E.ContextInfo{StanzaID: proto.String(replyTo)}
 	if quoted, err := c.store.GetMessage(ctx, chatJID, replyTo); err == nil {
-		if participant := c.quotedParticipant(ctx, chatJID, quoted); participant != "" {
+		if participant := c.quotedParticipant(ctx, destination, chatJID, quoted); participant != "" {
 			info.Participant = proto.String(participant)
 		}
 		if quoted.Kind == "view_once" {
@@ -1473,12 +1479,16 @@ func (c *Client) replyContext(ctx context.Context, chatJID, replyTo string) *waE
 // message in the address space the chat uses. Given this device's address
 // in a chat kept by LID, the other phone did not know the writer and named
 // itself instead (G72).
-func (c *Client) quotedParticipant(ctx context.Context, chatJID string, quoted model.Message) string {
+func (c *Client) quotedParticipant(ctx context.Context, destination, chatJID string, quoted model.Message) string {
 	chat, _ := types.ParseJID(chatJID)
 	if quoted.FromMe {
-		lid := c.wa.Store.GetLID()
-		if !lid.IsEmpty() && (chat.Server == types.HiddenUserServer ||
-			(chat.Server == types.GroupServer && c.groupHidesNumbers(ctx, chat, quoted.SenderJID))) {
+		// The number stays out where either chat keeps it out.
+		hides := func(jid string) bool {
+			at, _ := types.ParseJID(jid)
+			return at.Server == types.HiddenUserServer ||
+				(at.Server == types.GroupServer && c.groupHidesNumbers(ctx, at, quoted.SenderJID))
+		}
+		if lid := c.wa.Store.GetLID(); !lid.IsEmpty() && (hides(chatJID) || (destination != chatJID && hides(destination))) {
 			return lid.ToNonAD().String()
 		}
 		if c.wa.Store.ID != nil {

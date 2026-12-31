@@ -62,4 +62,9 @@ func TestAReplyNamesTheQuotedWriterAsWhatsAppDoes(t *testing.T) {
 			t.Errorf("%s: a same-chat quote names the chat %q", tc.id, info.GetRemoteJID())
 		}
 	}
+	// Quoting one's own message from a chat that shows numbers into one that
+	// hides them: the reply goes where they are hidden.
+	if got := c.replyContextIn(ctx, group, pnChat, "own-pn").GetParticipant(); got != "100000000000001@lid" {
+		t.Errorf("one's own message quoted into a group that hides numbers is named %q", got)
+	}
 }
