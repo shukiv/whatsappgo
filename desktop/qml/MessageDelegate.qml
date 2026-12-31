@@ -691,12 +691,15 @@ Item {
         id: encryptionNotice
         objectName: "encryptionNotice"
         visible: root.encryptionNoticeShown
-        width: Math.min(root.width - 48, encryptionNoticeText.implicitWidth + 24)
+        // About 39 points in from each side, as in the app.
+        width: Math.min(root.width - 78, encryptionNoticeText.implicitWidth + 24)
         height: visible ? encryptionNoticeText.height + 16 : 0
         x: Math.round((root.width - width) / 2)
         y: root.startsDay ? 42 : 8
         radius: 8
         color: Theme.encryptionNotice
+        // Where the centred first line starts, for the lock in front of it.
+        property real firstLineWidth: 0
 
         Label {
             id: encryptionNoticeText
@@ -705,12 +708,28 @@ Item {
             y: 8
             width: Math.min(implicitWidth, encryptionNotice.width - 24)
             textFormat: Text.StyledText
-            text: qsTr("Messages and calls are end-to-end encrypted. Only people in this chat can read, listen to, or share them.")
+            // The no-break spaces keep room for the lock.
+            text: "&nbsp;&nbsp;&nbsp;&nbsp;"
+                + qsTr("Messages and calls are end-to-end encrypted. Only people in this chat can read, listen to, or share them.")
                 + " <b>" + qsTr("Learn more") + "</b>"
             color: Theme.encryptionNoticeText
             font.pixelSize: 13
             wrapMode: Text.Wrap
             horizontalAlignment: Text.AlignHCenter
+            onLineLaidOut: line => {
+                if (line.number === 0)
+                    encryptionNotice.firstLineWidth = line.implicitWidth
+            }
+        }
+
+        TintedIcon {
+            objectName: "encryptionNoticeLock"
+            x: encryptionNoticeText.x + Math.max(0, (encryptionNoticeText.width - encryptionNotice.firstLineWidth) / 2)
+            y: encryptionNoticeText.y + 3
+            width: 11
+            height: 11
+            source: Qt.resolvedUrl("icons/lock.svg")
+            tint: Theme.encryptionNoticeText
         }
 
         TapHandler {

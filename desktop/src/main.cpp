@@ -9887,7 +9887,12 @@ QtObject {
                     QQuickItem *row = nullptr;
                     QMetaObject::invokeMethod(messageList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, index));
                     auto *notice = row ? row->findChild<QQuickItem *>(QStringLiteral("encryptionNotice")) : nullptr;
-                    shown += !row ? QLatin1Char('?') : notice && notice->isVisible() && notice->height() > 0 ? QLatin1Char('1') : QLatin1Char('0');
+                    auto *lock = notice ? notice->findChild<QQuickItem *>(QStringLiteral("encryptionNoticeLock")) : nullptr;
+                    // The lock sits where the centred first line starts.
+                    const bool lockPlaced = lock && notice->property("firstLineWidth").toReal() > 0
+                        && lock->x() >= 12 && lock->x() + lock->width() < notice->width() / 2;
+                    shown += !row ? QLatin1Char('?') : notice && notice->isVisible() && notice->height() > 0
+                        ? (lockPlaced ? QLatin1Char('1') : QLatin1Char('x')) : QLatin1Char('0');
                 }
                 return shown + QStringLiteral(" start ") + QString::number(backend.property("historyStartReached").toBool());
             };
