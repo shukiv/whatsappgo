@@ -46,8 +46,9 @@ QtObject {
     function digitRun(source, needle) {
         if (!/^[+\d\s().-]+$/.test(needle))
             return [-1, -1]
+        // Two digits are too few to tell a number from "1.2" in a sentence.
         const wanted = needle.replace(/\D/g, "")
-        if (wanted.length === 0)
+        if (wanted.length < 3)
             return [-1, -1]
         const positions = []
         let digits = ""

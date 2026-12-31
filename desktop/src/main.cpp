@@ -10094,6 +10094,32 @@ QtObject {
                 }
                 return marked.join(QLatin1Char(','));
             };
+            // And the marks are painted: pixels of the mark's box inside the
+            // bubble that holds the match, none once the search is closed.
+            const auto markPixels = [&] {
+                QMetaObject::invokeMethod(messageList, "forceLayout");
+                settle(50);
+                const QImage shot = mainWindow->grabWindow();
+                const qreal scale = shot.width() / qreal(qMax(1, mainWindow->width()));
+                int painted = 0;
+                const int count = messageList->property("count").toInt();
+                for (int index = 0; index < count; ++index) {
+                    QQuickItem *row = nullptr;
+                    QMetaObject::invokeMethod(messageList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, index));
+                    auto *body = row && row->property("modelData").toMap().value(QStringLiteral("id")).toString() == QStringLiteral("narrow-2")
+                        ? row->findChild<QQuickItem *>(QStringLiteral("messageBody")) : nullptr;
+                    if (!body)
+                        continue;
+                    const QRect area = QRectF(body->mapRectToScene(QRectF(0, 0, body->width(), body->height())).topLeft() * scale,
+                                              QSizeF(body->width(), body->height()) * scale).toRect() & shot.rect();
+                    for (int y = area.top(); y <= area.bottom(); ++y)
+                        for (int x = area.left(); x <= area.right(); ++x) {
+                            const auto name = QColor(shot.pixel(x, y)).name();
+                            painted += name == QStringLiteral("#eaedee") || name == QStringLiteral("#ffff00");
+                        }
+                }
+                return painted;
+            };
             const QString opened = searchScreen() + (searchField && searchField->hasActiveFocus() ? QStringLiteral(" typing") : QString());
             if (searchField) {
                 searchField->setProperty("text", QStringLiteral("Station"));
@@ -10102,6 +10128,7 @@ QtObject {
             settle(300);
             const QString found = searchScreen();
             const QString marked = marks();
+            const int paintedMarks = markPixels();
             auto *pill = item("conversationSearchPill");
             const QString bar = QStringLiteral("composer %1 pill %2").arg(shown("composerBar"))
                 .arg(pill && pill->isVisible() && pill->property("radius").toReal() >= pill->height() / 2 - 0.5);
@@ -10119,13 +10146,14 @@ QtObject {
             settle(200);
             const QString closed = searchScreen() + QLatin1Char(' ') + backend.property("conversationQuery").toString();
             const QString unmarked = marks();
+            const int paintedAfter = markPixels();
             const QChar composerBack = shown("composerBar");
             mainRoot->setProperty("touchFirst", wasTouch);
             settle(100);
             require(marked == QStringLiteral("narrow-2:station") && bar == QStringLiteral("composer 0 pill 1")
-                        && unmarked.isEmpty() && composerBack == QLatin1Char('1'),
-                    QStringLiteral("the phone's chat search marks \"%1\" (%2); after Back marks \"%3\", composer %4")
-                        .arg(marked, bar, unmarked).arg(composerBack));
+                        && unmarked.isEmpty() && composerBack == QLatin1Char('1') && paintedMarks > 20 && paintedAfter == 0,
+                    QStringLiteral("the phone's chat search marks \"%1\" (%2, %5 px painted); after Back marks \"%3\" (%6 px), composer %4")
+                        .arg(marked, bar, unmarked).arg(composerBack).arg(paintedMarks).arg(paintedAfter));
             require(opened == QStringLiteral("1001 100 typing") && found == QStringLiteral("1001 011")
                         && newest == QStringLiteral("narrow-long") && olderHit == QStringLiteral("narrow-1")
                         && closed.startsWith(QStringLiteral("0101 ")) && closed.endsWith(QLatin1Char(' ')),
@@ -10333,6 +10361,8 @@ QtObject {
         require(numberText == QStringLiteral("+57 <font color=\"#25D366\"><b>300 1234</b></font>567"),
                 QStringLiteral("a number typed without spaces read \"%1\"").arg(numberText));
         const auto wordsText = highlighted(QStringLiteral("SearchHighlight.markup('Room 12 and 34', '1234', '#25D366')"));
+        const auto shortText = highlighted(QStringLiteral("SearchHighlight.markup('version 1.2', '12', '#25D366')"));
+        require(shortText == QStringLiteral("version 1.2"), QStringLiteral("two digits were marked across a dot: \"%1\"").arg(shortText));
         require(wordsText == QStringLiteral("Room 12 and 34"),
                 QStringLiteral("digits with words between them were marked: \"%1\"").arg(wordsText));
 

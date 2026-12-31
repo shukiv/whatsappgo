@@ -4205,9 +4205,9 @@ ApplicationWindow {
                                         }
                                     }
                                     // A click turns Send into the microphone
-                                    // under a still pointer; as on WhatsApp
-                                    // Web, its tip waits until the pointer
-                                    // leaves.
+                                    // under a still pointer; its tip waits
+                                    // until the pointer leaves, so it does not
+                                    // sit over the new bubble.
                                     property bool tipDismissed: false
                                     onPressed: tipDismissed = true
                                     onHoveredChanged: if (!hovered) tipDismissed = false
