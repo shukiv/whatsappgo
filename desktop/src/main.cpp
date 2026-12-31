@@ -10177,6 +10177,40 @@ QtObject {
                         .arg(asked).arg(unstarsBeforeYes).arg(unstars).arg(plainHeading));
             mainRoot->setProperty("touchFirst", false);
         }
+        // Fast typing into the chat search loses nothing, even while the
+        // daemon answers each keystroke with results.
+        {
+            auto *field = mainRoot->findChild<QQuickItem *>(QStringLiteral("chatSearchField"));
+            auto *typingWindow = qobject_cast<QQuickWindow *>(mainRoot);
+            if (!field || !typingWindow) {
+                qInfo() << "FAIL: no chat search field to type into";
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+            field->setProperty("text", QString());
+            field->forceActiveFocus();
+            QCoreApplication::processEvents();
+            const QString typed = QStringLiteral("hola mundo12");
+            for (const QChar letter : typed) {
+                const int key = letter.isDigit() ? Qt::Key_0 + letter.digitValue()
+                    : letter == u' ' ? Qt::Key_Space : Qt::Key_A + (letter.toUpper().unicode() - u'A');
+                QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier, QString(letter));
+                QKeyEvent release(QEvent::KeyRelease, key, Qt::NoModifier, QString(letter));
+                QCoreApplication::sendEvent(typingWindow, &press);
+                QCoreApplication::sendEvent(typingWindow, &release);
+                QElapsedTimer gap;
+                gap.start();
+                while (gap.elapsed() < 15)
+                    QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
+            }
+            QElapsedTimer quiet;
+            quiet.start();
+            while (quiet.elapsed() < 600)
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+            const QString got = field->property("text").toString();
+            require(got == typed && field->hasActiveFocus(),
+                    QStringLiteral("typing \"%1\" fast into the chat search left \"%2\" (focus kept %3)")
+                        .arg(typed, got).arg(field->hasActiveFocus()));
+        }
         return passed ? EXIT_SUCCESS : EXIT_FAILURE;
     }
     if (backendLifecycleTest) {
