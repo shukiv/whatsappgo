@@ -727,10 +727,11 @@ Item {
         TintedIcon {
             objectName: "encryptionNoticeLock"
             x: encryptionNoticeText.x + Math.max(0, (encryptionNoticeText.width - encryptionNotice.firstLineWidth) / 2)
-            y: encryptionNoticeText.y + 3
-            width: 11
-            height: 11
-            source: Qt.resolvedUrl("icons/lock.svg")
+            // A small filled lock, as tall as the capitals, as in the app.
+            y: encryptionNoticeText.y + 1.5
+            width: 12
+            height: 12
+            source: Qt.resolvedUrl("icons/lock-filled.svg")
             tint: Theme.encryptionNoticeText
         }
 
