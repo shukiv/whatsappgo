@@ -1935,6 +1935,29 @@ ApplicationWindow {
                             text: window.selectedChatsAllFavorite ? qsTr("Remove from Favorites") : qsTr("Add to Favorites")
                             onClicked: { chatSelectionMenu.close(); window.favoriteSelectedChats() }
                         }
+                        // One picked chat also gets the row menu's Clear chat
+                        // and, for a person, Block: a hold no longer opens that menu.
+                        WhatsAppMenuItem {
+                            objectName: "chatSelectionClearItem"
+                            visible: window.selectedChatJids.length === 1
+                            text: qsTr("Clear chat")
+                            onClicked: { chatSelectionMenu.close(); clearPickedChatDialog.open() }
+                        }
+                        WhatsAppMenuItem {
+                            objectName: "chatSelectionBlockItem"
+                            readonly property string jid: window.selectedChatJids.length === 1 ? window.selectedChatJids[0] : ""
+                            readonly property string domain: jid.split("@")[1] || ""
+                            readonly property string userPart: jid.split("@")[0]
+                            readonly property bool blocked: backend.blockedContacts.some(
+                                other => String(other).split("@")[0] === userPart)
+                            visible: jid !== "" && domain !== "g.us" && domain !== "newsletter" && domain !== "broadcast"
+                            text: blocked ? qsTr("Unblock") : qsTr("Block")
+                            onClicked: {
+                                chatSelectionMenu.close()
+                                backend.setContactBlocked(jid, !blocked)
+                                window.endChatSelection()
+                            }
+                        }
                     }
                 }
 
@@ -5882,6 +5905,19 @@ ApplicationWindow {
                 text: qsTr("Always")
                 ButtonGroup.group: muteGroup
             }
+        }
+    }
+    WhatsAppDialog {
+        id: clearPickedChatDialog
+        objectName: "clearPickedChatDialog"
+        title: qsTr("Clear this chat?")
+        subtitle: qsTr("The messages are removed from %1 and from your other devices. The chat itself stays in the list.").arg(Theme.thisDevice)
+        acceptText: qsTr("Clear chat")
+        destructive: true
+        onAccepted: {
+            if (window.selectedChatJids.length === 1)
+                backend.clearChat(window.selectedChatJids[0])
+            window.endChatSelection()
         }
     }
     WhatsAppDialog {

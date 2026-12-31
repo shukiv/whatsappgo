@@ -25,8 +25,11 @@ Rectangle {
     property var selectedIds: []
     readonly property bool selecting: selectedIds.length > 0
     readonly property var selectedItems: root.messages.filter(item => root.selectedIds.indexOf(String(item.id)) >= 0)
-    // Delete and Pin act in the open chat, so only a page for that chat has them.
+    // Delete and Pin act in the open chat, so only a page for that chat has
+    // them, and only for messages of that chat.
     property bool chatActions: false
+    readonly property bool ownChatPicks: root.chatActions && root.selectedItems.length > 0
+        && root.selectedItems.every(item => String(item.chat_jid) === root.chatJid)
 
     signal backRequested()
     signal messageActivated(var item)
@@ -227,10 +230,10 @@ Rectangle {
                 Repeater {
                     model: [
                         { name: "starredUnstarSelected", icon: "icons/star.svg", label: qsTr("Unstar"), shown: true },
-                        { name: "starredDeleteSelected", icon: "icons/delete.svg", label: qsTr("Delete"), shown: root.chatActions },
+                        { name: "starredDeleteSelected", icon: "icons/delete.svg", label: qsTr("Delete"), shown: root.ownChatPicks },
                         { name: "starredCopySelected", icon: "icons/copy.svg", label: qsTr("Copy"), shown: root.selectedIds.length === 1 },
                         { name: "starredForwardSelected", icon: "icons/forward.svg", label: qsTr("Forward"), shown: true },
-                        { name: "starredPinSelected", icon: "icons/pin.svg", label: qsTr("Pin"), shown: root.chatActions && root.selectedIds.length === 1 }
+                        { name: "starredPinSelected", icon: "icons/pin.svg", label: qsTr("Pin"), shown: root.ownChatPicks && root.selectedIds.length === 1 }
                     ]
                     ThemedToolButton {
                         required property var modelData
@@ -427,6 +430,11 @@ Rectangle {
                                 ? SearchHighlight.boxMarkup(MessageSummary.body(row.modelData), root.query, Theme.searchMatchBox, Theme.searchMatchBoxText)
                                 : SearchHighlight.markup(MessageSummary.body(row.modelData), root.searchActive ? root.query : "", Theme.searchMatch)
                             textFormat: boxed ? Text.RichText : Text.StyledText
+                            // Rich text ignores maximumLineCount, so a boxed
+                            // body is cut at three lines here instead.
+                            height: boxed ? Math.min(implicitHeight, Math.ceil(lineMetrics.lineSpacing * 3)) : implicitHeight
+                            clip: boxed
+                            FontMetrics { id: lineMetrics; font: bubbleText.font }
                             color: Theme.text
                             font.pixelSize: 16
                             wrapMode: Text.Wrap

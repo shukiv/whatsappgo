@@ -1219,7 +1219,7 @@ int main(int argc, char *argv[])
                                         {QStringLiteral("chat_title"), QStringLiteral("Family")}, {QStringLiteral("from_me"), false},
                                         {QStringLiteral("sender_jid"), QStringLiteral("573001234568@s.whatsapp.net")}, {QStringLiteral("sender_name"), QStringLiteral("Ana")},
                                         {QStringLiteral("sender_contact"), QStringLiteral("Ana Maria")},
-                                        {QStringLiteral("kind"), QStringLiteral("text")}, {QStringLiteral("body"), QStringLiteral("Dinner on Friday")},
+                                        {QStringLiteral("kind"), QStringLiteral("text")}, {QStringLiteral("body"), QStringLiteral("Dinner on Friday, ") + QStringLiteral("and then a long walk by the river ").repeated(20)},
                                         {QStringLiteral("timestamp"), now - 120000}, {QStringLiteral("starred"), true}},
                             QJsonObject{{QStringLiteral("id"), QStringLiteral("s3")}, {QStringLiteral("chat_jid"), QStringLiteral("573001110001@s.whatsapp.net")},
                                         {QStringLiteral("chat_title"), QStringLiteral("\u05D3\u05E0\u05D4")}, {QStringLiteral("from_me"), false},
@@ -9927,16 +9927,34 @@ QtObject {
             auto *first = listRow(0);
             auto *firstMenu = first ? first->findChild<QObject *>(QStringLiteral("chatContextMenu")) : nullptr;
             if (first)
-                QMetaObject::invokeMethod(first, "pressAndHold");
-            settle(150);
-            const QString held = bar() + (firstMenu && firstMenu->property("visible").toBool() ? QStringLiteral(" menu") : QString())
+                press(first, held);
+            const QString heldBar = bar() + (firstMenu && firstMenu->property("visible").toBool() ? QStringLiteral(" menu") : QString())
                 + (selectedJid().isEmpty() ? QString() : QStringLiteral(" opened"));
+            // One picked chat keeps the row menu's Clear chat and Block.
+            auto *pickMenu = mainRoot->findChild<QObject *>(QStringLiteral("chatSelectionMenu"));
+            const auto menuItems = [&] {
+                // Items read as hidden while their menu is shut.
+                if (pickMenu)
+                    QMetaObject::invokeMethod(pickMenu, "open");
+                settle(100);
+                QStringList shown;
+                for (const char *name : {"chatSelectionClearItem", "chatSelectionBlockItem"}) {
+                    auto *entry = mainRoot->findChild<QObject *>(QLatin1String(name));
+                    if (entry && entry->property("visible").toBool())
+                        shown << QString::fromLatin1(name).mid(13).chopped(4);
+                }
+                if (pickMenu)
+                    QMetaObject::invokeMethod(pickMenu, "close");
+                settle(100);
+                return shown.join(QLatin1Char(','));
+            };
+            const QString oneMenu = menuItems();
             auto *badge = first ? findItem(first, QStringLiteral("chatSelectedBadge")) : nullptr;
             const bool ticked = badge && badge->isVisible();
             if (auto *second = listRow(1))
-                QMetaObject::invokeMethod(second, "clicked");
-            settle(150);
+                press(second, 40);
             const QString two = bar() + (selectedJid().isEmpty() ? QString() : QStringLiteral(" opened"));
+            const QString twoMenu = menuItems();
             auto *deleteChats = mainRoot->findChild<QObject *>(QStringLiteral("deleteChatsDialog"));
             const QString deleteTitle = deleteChats ? deleteChats->property("title").toString() : QString();
             QMetaObject::invokeMethod(mainRoot, "muteSelectedChats");
@@ -9954,11 +9972,13 @@ QtObject {
             const QString dropped = bar() + (selectedJid().isEmpty() ? QString() : QStringLiteral(" opened"));
             mainRoot->setProperty("touchFirst", wasTouch);
             settle(150);
-            require(held == QStringLiteral("1 1 Pin,Delete,Mute,Archive,Menu") && ticked
+            require(heldBar == QStringLiteral("1 1 Pin,Delete,Mute,Archive,Menu") && ticked
+                        && oneMenu == QStringLiteral("Clear,Block") && twoMenu.isEmpty()
                         && two == QStringLiteral("1 2 Pin,Delete,Mute,Archive,Menu") && deleteTitle == QStringLiteral("Delete 2 chats?")
                         && muteState == QStringLiteral("1 2 1") && dropped.startsWith(QStringLiteral("0 ")),
-                    QStringLiteral("picking chats on a phone: held \"%1\" ticked %2, two \"%3\", delete asks \"%4\", mute %5, all dropped \"%6\"")
-                        .arg(held).arg(ticked).arg(two, deleteTitle, muteState, dropped));
+                    QStringLiteral("picking chats on a phone: held \"%1\" ticked %2, two \"%3\", delete asks \"%4\", mute %5, all dropped \"%6\", "
+                                   "menu extras for one \"%7\" and two \"%8\"")
+                        .arg(heldBar).arg(ticked).arg(two, deleteTitle, muteState, dropped, oneMenu, twoMenu));
         }
         // On a phone, as in WhatsApp's app, the oldest message of a chat
         // whose whole history is here has the encryption notice under its
@@ -10393,7 +10413,10 @@ QtObject {
             QQuickItem *matchRow = nullptr;
             QMetaObject::invokeMethod(starredList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, matchRow), Q_ARG(int, 0));
             auto *matchBody = matchRow ? matchRow->findChild<QQuickItem *>(QStringLiteral("starredBody")) : nullptr;
-            const bool boxedMatch = matchBody && matchBody->property("textFormat").toInt() == Qt::RichText
+            // Rich text has no line limit of its own: a long body is cut.
+            const bool boxedClipped = matchBody && matchBody->height() > 0 && matchBody->height() < matchBody->implicitHeight()
+                && matchBody->height() <= 3 * 24;
+            const bool boxedMatch = boxedClipped && matchBody->property("textFormat").toInt() == Qt::RichText
                 && matchBody->property("text").toString().contains(
                     QStringLiteral("<span style=\"background-color:#f7f8fa;color:#0a1014\">Dinner</span>"));
             starredTheme->setProperty("preferredMode", starredMode);
@@ -10405,34 +10428,6 @@ QtObject {
             QMetaObject::invokeMethod(mainRoot, "navigateBack", Q_RETURN_ARG(QVariant, wentBack));
             settle(300);
             const QString starredLeft = starredScreen();
-            // One chat's page sits over that chat: Back from a message it
-            // opened returns to the page, and the chat stays open under it.
-            backend.openChat(QStringLiteral("573001234567@s.whatsapp.net"), QStringLiteral("Karen Gomez"));
-            settle(200);
-            QMetaObject::invokeMethod(mainRoot, "openStarred", Q_RETURN_ARG(QVariant, opened),
-                                      Q_ARG(QVariant, QStringLiteral("573001234567@s.whatsapp.net")));
-            settle(400);
-            QMetaObject::invokeMethod(starredList, "forceLayout");
-            tapFirstRow();
-            settle(300);
-            QMetaObject::invokeMethod(mainRoot, "navigateBack", Q_RETURN_ARG(QVariant, wentBack));
-            settle(300);
-            const QString chatStarredBack = starredScreen().section(u' ', 0, 1);
-            QMetaObject::invokeMethod(mainRoot, "navigateBack", Q_RETURN_ARG(QVariant, wentBack));
-            settle(300);
-            const QString chatStarredLeft = starredScreen().section(u' ', 0, 1);
-            QMetaObject::invokeMethod(mainRoot, "navigateBack", Q_RETURN_ARG(QVariant, wentBack));
-            settle(200);
-            // Unstar all asks first, and then unstars every loaded message.
-            // From the main menu, with no chat open behind the page.
-            backend.closeChat();
-            settle(100);
-            QMetaObject::invokeMethod(mainRoot, "openStarred", Q_RETURN_ARG(QVariant, opened), Q_ARG(QVariant, QString()));
-            settle(400);
-            // A hold picks a message, as in WhatsApp's app: the header counts
-            // them and offers their actions, a tap adds one instead of opening
-            // it, and Back drops the picks before it leaves the page.
-            QMetaObject::invokeMethod(starredList, "forceLayout");
             const auto starredRow = [&](int index) {
                 QQuickItem *row = nullptr;
                 QMetaObject::invokeMethod(starredList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, index));
@@ -10465,6 +10460,54 @@ QtObject {
                     QMetaObject::invokeMethod(button, "clicked");
                 settle(200);
             };
+            // One chat's page sits over that chat: Back from a message it
+            // opened returns to the page, and the chat stays open under it.
+            backend.openChat(QStringLiteral("573001234567@s.whatsapp.net"), QStringLiteral("Karen Gomez"));
+            settle(200);
+            QMetaObject::invokeMethod(mainRoot, "openStarred", Q_RETURN_ARG(QVariant, opened),
+                                      Q_ARG(QVariant, QStringLiteral("573001234567@s.whatsapp.net")));
+            settle(400);
+            QMetaObject::invokeMethod(starredList, "forceLayout");
+            // On that chat's own page, a message of it can also be deleted or
+            // pinned, through the chat's own dialogs.
+            const auto pickFirstFor = [&](const char *action, const char *dialogName) {
+                if (auto *row = starredRow(0))
+                    QMetaObject::invokeMethod(row, "pressAndHold");
+                settle(100);
+                const QString shown = pickBar();
+                press(action);
+                auto *dialog = mainRoot->findChild<QObject *>(QLatin1String(dialogName));
+                const bool open = dialog && dialog->property("visible").toBool();
+                if (dialog)
+                    QMetaObject::invokeMethod(dialog, "close");
+                settle(150);
+                return shown + (open ? QStringLiteral(" asked") : QStringLiteral(" not asked"));
+            };
+            const QString ownDelete = pickFirstFor("starredDeleteSelected", "deleteMessageDialog");
+            const QString ownPin = pickFirstFor("starredPinSelected", "pinMessageDialog");
+            require(ownDelete == QStringLiteral("1 Unstar,Delete,Copy,Forward,Pin asked")
+                        && ownPin == QStringLiteral("1 Unstar,Delete,Copy,Forward,Pin asked"),
+                    QStringLiteral("picking on one chat's Starred page: Delete \"%1\", Pin \"%2\"").arg(ownDelete, ownPin));
+            tapFirstRow();
+            settle(300);
+            QMetaObject::invokeMethod(mainRoot, "navigateBack", Q_RETURN_ARG(QVariant, wentBack));
+            settle(300);
+            const QString chatStarredBack = starredScreen().section(u' ', 0, 1);
+            QMetaObject::invokeMethod(mainRoot, "navigateBack", Q_RETURN_ARG(QVariant, wentBack));
+            settle(300);
+            const QString chatStarredLeft = starredScreen().section(u' ', 0, 1);
+            QMetaObject::invokeMethod(mainRoot, "navigateBack", Q_RETURN_ARG(QVariant, wentBack));
+            settle(200);
+            // Unstar all asks first, and then unstars every loaded message.
+            // From the main menu, with no chat open behind the page.
+            backend.closeChat();
+            settle(100);
+            QMetaObject::invokeMethod(mainRoot, "openStarred", Q_RETURN_ARG(QVariant, opened), Q_ARG(QVariant, QString()));
+            settle(400);
+            // A hold picks a message, as in WhatsApp's app: the header counts
+            // them and offers their actions, a tap adds one instead of opening
+            // it, and Back drops the picks before it leaves the page.
+            QMetaObject::invokeMethod(starredList, "forceLayout");
             if (auto *row = starredRow(0))
                 QMetaObject::invokeMethod(row, "pressAndHold");
             settle(100);
