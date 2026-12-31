@@ -23,6 +23,7 @@
 #include <QQuickStyle>
 #include <QLocalServer>
 #include <QLocalSocket>
+#include <QPointer>
 #include <QRegularExpression>
 #include <QSettings>
 #include <QStandardPaths>
@@ -71,6 +72,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <functional>
+#include <tuple>
 #include <vector>
 
 #ifdef Q_OS_UNIX
@@ -1175,6 +1177,10 @@ int main(int argc, char *argv[])
     // How many message.star requests to unstar the search run's stub received.
     int starredUnstars = 0;
     qint64 aliceMutedUntil = 0;
+    // The narrow run's poll: votes from others for Pizza, and the stub's
+    // connection, so the test can push the daemon's poll.updated event.
+    static int lunchOthers = 1;
+    static QPointer<QLocalSocket> narrowStubSocket;
     if (searchResultsTest || composerDraftTest || messageScrollTest || bugReportTest
             || channelPostsTest || channelRowTest || archivedListTest || videoDownloadTest || narrowLayoutTest
             || menuPlacementTest) {
@@ -1349,6 +1355,15 @@ int main(int argc, char *argv[])
                                                             {QStringLiteral("from_me"), true}, {QStringLiteral("kind"), QStringLiteral("text")},
                                                             {QStringLiteral("body"), QStringLiteral("Later")}, {QStringLiteral("timestamp"), 1790000000000LL},
                                                             {QStringLiteral("status"), QStringLiteral("read")}});
+                        // Two polls: anyone may pick several in the first, one
+                        // in the second, which is this account's own.
+                        if (params.value(QStringLiteral("chat_jid")).toString() == QStringLiteral("15550000005@s.whatsapp.net"))
+                            for (const auto &[id, fromMe, question] : {std::tuple{"poll-1", false, "Lunch?"}, std::tuple{"poll-2", true, "Coming?"}})
+                                messages.append(QJsonObject{{QStringLiteral("id"), QString::fromLatin1(id)}, {QStringLiteral("chat_jid"), QStringLiteral("15550000005@s.whatsapp.net")},
+                                                            {QStringLiteral("sender_jid"), fromMe ? QString() : QStringLiteral("15550000005@s.whatsapp.net")},
+                                                            {QStringLiteral("from_me"), fromMe}, {QStringLiteral("kind"), QStringLiteral("poll")},
+                                                            {QStringLiteral("body"), QString::fromLatin1(question)}, {QStringLiteral("timestamp"), 1790000000000LL},
+                                                            {QStringLiteral("status"), fromMe ? QStringLiteral("read") : QStringLiteral("received")}});
                         // A chat nobody has asked the phone about yet.
                         if (params.value(QStringLiteral("chat_jid")).toString() == QStringLiteral("15550000004@s.whatsapp.net"))
                             messages.append(QJsonObject{{QStringLiteral("id"), QStringLiteral("fresh-1")}, {QStringLiteral("chat_jid"), QStringLiteral("15550000004@s.whatsapp.net")},
@@ -1453,6 +1468,35 @@ int main(int argc, char *argv[])
                                 {QStringLiteral("messages"), asked == fixtureChannel
                                     ? QJsonArray{firstPost} : QJsonArray{}},
                                 {QStringLiteral("has_more"), false}};
+                        }
+                    }
+                    // This account's choices in the polls.
+                    static QHash<QString, QStringList> pollChoices{{QStringLiteral("poll-1"), {QStringLiteral("Sushi")}},
+                                                                   {QStringLiteral("poll-2"), {QStringLiteral("Yes")}}};
+                    if (narrowLayoutTest)
+                        narrowStubSocket = socket;
+                    if (narrowLayoutTest && (method == QStringLiteral("poll.info") || method == QStringLiteral("poll.vote"))) {
+                        const auto params = request.value(QStringLiteral("params")).toObject();
+                        const auto id = params.value(QStringLiteral("message_id")).toString();
+                        if (method == QStringLiteral("poll.vote")) {
+                            QStringList chosen;
+                            for (const auto &value : params.value(QStringLiteral("options")).toArray())
+                                chosen << value.toString();
+                            pollChoices[id] = chosen;
+                            result = QJsonObject{{QStringLiteral("ok"), true}};
+                        } else {
+                            const bool lunch = id == QStringLiteral("poll-1");
+                            const auto chosen = pollChoices.value(id);
+                            const auto option = [&chosen](const QString &name, int others) {
+                                return QJsonObject{{QStringLiteral("name"), name}, {QStringLiteral("count"), others + int(chosen.contains(name))},
+                                                   {QStringLiteral("selected"), chosen.contains(name)}};
+                            };
+                            result = lunch
+                                ? QJsonObject{{QStringLiteral("question"), QStringLiteral("Lunch?")}, {QStringLiteral("limit"), 0},
+                                              {QStringLiteral("options"), QJsonArray{option(QStringLiteral("Pizza"), lunchOthers),
+                                                                                     option(QStringLiteral("Sushi"), 1)}}}
+                                : QJsonObject{{QStringLiteral("question"), QStringLiteral("Coming?")}, {QStringLiteral("limit"), 1},
+                                              {QStringLiteral("options"), QJsonArray{option(QStringLiteral("Yes"), 0), option(QStringLiteral("No"), 0)}}};
                         }
                     }
                     QJsonObject response{{QStringLiteral("version"), 1},
@@ -10159,6 +10203,103 @@ QtObject {
                         && closed.startsWith(QStringLiteral("0101 ")) && closed.endsWith(QLatin1Char(' ')),
                     QStringLiteral("the phone's chat search (bar, header, panel, chat; date, older, newer): opened \"%1\", found \"%2\", "
                                    "Enter went to %3, up to %4, Back left \"%5\"").arg(opened, found, newest, olderHit, closed));
+        }
+        // A poll is drawn in its bubble, as in WhatsApp's app: the question,
+        // how many may be chosen, each option with its count and a bar
+        // against the top one, and a tap votes at once. A vote someone else
+        // sends arrives as the daemon's poll.updated event.
+        {
+            backend.openChat(QStringLiteral("15550000005@s.whatsapp.net"), QStringLiteral("Polls"));
+            settle(600);
+            std::function<QQuickItem *(QQuickItem *, const QString &)> find = [&find](QQuickItem *from, const QString &name) -> QQuickItem * {
+                if (!from)
+                    return nullptr;
+                if (from->objectName() == name)
+                    return from;
+                const auto children = from->childItems();
+                for (auto *child : children)
+                    if (auto *hit = find(child, name))
+                        return hit;
+                return nullptr;
+            };
+            const auto pollRow = [&](const QString &id) -> QQuickItem * {
+                QMetaObject::invokeMethod(messageList, "forceLayout");
+                const int count = messageList->property("count").toInt();
+                for (int index = 0; index < count; ++index) {
+                    QQuickItem *row = nullptr;
+                    QMetaObject::invokeMethod(messageList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, index));
+                    if (row && row->property("modelData").toMap().value(QStringLiteral("id")).toString() == id)
+                        return row;
+                }
+                return nullptr;
+            };
+            // "question|hint|option:count[*]:bar%", * for this account's pick.
+            const auto describe = [&](const QString &id) {
+                auto *row = pollRow(id);
+                if (!row)
+                    return QStringLiteral("no row");
+                const auto text = [&](const QString &name) {
+                    auto *found = find(row, name);
+                    return found ? found->property("text").toString() : QStringLiteral("?");
+                };
+                QString shown = text(QStringLiteral("pollQuestion")) + QLatin1Char('|') + text(QStringLiteral("pollHint"));
+                for (const auto &name : {QStringLiteral("Pizza"), QStringLiteral("Sushi"), QStringLiteral("Yes"), QStringLiteral("No")}) {
+                    auto *option = find(row, QStringLiteral("pollOption-") + name);
+                    if (!option)
+                        continue;
+                    auto *count = find(option, QStringLiteral("pollOptionCount"));
+                    auto *bar = find(option, QStringLiteral("pollOptionBar"));
+                    const qreal track = bar && bar->parentItem() ? bar->parentItem()->width() : 0;
+                    shown += QLatin1Char('|') + name + QLatin1Char(':') + (count ? count->property("text").toString() : QStringLiteral("?"))
+                        + (option->property("picked").toBool() ? QStringLiteral("*") : QString()) + QLatin1Char(':')
+                        + QString::number(track > 0 ? qRound(bar->width() * 100 / track) : -1);
+                }
+                return shown;
+            };
+            const auto tap = [&](const QString &id, const QString &name) {
+                auto *option = find(pollRow(id), name);
+                if (!option)
+                    return false;
+                press(option, 40);
+                return true;
+            };
+            const QString firstRead = describe(QStringLiteral("poll-1"));
+            // Someone else votes for Pizza; the daemon says so, and only
+            // that poll reads its totals again.
+            lunchOthers = 2;
+            const auto announce = [&](const QString &id) {
+                if (narrowStubSocket)
+                    narrowStubSocket->write(QJsonDocument(QJsonObject{
+                        {QStringLiteral("event"), QStringLiteral("poll.updated")},
+                        {QStringLiteral("data"), QJsonObject{{QStringLiteral("chat_jid"), QStringLiteral("15550000005@s.whatsapp.net")},
+                                                             {QStringLiteral("message_id"), id}}}}).toJson(QJsonDocument::Compact) + '\n');
+                settle(300);
+            };
+            announce(QStringLiteral("poll-9"));
+            const QString otherPoll = describe(QStringLiteral("poll-1"));
+            announce(QStringLiteral("poll-1"));
+            const QString lunch = describe(QStringLiteral("poll-1"));
+            const QString coming = describe(QStringLiteral("poll-2"));
+            const bool tappedPizza = tap(QStringLiteral("poll-1"), QStringLiteral("pollOption-Pizza"));
+            const bool tappedNo = tap(QStringLiteral("poll-2"), QStringLiteral("pollOption-No"));
+            const QString lunchVoted = describe(QStringLiteral("poll-1"));
+            const QString comingVoted = describe(QStringLiteral("poll-2"));
+            snap(QStringLiteral("polls"));
+            auto *votesDialog = mainRoot->findChild<QObject *>(QStringLiteral("interactiveMessageDialog"));
+            tap(QStringLiteral("poll-1"), QStringLiteral("pollViewVotes"));
+            const bool votesOpened = votesDialog && votesDialog->property("opened").toBool();
+            if (votesDialog)
+                QMetaObject::invokeMethod(votesDialog, "close");
+            settle(200);
+            require(firstRead == QStringLiteral("Lunch?|Select one or more.|Pizza:1:50|Sushi:2*:100") && otherPoll == firstRead
+                        && lunch == QStringLiteral("Lunch?|Select one or more.|Pizza:2:100|Sushi:2*:100")
+                        && coming == QStringLiteral("Coming?|Select one.|Yes:1*:100|No:0:0")
+                        && tappedPizza && tappedNo
+                        && lunchVoted == QStringLiteral("Lunch?|Select one or more.|Pizza:3*:100|Sushi:2*:67")
+                        && comingVoted == QStringLiteral("Coming?|Select one.|Yes:0:0|No:1*:100") && votesOpened,
+                    QStringLiteral("the polls in their bubbles: first \"%6\", after another poll's event \"%7\", after its own \"%1\" and \"%2\"; "
+                                   "after a tap on Pizza and on No \"%3\" and \"%4\"; View votes opened %5")
+                        .arg(lunch, coming, lunchVoted, comingVoted).arg(votesOpened).arg(firstRead, otherPoll));
         }
         // Asking the phone for older messages waits for an answer, but not
         // forever: with nothing older the phone sends none, and the chat's

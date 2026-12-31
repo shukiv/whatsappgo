@@ -174,6 +174,11 @@ QtObject {
     readonly property color bubbleSearchMark: dark ? "#EAEDEE" : "#FFFF00"
     readonly property color bubbleSearchMarkText: dark ? "#0A1014" : "#12181C"
     // The phone's chat search is one rounded bar on the header.
+    // A poll in a sent bubble, sampled off the app: the muted line and empty
+    // rings; the bars' track and the divider are the bubble a shade lighter
+    // in the dark theme and darker in the light one, whichever bubble.
+    readonly property color pollMutedOutgoing: androidDark ? "#A1B8AF" : androidLight ? "#4E5F57" : textMuted
+    readonly property color pollTrack: dark ? "#1AFFFFFF" : "#17000000"
     readonly property color conversationSearchPill: androidDark ? "#12181C" : androidLight ? "#F7F5F3" : surfaceMuted
     readonly property color touchSelection: dark ? "#3321C063" : "#3325D366"
     // Chat-filter pills. The live client draws one hairline for every state and

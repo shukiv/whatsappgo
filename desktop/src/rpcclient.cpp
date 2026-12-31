@@ -1134,6 +1134,9 @@ void RpcClient::processEvent(const QString &name, const QJsonValue &data)
             // has to be read again - not once per message in a bulk star.
             scheduleStarredRefresh();
         }
+    } else if (name == QStringLiteral("poll.updated")) {
+        const auto payload = data.toObject();
+        emit pollUpdated(payload.value(QStringLiteral("chat_jid")).toString(), payload.value(QStringLiteral("message_id")).toString());
     } else if (name == QStringLiteral("message.pinned")) {
         if (data.toObject().value(QStringLiteral("chat_jid")).toString() == m_selectedChat.value(QStringLiteral("jid")).toString())
             refreshChatInfo();

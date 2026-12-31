@@ -477,6 +477,9 @@ signals:
     void messageReceiptReported(const QString &chatJid, const QStringList &messageIds);
     void groupPhotoPrepared(const QString &token, const QString &preview, const QString &error);
     void interactiveFeatureFinished(const QString &token, const QVariantMap &result, const QString &error);
+    // A vote reached a poll, from anyone; a poll drawn in a bubble reads its
+    // totals again.
+    void pollUpdated(const QString &chatJid, const QString &messageId);
     void groupPhotoSaved(const QString &token, const QString &error);
     void groupJoinRequestReviewed(const QString &token, const QString &error);
     void groupCreationBusyChanged();

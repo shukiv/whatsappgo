@@ -268,6 +268,7 @@ qt_add_qml_module(whatsappgo
         qml/GroupPhotoDialog.qml
         qml/FeatureRequest.qml
         qml/PollCreationDialog.qml
+        qml/PollBubble.qml
         qml/InteractiveMessageDialog.qml
         qml/GroupInvitationDialog.qml
         qml/CommunityDetailsDialog.qml

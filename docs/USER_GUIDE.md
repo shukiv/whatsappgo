@@ -7,14 +7,19 @@ existing v0.1.8 draft artifacts; rebuilding alone does not update a running app.
 ## Polls, invitations and community tools
 
 Choose **Poll** in the attachment menu to review a question and 2–12 distinct
-answers before sending. Received poll cards have **View poll**: select answers
-and explicitly **Save vote**, or deselect your answers to remove your vote.
+answers before sending. A poll is drawn in its message, as in WhatsApp's app:
+the question, whether one or several answers may be chosen, and each answer
+with its vote count and a bar measured against the answer with the most votes.
+A tap on an answer votes at once; a tap on a chosen answer takes that vote back.
+A poll that allows one answer moves your vote to the one you tap. The counts
+update when a vote arrives. **View votes** opens the poll in a dialog, where
+you can also refresh it or save several changes at once.
 Results reflect the votes this device has received, not a server-wide tally.
-The open poll refreshes periodically. Votes waiting for a decryption key are
-labelled, and old polls without saved details may need another history sync.
+Votes waiting for a decryption key are labelled in that dialog, and old polls
+without saved details may need another history sync.
 Unsupported poll variants report an error rather than accepting an invalid vote.
-If saving a vote fails, the selected choices remain available with an error so
-you can retry. Check the result before retrying an uncertain connection failure.
+If a vote fails, the poll shows the error under its answers; check the result
+before retrying an uncertain connection failure.
 
 Received **Event** cards open the name, dates, location and description, including
 a cancellation flag when present. RSVP, event creation and edits are unavailable.

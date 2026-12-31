@@ -320,6 +320,8 @@ Item {
     readonly property bool playingThis: Playback.isCurrent(modelData.id)
     readonly property bool contactKind: modelData.kind === "contact"
     readonly property bool locationKind: modelData.kind === "location"
+    // A poll is drawn in its bubble; a deleted one is only the deleted line.
+    readonly property bool pollKind: modelData.kind === "poll" && !modelData.revoked
     readonly property string contactName: String(modelData.contact_name || modelData.body || "")
     readonly property string contactPhone: String(modelData.contact_phone || "")
     readonly property bool hasCoordinates: locationKind
@@ -346,6 +348,8 @@ Item {
         voiceRow.visible ? 284 : 0,
         documentCard.visible ? 328 - 2 * mediaOutset : 0,
         fileRow.visible ? Math.min(fileRow.implicitWidth, contentMaxWidth) : 0,
+        // About 290 wide in the app, with the bubble's padding.
+        pollBubble.visible ? Math.min(268, contentMaxWidth) : 0,
         linkPreview.visible ? linkCardWidth : 0,
         contactCard.visible ? Math.min(Math.max(contactCard.naturalWidth, 220), contentMaxWidth) : 0,
         locationCard.visible ? Math.min(260, contentMaxWidth) : 0,
@@ -861,7 +865,7 @@ Item {
         width: implicitWidth
         // The meta line is placed rather than stacked, so a short message can
         // keep its timestamp beside the text instead of below it.
-        implicitHeight: messageContent.implicitHeight + 14 + (root.metaBeside ? 0 : metaRow.height + 2)
+        implicitHeight: messageContent.implicitHeight + 14 + (root.metaBeside || root.pollKind ? 0 : metaRow.height + 2)
         // Positioned, never anchored. Anchoring one side or the other by
         // sender needs two bindings, and they do not change together: while a
         // reused delegate is rebound to a message from the other side, both
@@ -955,7 +959,8 @@ Item {
             id: metaRow
             spacing: 4
             x: bubble.width - width - root.horizontalPadding
-            y: bubble.height - height - 6
+            // A poll keeps its time above the divider and "View votes".
+            y: bubble.height - height - 6 - (root.pollKind && pollBubble.item ? pollBubble.item.footerHeight : 0)
 
             // WhatsApp Web marks a starred message with a small star next to
             // the clock, which is the only place the state is visible once the
@@ -1774,7 +1779,7 @@ Item {
                 // Files that have no picture of their own keep the descriptive
                 // row; a photo or video only falls back to it without a preview.
                 visible: (root.mediaKind && !root.audioKind && !root.documentKind && !mediaFrame.visible)
-                    || root.modelData.kind === "poll" || root.modelData.kind === "event"
+                    || root.modelData.kind === "event"
                 width: root.contentWidth
                 spacing: 8
                 Rectangle {
@@ -1788,7 +1793,6 @@ Item {
                         height: 18
                         source: root.modelData.kind === "video" ? Qt.resolvedUrl("icons/play.svg")
                             : root.modelData.kind === "document" ? Qt.resolvedUrl("icons/document.svg")
-                            : root.modelData.kind === "poll" ? Qt.resolvedUrl("icons/poll.svg")
                             : root.modelData.kind === "event" ? Qt.resolvedUrl("icons/calendar.svg")
                             : Qt.resolvedUrl("icons/gallery.svg")
                         tint: Theme.icon
@@ -1805,8 +1809,8 @@ Item {
                 }
                 ToolButton {
                     objectName: "interactiveMessageAction"
-                    visible: root.modelData.kind === "poll" || root.modelData.kind === "event"
-                    text: root.modelData.kind === "poll" ? qsTr("View poll") : qsTr("View event")
+                    visible: root.modelData.kind === "event"
+                    text: qsTr("View event")
                     enabled: root.actionsEnabled && !root.selectionActive && !root.modelData.revoked
                     onClicked: root.interactiveRequested(root.modelData)
                 }
@@ -1829,6 +1833,24 @@ Item {
                         else
                             backend.downloadMedia(root.modelData.id)
                     }
+                }
+            }
+
+            Loader {
+                id: pollBubble
+                objectName: "pollBubbleLoader"
+                active: root.pollKind
+                visible: active
+                width: root.contentWidth
+                sourceComponent: PollBubble {
+                    client: backend
+                    chatJid: String(root.modelData.chat_jid || "")
+                    messageId: String(root.modelData.id || "")
+                    fallbackQuestion: String(root.modelData.body || "")
+                    interactive: root.actionsEnabled && !root.selectionActive
+                    outgoing: Boolean(root.modelData.from_me)
+                    metaSpace: metaRow.height + 2
+                    onViewVotesRequested: root.interactiveRequested(root.modelData)
                 }
             }
 
@@ -1943,7 +1965,7 @@ Item {
                 id: bodyText
                 objectName: "messageBodyText"
                 visible: (Boolean(root.modelData.body) || Boolean(root.modelData.revoked))
-                    && !root.contactKind && !root.locationKind && (!root.viewOnceKind || Boolean(root.modelData.revoked))
+                    && !root.contactKind && !root.locationKind && !root.pollKind && (!root.viewOnceKind || Boolean(root.modelData.revoked))
                 width: root.metaBeside ? implicitWidth : root.contentWidth
                 maximumWidth: root.contentMaxWidth
                 plainText: root.bodyExpanded || !root.bodyTruncatable
