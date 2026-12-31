@@ -1496,7 +1496,8 @@ int main(int argc, char *argv[])
                                               {QStringLiteral("options"), QJsonArray{option(QStringLiteral("Pizza"), lunchOthers),
                                                                                      option(QStringLiteral("Sushi"), 1)}}}
                                 : QJsonObject{{QStringLiteral("question"), QStringLiteral("Coming?")}, {QStringLiteral("limit"), 1},
-                                              {QStringLiteral("options"), QJsonArray{option(QStringLiteral("Yes"), 0), option(QStringLiteral("No"), 0)}}};
+                                              {QStringLiteral("options"), QJsonArray{option(QStringLiteral("Yes"), 0), option(QStringLiteral("No"), 0),
+                                                                                     option(QStringList(12, QStringLiteral("Perhaps")).join(QLatin1Char(' ')), 0)}}};
                         }
                     }
                     QJsonObject response{{QStringLiteral("version"), 1},
@@ -10280,10 +10281,55 @@ QtObject {
             announce(QStringLiteral("poll-1"));
             const QString lunch = describe(QStringLiteral("poll-1"));
             const QString coming = describe(QStringLiteral("poll-2"));
+            // A long answer wraps above its bar.
+            const auto longName = QStringList(12, QStringLiteral("Perhaps")).join(QLatin1Char(' '));
+            auto *longOption = find(pollRow(QStringLiteral("poll-2")), QStringLiteral("pollOption-") + longName);
+            auto *longLabel = longOption ? find(longOption, QStringLiteral("pollOptionName")) : nullptr;
+            auto *longBar = longOption ? find(longOption, QStringLiteral("pollOptionBar")) : nullptr;
+            const bool longClear = longLabel && longBar && longLabel->height() > 40
+                && longLabel->mapToItem(longOption, QPointF(0, longLabel->height())).y() <= longBar->mapToItem(longOption, QPointF()).y();
+            // A hold on an answer picks the message and a pull to the right
+            // starts a reply, as on any message; neither votes.
+            const bool wasTouch = mainRoot->property("touchFirst").toBool();
+            mainRoot->setProperty("touchFirst", true);
+            settle(100);
+            bool holdPicked = false;
+            if (auto *pizza = find(pollRow(QStringLiteral("poll-1")), QStringLiteral("pollOption-Pizza"))) {
+                press(pizza, held);
+                holdPicked = mainRoot->property("messageSelectionActive").toBool();
+                QMetaObject::invokeMethod(mainRoot, "endMessageSelection");
+                settle(200);
+            }
+            const QString afterHold = describe(QStringLiteral("poll-1"));
+            QString replyTo;
+            if (auto *pizza = find(pollRow(QStringLiteral("poll-1")), QStringLiteral("pollOption-Pizza"))) {
+                const QPoint from = pizza->mapToScene(QPointF(pizza->width() / 4, pizza->height() / 2)).toPoint();
+                Finger(mainWindow, touchscreen).press(0, from, mainWindow).commit();
+                for (int step = 1; step <= 10; ++step) {
+                    Finger(mainWindow, touchscreen).move(0, from + QPoint(12 * step, 0), mainWindow).commit();
+                    settle(16);
+                }
+                Finger(mainWindow, touchscreen).release(0, from + QPoint(120, 0), mainWindow).commit();
+                settle(300);
+                replyTo = mainRoot->property("replyTargetId").toString();
+                mainRoot->setProperty("replyTargetId", QString());
+            }
+            const QString afterPull = describe(QStringLiteral("poll-1"));
+            mainRoot->setProperty("touchFirst", wasTouch);
+            settle(100);
+            // A tap is a vote, then a fresh read: waited for, not timed.
+            const auto awaitPoll = [&](const QString &id, const QString &expected) {
+                QString shown = describe(id);
+                for (int waited = 0; waited < 30 && shown != expected; ++waited) {
+                    settle(100);
+                    shown = describe(id);
+                }
+                return shown;
+            };
             const bool tappedPizza = tap(QStringLiteral("poll-1"), QStringLiteral("pollOption-Pizza"));
             const bool tappedNo = tap(QStringLiteral("poll-2"), QStringLiteral("pollOption-No"));
-            const QString lunchVoted = describe(QStringLiteral("poll-1"));
-            const QString comingVoted = describe(QStringLiteral("poll-2"));
+            const QString lunchVoted = awaitPoll(QStringLiteral("poll-1"), QStringLiteral("Lunch?|Select one or more.|Pizza:3*:100|Sushi:2*:67"));
+            const QString comingVoted = awaitPoll(QStringLiteral("poll-2"), QStringLiteral("Coming?|Select one.|Yes:0:0|No:1*:100"));
             snap(QStringLiteral("polls"));
             auto *votesDialog = mainRoot->findChild<QObject *>(QStringLiteral("interactiveMessageDialog"));
             tap(QStringLiteral("poll-1"), QStringLiteral("pollViewVotes"));
@@ -10291,6 +10337,9 @@ QtObject {
             if (votesDialog)
                 QMetaObject::invokeMethod(votesDialog, "close");
             settle(200);
+            require(longClear && holdPicked && afterHold == lunch && replyTo == QStringLiteral("poll-1") && afterPull == lunch,
+                    QStringLiteral("a poll's long answer clears its bar %1; a hold picked the message %2 and left \"%3\"; "
+                                   "a pull replied to \"%4\" and left \"%5\"").arg(longClear).arg(holdPicked).arg(afterHold, replyTo, afterPull));
             require(firstRead == QStringLiteral("Lunch?|Select one or more.|Pizza:1:50|Sushi:2*:100") && otherPoll == firstRead
                         && lunch == QStringLiteral("Lunch?|Select one or more.|Pizza:2:100|Sushi:2*:100")
                         && coming == QStringLiteral("Coming?|Select one.|Yes:1*:100|No:0:0")

@@ -35,6 +35,7 @@ ColumnLayout {
         : options.filter(option => option.selected).map(option => String(option.name))
     readonly property int topCount: options.reduce((top, option) => Math.max(top, Number(option.count || 0)), 0)
     property bool readAgain: false
+    property bool ready: false
 
     spacing: 0
 
@@ -65,8 +66,9 @@ ColumnLayout {
         write.run("poll.vote", { chat_jid: root.chatJid, message_id: root.messageId, options: next })
     }
 
-    Component.onCompleted: refresh()
-    onMessageIdChanged: { root.pending = null; read.reset(); refresh() }
+    Component.onCompleted: { root.ready = true; refresh() }
+    // A delegate reused for another poll reads that one.
+    onMessageIdChanged: if (root.ready) { root.pending = null; read.reset(); refresh() }
 
     FeatureRequest {
         id: read
@@ -133,8 +135,9 @@ ColumnLayout {
             readonly property bool picked: root.chosen.indexOf(name) >= 0
             objectName: "pollOption-" + name
             Layout.fillWidth: true
-            // 59 high in the app: the line, then the bar under the name.
-            implicitHeight: 59
+            // 59 high in the app: the line, then the bar under the name; a
+            // long name wraps and the row grows with it.
+            implicitHeight: Math.max(59, optionLine.implicitHeight + 37)
 
             RowLayout {
                 id: optionLine
@@ -164,6 +167,7 @@ ColumnLayout {
                     }
                 }
                 Label {
+                    objectName: "pollOptionName"
                     Layout.fillWidth: true
                     text: optionRow.name
                     textFormat: Text.PlainText
@@ -213,6 +217,7 @@ ColumnLayout {
         Layout.fillWidth: true
         visible: text !== ""
         text: read.error || write.error
+        textFormat: Text.PlainText
         color: Theme.danger
         font.pixelSize: 12
         wrapMode: Text.Wrap
