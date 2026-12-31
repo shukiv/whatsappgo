@@ -1367,7 +1367,15 @@ int main(int argc, char *argv[])
                             // account is not one of them; every other lets it.
                             const auto asked = params.value(QStringLiteral("chat_jid")).toString();
                             result = QJsonObject{{QStringLiteral("jid"), asked},
-                                                 {QStringLiteral("can_send"), asked != QStringLiteral("120363000000000003@g.us")}};
+                                                 {QStringLiteral("can_send"), asked != QStringLiteral("120363000000000003@g.us")},
+                                                 {QStringLiteral("participants"), QJsonArray{
+                                                     QJsonObject{{QStringLiteral("jid"), QStringLiteral("100000000000001@lid")},
+                                                                 {QStringLiteral("name"), QStringLiteral("Zoe")}},
+                                                     QJsonObject{{QStringLiteral("jid"), QStringLiteral("100000000000002@lid")},
+                                                                 {QStringLiteral("name"), QStringLiteral("Me myself")},
+                                                                 {QStringLiteral("is_self"), true}},
+                                                     QJsonObject{{QStringLiteral("jid"), QStringLiteral("100000000000003@lid")},
+                                                                 {QStringLiteral("name"), QStringLiteral("Ana")}}}}};
                         } else if (method == QStringLiteral("channel.messages")) {
                             if (params.value(QStringLiteral("jid")).toString() == fixtureChannel)
                                 ++channelPostRequests;
@@ -3275,6 +3283,37 @@ SelectableMessageText { width: 300; height: 40; plainText: "+57 300 1234567" }
         if (!composerBar->property("visible").toBool() || readOnlyBar->property("visible").toBool()
                 || !dropArea->property("enabled").toBool())
             return WHATSAPPGO_TEST_FAILURE();
+        // Under a group's name WhatsApp first says where its information is,
+        // then who is in it, by name and with this account last.
+        {
+            auto *subtitle = applicationWindow->findChild<QObject *>(QStringLiteral("contactPresenceLabel"));
+            auto *hint = applicationWindow->findChild<QObject *>(QStringLiteral("groupInfoHintTimer"));
+            const QString first = subtitle ? subtitle->property("text").toString() : QString();
+            if (hint)
+                QMetaObject::invokeMethod(hint, "stop");
+            settle(50);
+            const QString then = subtitle ? subtitle->property("text").toString() : QString();
+            if (first != QStringLiteral("Click here for group info")
+                    || then != QStringLiteral("\u2068Ana\u2069, \u2068Zoe\u2069, You")
+                    || subtitle->property("elide").toInt() != Qt::ElideRight) {
+                qWarning() << "group subtitle: first" << first << "then" << then;
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+            // With no picture, WhatsApp's app draws a group as the outline of
+            // people; Web, and this app on a desktop, write its letter.
+            auto *avatar = applicationWindow->findChild<QObject *>(QStringLiteral("conversationAvatar"));
+            auto *theme = engine.singletonInstance<QObject *>(QStringLiteral("org.whatsappgo"), QStringLiteral("Theme"));
+            const bool desktopLetter = avatar && !avatar->property("groupIcon").toBool() && !avatar->property("personIcon").toBool();
+            theme->setProperty("androidPalette", true);
+            settle(50);
+            const bool phoneIcon = avatar && avatar->property("groupIcon").toBool() && avatar->property("personIcon").toBool()
+                && !avatar->property("paletted").toBool();
+            theme->setProperty("androidPalette", false);
+            if (!desktopLetter || !phoneIcon) {
+                qWarning() << "group placeholder: desktop letter" << desktopLetter << "phone icon" << phoneIcon;
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+        }
 
         // And an ordinary conversation still has one.
         QMetaObject::invokeMethod(&backend, "openChat", Q_ARG(QString, QStringLiteral("972500000000@s.whatsapp.net")),

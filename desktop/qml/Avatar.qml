@@ -25,7 +25,10 @@ Item {
         const last = user.charAt(user.length - 1)
         return last >= "0" && last <= "9" ? Number(last) : 0
     }
-    readonly property bool paletted: paletteIndex >= 0 && !Theme.dark
+    // WhatsApp's app draws a group with no picture as the outline of
+    // people on grey, where Web writes its letter.
+    readonly property bool groupIcon: Theme.androidPalette && /@g\.us$/.test(String(root.jid || ""))
+    readonly property bool paletted: paletteIndex >= 0 && !Theme.dark && !groupIcon
     readonly property color background: paletted ? Theme.avatarPalette[paletteIndex] : Theme.avatar
     readonly property color foreground: paletted ? Theme.avatarPaletteText[paletteIndex] : Theme.avatarText
     // Web's letter: the first of the name, past a leading "@" or "~"; for a
@@ -35,7 +38,7 @@ Item {
         const name = String((root.fallbackIdentity ? root.letterName : root.title) || "").replace(/^[\s@~]+/, "")
         return name.length > 0 ? Array.from(name)[0].toUpperCase() : ""
     }
-    readonly property bool personIcon: letter === ""
+    readonly property bool personIcon: letter === "" || groupIcon
 
     implicitWidth: diameter
     implicitHeight: diameter
@@ -60,7 +63,7 @@ Item {
         visible: root.personIcon && avatarSource.status !== Image.Ready
         width: Math.round(root.diameter * 0.51)
         height: width
-        source: Qt.resolvedUrl("icons/user.svg")
+        source: Qt.resolvedUrl(root.groupIcon ? "icons/users.svg" : "icons/user.svg")
         tint: root.foreground
         Accessible.ignored: true
     }

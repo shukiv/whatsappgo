@@ -293,6 +293,7 @@ qt_add_qml_module(whatsappgo
         qml/icons/check-check.svg
         qml/icons/chevron-down.svg
         qml/icons/chevrons-down.svg
+        qml/icons/users.svg
         qml/icons/communities.svg
         qml/icons/download.svg
         qml/icons/forward.svg

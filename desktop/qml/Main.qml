@@ -963,6 +963,44 @@ ApplicationWindow {
             .arg(RowTime.clock(seen))
     }
 
+    // Who is in the open group, as WhatsApp lists them under its name: by
+    // name, in alphabetical order, with this account last as "You".
+    function groupMembersLine() {
+        const info = backend.groupInfo || {}
+        if (String(info.jid || "") !== String(backend.selectedChat.jid || ""))
+            return ""
+        const members = info.participants || []
+        const names = []
+        let self = false
+        for (let i = 0; i < members.length; ++i) {
+            if (members[i].is_self)
+                self = true
+            else if (String(members[i].name || "") !== "")
+                names.push(String(members[i].name).replace(/[\u0000-\u001f\u007f\u2028\u2029]/g, " "))
+        }
+        names.sort((a, b) => a.localeCompare(b))
+        // Each name isolated, so a right-to-left one does not reorder the list.
+        const line = names.map(name => "\u2068" + name + "\u2069")
+        if (self)
+            line.push(qsTr("You"))
+        return line.join(", ")
+    }
+
+    Timer {
+        id: groupInfoHintTimer
+        objectName: "groupInfoHintTimer"
+        interval: 3000
+    }
+    Connections {
+        target: backend
+        function onChatOpened(chatJid) {
+            if (String(chatJid).endsWith("@g.us"))
+                groupInfoHintTimer.restart()
+            else
+                groupInfoHintTimer.stop()
+        }
+    }
+
     function selectedPresenceText() {
         const presence = backend.selectedPresence || ({})
         if (String(backend.selectedChat.jid || "").endsWith("@g.us")) {
@@ -1003,7 +1041,12 @@ ApplicationWindow {
                 statuses.push((typing.length === 1 ? qsTr("%1 is typing…") : qsTr("%1 are typing…")).arg(joinedNames(typing)))
             if (recording.length)
                 statuses.push((recording.length === 1 ? qsTr("%1 is recording audio…") : qsTr("%1 are recording audio…")).arg(joinedNames(recording)))
-            return statuses.join(" · ")
+            if (statuses.length)
+                return statuses.join(" · ")
+            // WhatsApp: a moment of the hint, then who is in the group.
+            if (groupInfoHintTimer.running)
+                return window.touchFirst ? qsTr("Tap here for group info") : qsTr("Click here for group info")
+            return groupMembersLine()
         }
         const info = backend.chatInfo || ({})
         return presenceText(presence, Number(info.last_seen || 0))
@@ -2431,6 +2474,7 @@ ApplicationWindow {
                             contentItem: RowLayout {
                                 spacing: 10
                                 Avatar {
+                                    objectName: "conversationAvatar"
                                     Layout.preferredWidth: 48
                                     Layout.preferredHeight: 48
                                     diameter: 48
@@ -2465,7 +2509,8 @@ ApplicationWindow {
                                         Layout.minimumWidth: 0
                                         text: window.selectedPresenceText()
                                         textFormat: Text.PlainText
-                                        elide: Text.ElideMiddle
+                                        // A list of members is cut at its end, as WhatsApp cuts it.
+                                        elide: String(backend.selectedChat.jid || "").endsWith("@g.us") ? Text.ElideRight : Text.ElideMiddle
                                         visible: text !== ""
                                         color: Theme.textMuted
                                         font.pixelSize: 12
