@@ -188,9 +188,9 @@ func TestGroupSendersAreNamedAsWhatsAppDoes(t *testing.T) {
 	}
 	const group = "120363000000000001@g.us"
 	messages := []model.Message{
-		{ID: "1", ChatJID: group, SenderJID: savedLID.String(), SenderName: "Bob"},
-		{ID: "2", ChatJID: group, SenderJID: strangerLID.String(), SenderName: "NIGHTOWL"},
-		{ID: "3", ChatJID: group, SenderJID: savedLID.String(), FromMe: true},
+		{ID: "1", ChatJID: group, SenderJID: savedLID.String(), SenderName: "Bob", ReplyTo: "0", ReplySenderJID: strangerLID.String()},
+		{ID: "2", ChatJID: group, SenderJID: strangerLID.String(), SenderName: "NIGHTOWL", ReplyTo: "1", ReplySenderJID: savedLID.String()},
+		{ID: "3", ChatJID: group, SenderJID: savedLID.String(), FromMe: true, ReplyTo: "1", ReplyFromMe: true, ReplySenderJID: savedLID.String()},
 		{ID: "4", ChatJID: savedPN.String(), SenderJID: savedPN.String(), SenderName: "Bob"},
 	}
 	c.NameGroupSenders(ctx, messages)
@@ -206,6 +206,13 @@ func TestGroupSendersAreNamedAsWhatsAppDoes(t *testing.T) {
 		if got.SenderContact != "" || got.SenderPhone != "" {
 			t.Fatalf("named outside a group or for oneself: %+v", got)
 		}
+	}
+	// A quote names its writer as WhatsApp's app does: the saved name, or the
+	// number of someone not saved; one's own quoted message is "You" alone.
+	if messages[0].ReplySenderPhone != "+57 300 1234567" || messages[0].ReplySenderContact != "" ||
+		messages[1].ReplySenderContact != "Roberto Díaz" || messages[1].ReplySenderPhone != "" ||
+		messages[2].ReplySenderContact != "" || messages[2].ReplySenderPhone != "" {
+		t.Fatalf("quoted writers: %+v / %+v / %+v", messages[0], messages[1], messages[2])
 	}
 	// A message that arrives while the chat is open is named the same way.
 	var live model.Message

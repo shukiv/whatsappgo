@@ -1631,9 +1631,12 @@ func (c *Client) withReplyPreview(ctx context.Context, m model.Message) model.Me
 	if m.ReplyTo == "" {
 		return m
 	}
-	text, sender, fromMe, ok := c.store.ReplyPreview(ctx, m.ChatJID, m.ReplyTo)
+	text, sender, senderJID, fromMe, ok := c.store.ReplyPreview(ctx, m.ChatJID, m.ReplyTo)
 	if !ok {
 		return m
+	}
+	if senderJID != "" {
+		m.ReplySenderJID = senderJID
 	}
 	m.ReplyPreview = text
 	if m.ReplyViewOnce {
@@ -2102,6 +2105,9 @@ func applyContext(m *model.Message, ctx *waE2E.ContextInfo) {
 		m.ReplyViewOnce = isViewOnce(ctx.GetQuotedMessage())
 		if participant := ctx.GetParticipant(); participant != "" {
 			m.ReplySender = displayJID(participant)
+			if jid, err := types.ParseJID(participant); err == nil {
+				m.ReplySenderJID = jid.ToNonAD().String()
+			}
 		}
 		// A forward chain carries its length in the context. WhatsApp marks
 		// the message as forwarded without a score for the first hop, so the

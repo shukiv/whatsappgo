@@ -1218,7 +1218,7 @@ func (s *Store) ListMessagesBefore(ctx context.Context, chatJID string, before i
  m.reply_to,m.edited,m.revoked,m.media_mime,m.media_name,m.media_path,m.media_thumbnail,m.media_size,
  m.link_url,m.link_title,m.link_description,m.link_thumbnail,m.media_duration,m.audio_waveform,
  m.contact_name,m.contact_phone,m.contact_count,m.latitude,m.longitude,m.delivered_at,m.read_at,m.played_at,m.starred,m.forwarding_score,
- COALESCE(q.body,''),COALESCE(q.kind,''),COALESCE(q.sender_name,''),COALESCE(q.from_me,0),m.gif_playback,m.reply_view_once,m.mentions,m.prompt
+ COALESCE(q.body,''),COALESCE(q.kind,''),COALESCE(q.sender_name,''),COALESCE(q.sender_jid,''),COALESCE(q.from_me,0),m.gif_playback,m.reply_view_once,m.mentions,m.prompt
  FROM messages m LEFT JOIN messages q ON q.chat_jid=m.chat_jid AND q.id=m.reply_to
  WHERE m.chat_jid=? AND (m.timestamp,m.id)<(?,?) AND m.kind NOT IN ('unknown','')
  AND NOT (m.kind='system' AND m.body='' AND m.revoked=0) ORDER BY m.timestamp DESC,m.id DESC LIMIT ?`, chatJID, before, beforeID, limit+1)
@@ -1236,7 +1236,7 @@ func (s *Store) ListMessagesBefore(ctx context.Context, chatJID string, before i
 			&m.LinkURL, &m.LinkTitle, &m.LinkDescription, &m.LinkThumbnail, &m.MediaDuration, &waveform,
 			&m.ContactName, &m.ContactPhone, &m.ContactCount, &m.Latitude, &m.Longitude,
 			&m.DeliveredAt, &m.ReadAt, &m.PlayedAt, &m.Starred, &m.ForwardingScore,
-			&quotedBody, &quotedKind, &m.ReplySender, &m.ReplyFromMe, &m.GIFPlayback, &m.ReplyViewOnce, &mentions, &prompt); err != nil {
+			&quotedBody, &quotedKind, &m.ReplySender, &m.ReplySenderJID, &m.ReplyFromMe, &m.GIFPlayback, &m.ReplyViewOnce, &mentions, &prompt); err != nil {
 			return model.MessagePage{}, err
 		}
 		m.AudioWaveform = unpackWaveform(waveform)
@@ -1367,9 +1367,10 @@ func (s *Store) MessageDetail(ctx context.Context, chatJID, messageID string) (m
 		return model.Message{}, err
 	}
 	if message.ReplyTo != "" {
-		if text, sender, fromMe, ok := s.ReplyPreview(ctx, message.ChatJID, message.ReplyTo); ok {
+		if text, sender, senderJID, fromMe, ok := s.ReplyPreview(ctx, message.ChatJID, message.ReplyTo); ok {
 			message.ReplyPreview = text
 			message.ReplySender = sender
+			message.ReplySenderJID = senderJID
 			message.ReplyFromMe = fromMe
 			if !message.ReplyViewOnce && text == "View once message" {
 				quoted, _ := s.GetMessage(ctx, message.ChatJID, message.ReplyTo)
@@ -1391,20 +1392,20 @@ func (s *Store) MessageDetail(ctx context.Context, chatJID, messageID string) (m
 // wrote it and a line of what it said. ok is false when the quoted message is
 // not in this database - history older than this device, most often - and the
 // caller then has only the copy WhatsApp puts in the reply's context.
-func (s *Store) ReplyPreview(ctx context.Context, chatJID, messageID string) (text, sender string, fromMe, ok bool) {
+func (s *Store) ReplyPreview(ctx context.Context, chatJID, messageID string) (text, sender, senderJID string, fromMe, ok bool) {
 	if chatJID == "" || messageID == "" {
-		return "", "", false, false
+		return "", "", "", false, false
 	}
 	chatJID = s.canonicalChatJID(ctx, chatJID)
-	var body, kind, senderName string
+	var body, kind, senderName, senderAddress string
 	var quotedFromMe, revoked bool
-	err := s.db.QueryRowContext(ctx, `SELECT body,kind,COALESCE(sender_name,''),from_me,revoked
+	err := s.db.QueryRowContext(ctx, `SELECT body,kind,COALESCE(sender_name,''),COALESCE(sender_jid,''),from_me,revoked
  FROM messages WHERE chat_jid=? AND id=?`, chatJID, messageID).
-		Scan(&body, &kind, &senderName, &quotedFromMe, &revoked)
+		Scan(&body, &kind, &senderName, &senderAddress, &quotedFromMe, &revoked)
 	if err != nil {
-		return "", "", false, false
+		return "", "", "", false, false
 	}
-	return preview(model.Message{Kind: kind, Body: body, Revoked: revoked}), senderName, quotedFromMe, true
+	return preview(model.Message{Kind: kind, Body: body, Revoked: revoked}), senderName, senderAddress, quotedFromMe, true
 }
 
 func (s *Store) OldestMessage(ctx context.Context, chatJID string) (model.Message, error) {

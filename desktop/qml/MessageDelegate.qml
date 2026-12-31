@@ -1062,7 +1062,8 @@ Item {
                     objectName: "replyQuoteBar"
                     width: 4
                     radius: 2
-                    color: !root.modelData.reply_from_me && replySender.directChat ? Theme.replyOtherBar : Theme.primary
+                    color: replySender.groupQuote ? replySender.writerColour
+                        : !root.modelData.reply_from_me && replySender.directChat ? Theme.replyOtherBar : Theme.primary
                 }
                 Column {
                     id: replyPreviewColumn
@@ -1081,15 +1082,48 @@ Item {
                         // name), as the reply strip names them too.
                         readonly property bool directChat: !String(root.modelData.chat_jid || "").endsWith("@g.us")
                             && String(backend.selectedChat.jid || "") === String(root.modelData.chat_jid || "")
+                        // In a group on a phone, as WhatsApp's app names the
+                        // quoted writer: the saved name, or "~" and their own
+                        // name with their number after it in grey, all in the
+                        // writer's colour.
+                        readonly property bool groupQuote: root.touchFirst && !root.modelData.reply_from_me
+                            && String(root.modelData.chat_jid || "").endsWith("@g.us")
+                            && String(root.modelData.reply_sender_jid || "") !== ""
+                        readonly property string savedName: String(root.modelData.reply_sender_contact || "")
+                        readonly property string ownName: String(root.modelData.reply_sender || "")
+                        readonly property string number: String(root.modelData.reply_sender_phone || "")
+                        // Without the quoted message here its own name is unknown
+                        // and the number stands in for it.
+                        readonly property bool namedByNumber: ownName === "" || /^[+\d]/.test(ownName)
+                        readonly property string otherNumber: groupQuote && savedName === "" && !namedByNumber ? number : ""
+                        readonly property color writerColour: Theme.senderColor(root.modelData.reply_sender_jid)
+                        readonly property bool rightAligned: effectiveHorizontalAlignment === Text.AlignRight
                         text: root.modelData.reply_from_me ? qsTr("You")
+                            : groupQuote ? (savedName || (namedByNumber ? number || ownName : "~\u00a0" + ownName))
                             : ((directChat ? String(backend.selectedChat.title || "") : "")
                                || root.modelData.reply_sender || qsTr("Message"))
                         textFormat: Text.PlainText
+                        leftPadding: replyNumber.visible && rightAligned ? replyNumber.implicitWidth + 6 : 0
+                        rightPadding: replyNumber.visible && !rightAligned ? replyNumber.implicitWidth + 6 : 0
                         color: root.modelData.reply_from_me ? Theme.replyOwnName
+                            : groupQuote ? writerColour
                             : directChat ? Theme.replyOtherName : Theme.primary
                         font.pixelSize: 11
                         font.weight: Font.Medium
                         elide: Text.ElideRight
+
+                        Label {
+                            id: replyNumber
+                            objectName: "replyQuoteNumber"
+                            visible: replySender.otherNumber !== ""
+                            text: replySender.otherNumber
+                            textFormat: Text.PlainText
+                            color: Theme.textMuted
+                            font.pixelSize: 11
+                            x: replySender.rightAligned ? 0
+                                : replySender.leftPadding + Math.min(replySender.contentWidth, replySender.width - replySender.rightPadding) + 6
+                            anchors.baseline: parent.baseline
+                        }
                     }
                     Row {
                         width: parent.width

@@ -44,7 +44,8 @@ func (c *Client) NameUnsavedChats(ctx context.Context, chats []model.Chat) {
 
 // NameGroupSenders fills in SenderContact, or SenderPhone for someone this
 // phone has not saved, and SenderAvatarPath when their picture is here, on
-// group messages from other people.
+// group messages from other people. The writer of a quoted message is named
+// the same way.
 func (c *Client) NameGroupSenders(ctx context.Context, messages []model.Message) {
 	if c.store == nil {
 		return
@@ -52,15 +53,25 @@ func (c *Client) NameGroupSenders(ctx context.Context, messages []model.Message)
 	known := make(map[string]senderLabel)
 	for i := range messages {
 		m := &messages[i]
-		if m.FromMe || m.SenderJID == "" || !strings.HasSuffix(m.ChatJID, "@"+types.GroupServer) {
+		if !strings.HasSuffix(m.ChatJID, "@"+types.GroupServer) {
 			continue
 		}
-		found, ok := known[m.SenderJID]
-		if !ok {
-			found = c.groupSenderLabel(ctx, m.SenderJID)
-			known[m.SenderJID] = found
+		label := func(sender string) senderLabel {
+			found, ok := known[sender]
+			if !ok {
+				found = c.groupSenderLabel(ctx, sender)
+				known[sender] = found
+			}
+			return found
 		}
-		m.SenderContact, m.SenderPhone, m.SenderAvatarPath = found.contact, found.phone, found.avatar
+		if !m.FromMe && m.SenderJID != "" {
+			found := label(m.SenderJID)
+			m.SenderContact, m.SenderPhone, m.SenderAvatarPath = found.contact, found.phone, found.avatar
+		}
+		if m.ReplyTo != "" && !m.ReplyFromMe && m.ReplySenderJID != "" {
+			found := label(m.ReplySenderJID)
+			m.ReplySenderContact, m.ReplySenderPhone = found.contact, found.phone
+		}
 	}
 }
 

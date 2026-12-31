@@ -7542,6 +7542,46 @@ QtObject {
                         QStringLiteral("a quote in a one-to-one chat names its writer \"%1\", not the chat's \"%2\", in %3")
                             .arg(named, chat.value(QStringLiteral("title")).toString(), purple));
             }
+            // In a group WhatsApp's app names the quoted writer the way it
+            // names the writer: the saved name, or "~" and their own name with
+            // their number after it in grey, in the writer's colour, with the
+            // bar in that colour too.
+            {
+                const QString writer = QStringLiteral("573001110002@s.whatsapp.net");
+                const auto quoteIn = [&](const QString &contact) {
+                    messages->upsert(QVariantMap{
+                        {QStringLiteral("id"), QStringLiteral("group-quote")}, {QStringLiteral("kind"), QStringLiteral("text")},
+                        {QStringLiteral("chat_jid"), QStringLiteral("120363000000000001@g.us")},
+                        {QStringLiteral("body"), QStringLiteral("An answer")}, {QStringLiteral("from_me"), true},
+                        {QStringLiteral("reply_to"), QStringLiteral("scroll-79")}, {QStringLiteral("reply_sender"), QStringLiteral("Pushy")},
+                        {QStringLiteral("reply_sender_jid"), writer}, {QStringLiteral("reply_sender_contact"), contact},
+                        {QStringLiteral("reply_sender_phone"), contact.isEmpty() ? QStringLiteral("+57 300 1110002") : QString()},
+                        {QStringLiteral("reply_preview"), QStringLiteral("the question")},
+                        {QStringLiteral("timestamp"), QDateTime::currentMSecsSinceEpoch() + 6000}, {QStringLiteral("status"), QStringLiteral("read")}});
+                    QMetaObject::invokeMethod(messageList, "positionViewAtBeginning");
+                    QMetaObject::invokeMethod(messageList, "forceLayout");
+                    settle();
+                    auto *row = rowAt(0);
+                    auto *quoted = row ? row->findChild<QObject *>(QStringLiteral("replyQuoteSender")) : nullptr;
+                    auto *bar = row ? row->findChild<QObject *>(QStringLiteral("replyQuoteBar")) : nullptr;
+                    auto *number = row ? row->findChild<QQuickItem *>(QStringLiteral("replyQuoteNumber")) : nullptr;
+                    QVariant colour;
+                    QMetaObject::invokeMethod(touchTheme, "senderColor", Q_RETURN_ARG(QVariant, colour), Q_ARG(QVariant, writer));
+                    const QString expected = colour.value<QColor>().name();
+                    return QStringLiteral("%1|%2|%3")
+                        .arg(quoted ? quoted->property("text").toString() : QStringLiteral("-"),
+                             number && number->isVisible() ? number->property("text").toString() : QString())
+                        .arg(quoted && bar && quoted->property("color").value<QColor>().name() == expected
+                             && bar->property("color").value<QColor>().name() == expected);
+                };
+                const QString unsaved = quoteIn(QString());
+                const QString saved = quoteIn(QStringLiteral("Roberto"));
+                messages->remove(QStringLiteral("group-quote"));
+                settle();
+                require(unsaved == QStringLiteral("~\u00a0Pushy|+57 300 1110002|1") && saved == QStringLiteral("Roberto||1"),
+                        QStringLiteral("a group quote on a phone: someone not saved \"%1\", someone saved \"%2\" (name|number|in the writer's colour)")
+                            .arg(unsaved, saved));
+            }
             // A deleted message, selected on a phone, offers Delete and the
             // menu alone: no Star or Forward, as in WhatsApp's app.
             {

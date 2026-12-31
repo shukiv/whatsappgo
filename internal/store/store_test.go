@@ -1875,18 +1875,18 @@ func TestReplyPreviewDescribesTheQuotedMessage(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	text, sender, fromMe, ok := st.ReplyPreview(ctx, "chat@s.whatsapp.net", "quoted")
+	text, sender, _, fromMe, ok := st.ReplyPreview(ctx, "chat@s.whatsapp.net", "quoted")
 	if !ok || text != "the original" || sender != "Alice" || fromMe {
 		t.Fatalf("quoted text: %q sender %q fromMe %v ok %v", text, sender, fromMe, ok)
 	}
 
 	// A quoted picture has no words to show, so the kind is the preview.
-	text, _, fromMe, ok = st.ReplyPreview(ctx, "chat@s.whatsapp.net", "mine")
+	text, _, _, fromMe, ok = st.ReplyPreview(ctx, "chat@s.whatsapp.net", "mine")
 	if !ok || text != "Image" || !fromMe {
 		t.Fatalf("quoted image: %q fromMe %v ok %v", text, fromMe, ok)
 	}
 
-	if _, _, _, ok := st.ReplyPreview(ctx, "chat@s.whatsapp.net", "never-synced"); ok {
+	if _, _, _, _, ok := st.ReplyPreview(ctx, "chat@s.whatsapp.net", "never-synced"); ok {
 		t.Fatal("a message that is not in the database reported a preview")
 	}
 }
