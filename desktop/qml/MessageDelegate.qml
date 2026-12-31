@@ -705,6 +705,7 @@ Item {
     Rectangle {
         id: bubble
         objectName: "messageBubble"
+        transform: Translate { x: root.swipeOffset }
         implicitWidth: root.contentWidth + 2 * root.horizontalPadding
         width: implicitWidth
         // The meta line is placed rather than stacked, so a short message can
@@ -2059,6 +2060,70 @@ Item {
                 root.openMessageMenuAt(mapped.x, mapped.y)
             }
             onPressedChanged: if (!pressed) root.heldForMenu = false
+        }
+        // On a phone a bubble pulled to the right answers it, as in
+        // WhatsApp's app: the bubble follows the finger, a reply arrow shows
+        // beside it, and letting go past the arrow starts the reply.
+        DragHandler {
+            id: swipeToReply
+            objectName: "messageSwipeToReply"
+            enabled: root.touchFirst && root.actionsEnabled && !root.selectionActive
+                && root.modelData.kind !== "system" && !root.modelData.revoked
+            target: null
+            acceptedDevices: PointerDevice.TouchScreen | PointerDevice.Stylus
+            yAxis.enabled: false
+            property bool armed: false
+            onTranslationChanged: {
+                if (!active)
+                    return
+                const pulled = Math.max(0, activeTranslation.x)
+                // Past the arrow the bubble moves less and less.
+                root.swipeOffset = pulled <= root.swipeReplyDistance ? pulled
+                    : root.swipeReplyDistance + Math.sqrt(pulled - root.swipeReplyDistance) * 3
+                const nowArmed = pulled >= root.swipeReplyDistance
+                if (nowArmed && !armed)
+                    backend.hapticTick()
+                armed = nowArmed
+            }
+            onActiveChanged: {
+                if (active) {
+                    armed = false
+                    swipeBack.stop()
+                    return
+                }
+                if (armed)
+                    root.triggerKeyboardAction("reply")
+                armed = false
+                swipeBack.restart()
+            }
+        }
+    }
+    property real swipeOffset: 0
+    readonly property real swipeReplyDistance: 64
+    NumberAnimation {
+        id: swipeBack
+        target: root
+        property: "swipeOffset"
+        to: 0
+        duration: 160
+        easing.type: Easing.OutQuad
+    }
+    Rectangle {
+        objectName: "messageSwipeReplyIcon"
+        visible: root.swipeOffset > 4
+        width: 32
+        height: 32
+        radius: 16
+        x: bubble.x - 8 - width + Math.min(root.swipeOffset, root.swipeReplyDistance) * 0.6
+        y: bubble.y + (Math.min(bubble.height, 64) - height) / 2
+        color: Theme.dark ? Qt.rgba(1, 1, 1, 0.10) : Qt.rgba(0, 0, 0, 0.06)
+        opacity: Math.min(1, root.swipeOffset / root.swipeReplyDistance)
+        TintedIcon {
+            anchors.centerIn: parent
+            width: 18
+            height: 18
+            source: Qt.resolvedUrl("icons/reply.svg")
+            tint: Theme.icon
         }
     }
 

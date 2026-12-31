@@ -67,6 +67,12 @@ use them; a rebuild does not replace an already running process.
 
 ## Changed
 
+- On Android, pulling a message to the right answers it, as in WhatsApp's
+  app: the bubble follows the finger, a reply arrow shows beside it, and
+  letting go past the arrow opens the reply with the keyboard. A short pull
+  springs back and does nothing, and the conversation still scrolls up and
+  down over the bubbles.
+
 - Phone numbers and email addresses in a message are links: a click on a
   number offers to start a chat with it or copy it, as WhatsApp Web does, and
   a click on an address opens the email app. On Android they are drawn as in

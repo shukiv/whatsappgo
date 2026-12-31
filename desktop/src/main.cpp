@@ -2209,11 +2209,14 @@ import QtQuick
 import QtQuick.Controls
 import org.whatsappgo
 ApplicationWindow {
+    id: linksWindow
     width: 500; height: 700; visible: true
+    property string replied: ""
     MessageDelegate {
         objectName: "linksDelegate"
         y: 40; width: 500
         touchFirst: true
+        onReplyRequested: (messageId, body) => linksWindow.replied += messageId + ","
         modelData: ({ id: "touch-links-test", kind: "text", from_me: false, timestamp: 0, status: "read",
                       body: "[TEST links] https://example.com/test?a=1 phone +57 311 2522689 mail test@example.com date 31/12/2026" })
     }
@@ -2280,6 +2283,86 @@ ApplicationWindow {
             hold(pointAt(QStringLiteral("31/12")));
             const bool dateMenu = opened("messageContextMenu") && !(sheet && sheet->property("visible").toBool());
             closeAll();
+            // Pulled to the right past the arrow, a bubble starts a reply; a
+            // short pull springs back and does nothing.
+            const auto pull = [&](QPoint from, int dx, int dy) {
+                Finger(window, finger).press(0, from, window).commit();
+                QCoreApplication::processEvents();
+                for (int step = 1; step <= 10; ++step) {
+                    Finger(window, finger).move(0, from + QPoint(dx * step / 10, dy * step / 10), window).commit();
+                    QCoreApplication::processEvents();
+                    wait(16);
+                }
+                Finger(window, finger).release(0, from + QPoint(dx, dy), window).commit();
+                QCoreApplication::processEvents();
+                wait(250);
+            };
+            harness->setProperty("replied", QString());
+            pull(pointAt(QStringLiteral("phone")), 30, 0);
+            const bool shortPullIgnored = harness->property("replied").toString().isEmpty()
+                && qFuzzyIsNull(delegate->property("swipeOffset").toReal());
+            pull(pointAt(QStringLiteral("phone")), 110, 0);
+            const bool swipeReplied = harness->property("replied").toString() == QStringLiteral("touch-links-test,")
+                && qFuzzyIsNull(delegate->property("swipeOffset").toReal());
+            closeAll();
+            if (!shortPullIgnored || !swipeReplied) {
+                theme->setProperty("touchLinks", false);
+                qWarning() << "swipe to reply: a short pull ignored" << shortPullIgnored << "a long one replied" << swipeReplied
+                           << harness->property("replied").toString() << "offset" << delegate->property("swipeOffset");
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+            // In a list the same bubbles still scroll up and down.
+            {
+                QQmlComponent listComponent(&engine);
+                listComponent.setData(R"QML(
+import QtQuick
+import QtQuick.Controls
+import org.whatsappgo
+ApplicationWindow {
+    id: listWindow
+    width: 400; height: 400; visible: true
+    property string replied: ""
+    ListView {
+        objectName: "swipeList"
+        anchors.fill: parent
+        model: 30
+        delegate: MessageDelegate {
+            required property int index
+            width: 400
+            touchFirst: true
+            modelData: ({ id: "row-" + index, kind: "text", from_me: index % 2 === 0, timestamp: 0, status: "read",
+                          body: "A row of text to scroll past, number " + index })
+            onReplyRequested: (messageId, body) => listWindow.replied += messageId + ","
+        }
+    }
+}
+)QML", QUrl(QStringLiteral("qrc:/swipe-list-test.qml")));
+                std::unique_ptr<QObject> listHarness(listComponent.create());
+                auto *listWindow = qobject_cast<QQuickWindow *>(listHarness.get());
+                auto *list = listHarness ? listHarness->findChild<QQuickItem *>(QStringLiteral("swipeList")) : nullptr;
+                if (!listWindow || !list) {
+                    qWarning() << "the swipe list test window did not load" << listComponent.errorString();
+                    return WHATSAPPGO_TEST_FAILURE();
+                }
+                wait(100);
+                const QPoint start(200, 300);
+                Finger(listWindow, finger).press(0, start, listWindow).commit();
+                QCoreApplication::processEvents();
+                for (int step = 1; step <= 12; ++step) {
+                    Finger(listWindow, finger).move(0, start + QPoint(step, -20 * step), listWindow).commit();
+                    QCoreApplication::processEvents();
+                    wait(16);
+                }
+                Finger(listWindow, finger).release(0, start + QPoint(12, -240), listWindow).commit();
+                QCoreApplication::processEvents();
+                wait(300);
+                const qreal scrolled = list->property("contentY").toReal();
+                const QString listReplies = listHarness->property("replied").toString();
+                if (scrolled < 100 || !listReplies.isEmpty()) {
+                    qWarning() << "a vertical drag over bubbles scrolled" << scrolled << "and replied to" << listReplies;
+                    return WHATSAPPGO_TEST_FAILURE();
+                }
+            }
             theme->setProperty("touchLinks", false);
             if (dottedLines < 3 || !numberSheet || !emailSheet || !linkSheet || !wordMenu || !dateMenu) {
                 qWarning() << "holding a message's link, number or address: dotted lines" << dottedLines
