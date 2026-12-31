@@ -923,7 +923,8 @@ Item {
             }
             ReadReceipt {
                 objectName: "readReceipt"
-                visible: Boolean(root.modelData.from_me)
+                // A message deleted for everyone has no ticks, on Web or in the app.
+                visible: Boolean(root.modelData.from_me) && !root.modelData.revoked
                 status: root.modelData.status || ""
                 anchors.verticalCenter: parent.verticalCenter
             }

@@ -4174,6 +4174,9 @@ QtObject {
             QCoreApplication::processEvents();
             const bool senderWords = deletedBody && deletedBody->isVisible()
                 && deletedText() == QStringLiteral("You deleted this message");
+            // Without the ticks it had before it was deleted.
+            auto *deletedTicks = deletedDelegate->findChild<QQuickItem *>(QStringLiteral("readReceipt"));
+            const bool tickless = deletedTicks && !deletedTicks->isVisible();
             deletedDelegate->setProperty("modelData", deletedMessage);
             QCoreApplication::processEvents();
             bool unsupportedShown = false;
@@ -4188,8 +4191,9 @@ QtObject {
                 && deletedEditor->property("leftPadding").toReal() >= icon->x() + icon->width();
             auto *plainIcon = plainDelegate->findChild<QQuickItem *>(QStringLiteral("deletedMessageIcon"));
             const bool plainUnmarked = !plainIcon || !plainIcon->isVisible();
-            if (!readerWords || !senderWords || unsupportedShown || !marked || !plainUnmarked) {
+            if (!readerWords || !senderWords || !tickless || unsupportedShown || !marked || !plainUnmarked) {
                 qWarning() << "a deleted message: reader's words" << readerWords << "sender's words" << senderWords
+                           << "ticks hidden" << tickless
                            << "shown as unsupported" << unsupportedShown << "marked" << marked
                            << "an ordinary message unmarked" << plainUnmarked << deletedText();
                 return WHATSAPPGO_TEST_FAILURE();
