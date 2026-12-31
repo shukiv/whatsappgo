@@ -2226,11 +2226,13 @@ ApplicationWindow {
     id: linksWindow
     width: 500; height: 700; visible: true
     property string replied: ""
+    property string selected: ""
     MessageDelegate {
         objectName: "linksDelegate"
         y: 40; width: 500
         touchFirst: true
         onReplyRequested: (messageId, body) => linksWindow.replied += messageId + ","
+        onSelectionStarted: message => linksWindow.selected += message.id + ","
         modelData: ({ id: "touch-links-test", kind: "text", from_me: false, timestamp: 0, status: "read",
                       body: "[TEST links] https://example.com/test?a=1 phone +57 300 1234567 mail test@example.com date 31/12/2026" })
     }
@@ -2290,12 +2292,16 @@ ApplicationWindow {
                 && sheet->property("kind").toString() == QStringLiteral("link") && !opened("messageContextMenu");
             closeAll();
             hold(pointAt(QStringLiteral("phone")));
-            // No text is selected in a bubble on a phone; the hold is the menu's.
-            const bool wordMenu = opened("messageContextMenu") && !(sheet && sheet->property("visible").toBool())
+            // No text is selected in a bubble on a phone: the hold selects
+            // the message, with its reactions and no menu.
+            const bool wordMenu = harness->property("selected").toString() == QStringLiteral("touch-links-test,")
+                && opened("quickReactionPopup") && !opened("messageContextMenu")
+                && !(sheet && sheet->property("visible").toBool())
                 && !editor->property("selectByMouse").toBool() && editor->property("selectedText").toString().isEmpty();
             closeAll();
             hold(pointAt(QStringLiteral("31/12")));
-            const bool dateMenu = opened("messageContextMenu") && !(sheet && sheet->property("visible").toBool());
+            const bool dateMenu = harness->property("selected").toString() == QStringLiteral("touch-links-test,touch-links-test,")
+                && !opened("messageContextMenu") && !(sheet && sheet->property("visible").toBool());
             closeAll();
             // Pulled to the right past the arrow, a bubble starts a reply; a
             // short pull springs back and does nothing.
@@ -2381,7 +2387,7 @@ ApplicationWindow {
             if (dottedLines < 3 || !numberSheet || !emailSheet || !linkSheet || !wordMenu || !dateMenu) {
                 qWarning() << "holding a message's link, number or address: dotted lines" << dottedLines
                            << "number" << numberSheet << "address" << emailSheet << "link" << linkSheet
-                           << "a word opens the message menu" << wordMenu << "a date too" << dateMenu;
+                           << "a word selects the message" << wordMenu << "a date too" << dateMenu;
                 return WHATSAPPGO_TEST_FAILURE();
             }
         }
@@ -6739,6 +6745,144 @@ QtObject {
                     QStringLiteral("the composer's voice controls: desktop %1, phone %2, locked recording %3, desktop again %4, "
                                    "box kept for typing after a send %5")
                         .arg(desktopFirst).arg(phoneButtons).arg(lockedShown).arg(desktopBack).arg(keptTyping));
+        }
+        // On a phone, holding a message selects it, as in WhatsApp's app: the
+        // header turns into a bar with the count and the message's actions,
+        // reactions float above it, and no menu opens. A tap adds the next
+        // message, letting go of the last one ends it, and Back ends it too.
+        {
+            const auto item = [mainRoot](const char *name) {
+                return qobject_cast<QQuickItem *>(mainRoot->findChild<QObject *>(QLatin1String(name)));
+            };
+            const auto pump = [](int milliseconds) {
+                QElapsedTimer pumping;
+                pumping.start();
+                while (pumping.elapsed() < milliseconds)
+                    QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+            };
+            struct Thumb : QTest::QTouchEventSequence {
+                Thumb(QWindow *window, QPointingDevice *device) : QTest::QTouchEventSequence(window, device, false) {}
+            };
+            QPointingDevice *thumb = QTest::createTouchDevice();
+            mainRoot->setProperty("touchFirst", true);
+            QMetaObject::invokeMethod(messageList, "positionViewAtEnd");
+            QMetaObject::invokeMethod(messageList, "forceLayout");
+            settle();
+            const auto rowAt = [&](int index) {
+                QQuickItem *row = nullptr;
+                QMetaObject::invokeMethod(messageList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, index));
+                return row;
+            };
+            // One's own text message and someone else's, both wholly on screen.
+            const QRectF listArea(messageList->mapToScene(QPointF(0, 0)), messageList->size());
+            int ownIndex = -1;
+            int theirIndex = -1;
+            const auto pickRows = [&] {
+                ownIndex = theirIndex = -1;
+                for (int index = messageList->property("count").toInt() - 1; index >= 0; --index) {
+                    auto *row = rowAt(index);
+                    if (!row)
+                        continue;
+                    const QRectF at(row->mapToScene(QPointF(0, 0)), row->size());
+                    const auto data = row->property("modelData").toMap();
+                    if (!listArea.contains(at) || data.value(QStringLiteral("kind")).toString() != QStringLiteral("text"))
+                        continue;
+                    int &slot = data.value(QStringLiteral("from_me")).toBool() ? ownIndex : theirIndex;
+                    if (slot < 0)
+                        slot = index;
+                }
+            };
+            pickRows();
+            auto *own = ownIndex >= 0 ? rowAt(ownIndex) : nullptr;
+            auto *theirs = theirIndex >= 0 ? rowAt(theirIndex) : nullptr;
+            auto *bar = item("messageSelectionBar");
+            auto *count = item("messageSelectionCountLabel");
+            require(own && theirs && bar && count, QStringLiteral("the selection test rows or bar are missing"));
+            if (own && theirs && bar && count) {
+                const auto centre = [](QQuickItem *row) {
+                    return row->mapToScene(QPointF(row->width() / 2, row->height() / 2)).toPoint();
+                };
+                const auto tap = [&](QPoint at) {
+                    Thumb(applicationWindow, thumb).press(0, at, applicationWindow).commit();
+                    pump(30);
+                    Thumb(applicationWindow, thumb).release(0, at, applicationWindow).commit();
+                    pump(200);
+                };
+                const auto shown = [&](const char *name) {
+                    auto *found = item(name);
+                    return found && found->isVisible();
+                };
+                const auto popupOpen = [](QQuickItem *row, const char *name) {
+                    auto *popup = row->findChild<QObject *>(QLatin1String(name));
+                    return popup && popup->property("visible").toBool();
+                };
+                Thumb(applicationWindow, thumb).press(0, centre(own), applicationWindow).commit();
+                pump(int(QGuiApplication::styleHints()->mousePressAndHoldInterval()) + 300);
+                Thumb(applicationWindow, thumb).release(0, centre(own), applicationWindow).commit();
+                pump(300);
+                const bool heldOne = mainRoot->property("messageSelectionActive").toBool() && bar->isVisible()
+                    && count->property("text").toString() == QStringLiteral("1");
+                const bool noMenu = !popupOpen(own, "messageContextMenu");
+                const bool pill = popupOpen(own, "quickReactionPopup");
+                const bool ownBar = shown("messageSelectionReplyButton") && shown("messageSelectionStarButton")
+                    && shown("messageSelectionPhoneDeleteButton") && shown("messageSelectionForwardButton")
+                    && shown("messageSelectionMenuButton") && !shown("messageSelectionDeleteButton")
+                    && !shown("messageSelectionEditButton");
+                for (const char *name : {"messageSelectionReplyButton", "messageSelectionStarButton", "messageSelectionPhoneDeleteButton", "messageSelectionForwardButton", "messageSelectionMenuButton", "messageSelectionDeleteButton", "messageSelectionEditButton"})
+                require(heldOne && noMenu && pill && ownBar,
+                        QStringLiteral("holding a message on a phone: selected one %1, no menu %2, reactions above it %3, "
+                                       "Reply/Star/Delete/Forward/menu bar %4").arg(heldOne).arg(noMenu).arg(pill).arg(ownBar));
+                tap(centre(theirs));
+                const bool addedOne = count->property("text").toString() == QStringLiteral("2")
+                    && !shown("messageSelectionReplyButton") && !shown("messageSelectionMenuButton")
+                    && shown("messageSelectionStarButton") && shown("messageSelectionForwardButton")
+                    // Someone else's message cannot be deleted for everyone.
+                    && !shown("messageSelectionPhoneDeleteButton") && !popupOpen(own, "quickReactionPopup");
+                require(addedOne, QStringLiteral("one tap on another message did not add it (count %1, reply %2, menu %3, delete %4)")
+                                      .arg(count->property("text").toString()).arg(shown("messageSelectionReplyButton"))
+                                      .arg(shown("messageSelectionMenuButton")).arg(shown("messageSelectionPhoneDeleteButton")));
+                // The list still scrolls under a selection.
+                const qreal before = messageList->property("contentY").toReal();
+                const QPoint from = centre(theirs);
+                Thumb(applicationWindow, thumb).press(0, from, applicationWindow).commit();
+                for (int step = 1; step <= 10; ++step) {
+                    Thumb(applicationWindow, thumb).move(0, from + QPoint(0, 20 * step), applicationWindow).commit();
+                    pump(20);
+                }
+                Thumb(applicationWindow, thumb).release(0, from + QPoint(0, 200), applicationWindow).commit();
+                pump(400);
+                const qreal scrolled = before - messageList->property("contentY").toReal();
+                require(scrolled > 60 && count->property("text").toString() == QStringLiteral("2"),
+                        QStringLiteral("a drag over a selection scrolled %1 and left %2 selected").arg(scrolled).arg(count->property("text").toString()));
+                QMetaObject::invokeMethod(messageList, "positionViewAtEnd");
+                QMetaObject::invokeMethod(messageList, "forceLayout");
+                settle();
+                // The same two rows, wherever the scroll left them.
+                own = ownIndex >= 0 ? rowAt(ownIndex) : nullptr;
+                theirs = theirIndex >= 0 ? rowAt(theirIndex) : nullptr;
+                if (own && theirs) {
+                    tap(centre(theirs));
+                    tap(centre(own));
+                }
+                require(own && theirs && !mainRoot->property("messageSelectionActive").toBool(),
+                        QStringLiteral("letting go of the last selected message did not end the selection"));
+                if (own) {
+                    Thumb(applicationWindow, thumb).press(0, centre(own), applicationWindow).commit();
+                    pump(int(QGuiApplication::styleHints()->mousePressAndHoldInterval()) + 300);
+                    Thumb(applicationWindow, thumb).release(0, centre(own), applicationWindow).commit();
+                    pump(300);
+                    QVariant wentBack;
+                    QMetaObject::invokeMethod(mainRoot, "navigateBack", Q_RETURN_ARG(QVariant, wentBack));
+                    // The reactions fade out.
+                    for (int waited = 0; waited < 30 && popupOpen(own, "quickReactionPopup"); ++waited)
+                        pump(50);
+                    require(wentBack.toBool() && !mainRoot->property("messageSelectionActive").toBool()
+                                && !popupOpen(own, "quickReactionPopup"),
+                            QStringLiteral("Back did not end the selection and its reactions"));
+                }
+            }
+            mainRoot->setProperty("touchFirst", false);
+            settle();
         }
         bool enterSent = false;
         const auto sentObservation = QObject::connect(&backend, &RpcClient::textSendFinished, &app,

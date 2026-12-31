@@ -294,6 +294,13 @@ actions instead of displaying controls that would fail silently.
   away, Pause and Continue (Android 10 and later), and Send.
 - Right-click a message to copy, reply, react, edit eligible sent text, or
   delete an eligible sent message for everyone.
+- On a phone, hold a message to select it, as in WhatsApp's app. The top bar
+  shows the count with Reply, Star, Delete and Forward, and its menu has Info,
+  Copy and Pin; a message sent less than 15 minutes ago has Edit in the bar
+  instead of Star. Reactions float above the message. Tap more messages to add
+  them; with several, the bar keeps Star, Delete and Forward. Tap a selected
+  message to let go of it; Back or the arrow ends the selection. Pull a
+  message to the right to reply to it.
 - Select text inside a bubble and copy it normally. HTTP and HTTPS links open
   in the system browser.
 

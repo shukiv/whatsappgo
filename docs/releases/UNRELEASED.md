@@ -67,6 +67,15 @@ use them; a rebuild does not replace an already running process.
 
 ## Changed
 
+- On Android, holding a message selects it, as in WhatsApp's app, instead of
+  opening a menu over it. The top bar shows the count and the message's
+  actions, and its reactions float just above it. One tap adds another
+  message; letting go of the last one, Back or the arrow ends the selection.
+  Selected rows are tinted green, without check boxes.
+- Deleting selected messages asks first, and only one's own messages can be
+  deleted that way. Before, the selection's Delete removed every selected
+  message at once without asking, including other people's.
+
 - Muting a chat from its menu or from Contact info asks for how long, as in
   WhatsApp's apps: 8 hours (chosen first), 1 week or Always. It muted for
   ever at once. Unmuting is still one tap.

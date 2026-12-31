@@ -18,7 +18,12 @@ Item {
     // menus are suppressed so a tap cannot both select and act.
     property bool selectionActive: false
     property bool selected: false
+    // The only message selected: on a phone its reactions float above it.
+    property bool soleSelected: false
     signal selectionToggled(var message)
+    // On a phone a held message starts the selection, as in WhatsApp's app.
+    signal selectionStarted(var message)
+    onSoleSelectedChanged: if (!soleSelected && quickReactionPopup) quickReactionPopup.close()
     signal editRequested(string messageId, string body)
     signal deleteRequested(string messageId, string senderJid)
     signal replyRequested(string messageId, string body)
@@ -584,6 +589,25 @@ Item {
     function reactWith(emoji) {
         backend.reactMessage(root.modelData.id, root.modelData.sender_jid || "", emoji)
         closeActionPopups()
+        // A reaction ends the phone's selection it was chosen from.
+        if (selectionActive && selected)
+            selectionToggled(modelData)
+    }
+
+    // The reaction pill just above a held message on a phone, at its side.
+    function openSelectionReactions() {
+        ensureActions()
+        contextMenu.close()
+        fullReactionPicker.close()
+        quickReactionPopup.pairedWithMenu = false
+        const top = bubble.mapToItem(quickReactionPopup.parent, 0, 0)
+        const preferredX = root.modelData.from_me ? top.x + bubble.width - quickReactionPopup.width : top.x
+        let preferredY = top.y - quickReactionPopup.height - 6
+        if (preferredY < 8)
+            preferredY = top.y + bubble.height + 6
+        quickReactionPopup.x = clampPopupX(quickReactionPopup, preferredX)
+        quickReactionPopup.y = clampPopupY(quickReactionPopup, preferredY)
+        quickReactionPopup.open()
     }
 
     function closeActionPopups() {
@@ -1866,7 +1890,7 @@ Item {
             z: 12
             focusPolicy: Qt.TabFocus
             opacity: bubbleHover.hovered || hovered || activeFocus || (root.contextMenu && root.contextMenu.opened) ? 1 : 0
-			visible: root.actionsEnabled && !root.selectionActive
+			visible: root.actionsEnabled && !root.selectionActive && !root.touchFirst
 			enabled: visible && root.modelData.kind !== "system"
             Accessible.name: qsTr("Message actions")
             Accessible.description: root.contextMenu && root.contextMenu.opened ? qsTr("Menu open") : qsTr("Menu closed")
@@ -1906,7 +1930,7 @@ Item {
         focusPolicy: Qt.TabFocus
         opacity: bubbleHover.hovered || hovered || activeFocus
             || (root.quickReactionPopup && root.quickReactionPopup.opened && !root.quickReactionPopup.pairedWithMenu) ? 1 : 0
-		visible: root.actionsEnabled && !root.selectionActive
+		visible: root.actionsEnabled && !root.selectionActive && !root.touchFirst
 		enabled: visible && root.modelData.kind !== "system" && !root.modelData.revoked
         Accessible.name: qsTr("React to message")
         ToolTip.visible: hovered
@@ -2032,7 +2056,13 @@ Item {
         z: 1000
         // Sibling PointHandlers each take a different finger. Two down is a
         // pinch, not a hold, and opens no menu.
-        PointHandler { id: firstFinger; acceptedDevices: PointerDevice.TouchScreen | PointerDevice.Stylus }
+        // The hold's finger lifting ends the hold, even when the selection it
+        // started has turned the long-press handler off under it.
+        PointHandler {
+            id: firstFinger
+            acceptedDevices: PointerDevice.TouchScreen | PointerDevice.Stylus
+            onActiveChanged: if (!active) root.heldForMenu = false
+        }
         PointHandler { id: secondFinger; acceptedDevices: PointerDevice.TouchScreen | PointerDevice.Stylus }
         TapHandler {
             objectName: "messageLongPressHandler"
@@ -2055,6 +2085,11 @@ Item {
                 // The link or picture under the finger lets go of it, so
                 // lifting the finger opens the menu and nothing else.
                 root.heldForMenu = true
+                if (root.touchFirst) {
+                    root.selectionStarted(root.modelData)
+                    root.openSelectionReactions()
+                    return
+                }
                 root.ensureActions()
                 const mapped = parent.mapToItem(contextMenu.parent, point.position.x, point.position.y)
                 root.openMessageMenuAt(mapped.x, mapped.y)
@@ -2341,7 +2376,9 @@ Item {
                 // Beside the menu it stays modeless: a modal row on top took a
                 // tap on the menu as one outside itself and closed both. The
                 // modal menu under it keeps that tap from going any further.
-                modal: root.touchFirst && !pairedWithMenu
+                // Above a selected message it lets taps through, so the
+                // next message is added with one tap.
+                modal: root.touchFirst && !pairedWithMenu && !root.selectionActive
                 dim: false
                 focus: true
                 // Qt 6.8 added Popup.popupType, and 6.9 opens a plain Popup in its own
@@ -2614,15 +2651,17 @@ Item {
         anchors.fill: parent
         z: 40
         visible: root.selectionActive
-        color: root.selected ? Theme.selectedRow : "transparent"
-        opacity: root.selected ? 0.55 : 1
+        color: root.selected ? (root.touchFirst ? Theme.touchSelection : Theme.selectedRow) : "transparent"
+        opacity: root.selected && !root.touchFirst ? 0.55 : 1
 
         MouseArea {
             anchors.fill: parent
             onClicked: root.selectionToggled(root.modelData)
         }
 
+        // The phone has no check boxes: the green row is the mark.
         Rectangle {
+            visible: !root.touchFirst
             anchors.right: parent.right
             anchors.rightMargin: 10
             anchors.verticalCenter: parent.verticalCenter

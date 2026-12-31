@@ -595,6 +595,111 @@ ApplicationWindow {
         selectedMessages = []
     }
 
+    // On a phone, holding a message starts the selection with it, as in
+    // WhatsApp's app, and letting go of the last one ends it.
+    function beginTouchSelection(message) {
+        selectedMessages = []
+        messageSelectionActive = true
+        toggleMessageSelection(message)
+    }
+
+    readonly property var soleSelectedMessage: messageSelectionActive && selectedMessages.length === 1
+        ? (selectedMessages[0].message || null) : null
+    readonly property bool selectionAllStarred: selectedMessages.length > 0
+        && selectedMessages.every(m => m.starred)
+    // Only one's own messages can be deleted for everyone, as in the menu.
+    readonly property bool selectionDeletable: selectedMessages.length > 0
+        && selectedMessages.every(m => m.from_me && !(m.message && m.message.revoked))
+
+    // The message menu's rules for its rows, for the phone's selection bar.
+    function messageActionAllowed(message, action) {
+        if (!message || !message.id || message.kind === "system")
+            return false
+        const viewOnce = message.kind === "view_once"
+        switch (action) {
+        case "reply":
+        case "pin":
+            return !message.revoked && !selectedIsChannel && !groupAdminsOnly
+        case "star":
+        case "forward":
+            return !message.revoked && !viewOnce
+        case "delete":
+            return Boolean(message.from_me) && !message.revoked
+        case "info":
+            return Boolean(message.from_me)
+        case "copy":
+            return Boolean(message.body) && !viewOnce && !message.revoked
+        case "edit":
+            // WhatsApp takes an edit for 15 minutes after the send.
+            return Boolean(message.from_me) && message.kind === "text" && !message.revoked && !groupAdminsOnly
+                && Date.now() - Number(message.timestamp || 0) < 15 * 60 * 1000
+        }
+        return false
+    }
+
+    function runSoleSelectionAction(action) {
+        const message = soleSelectedMessage
+        if (!messageActionAllowed(message, action))
+            return
+        endMessageSelection()
+        const id = String(message.id)
+        const sender = String(message.sender_jid || "")
+        switch (action) {
+        case "reply": requestReply(id, MessageSummary.body(message)); break
+        case "star": backend.starMessage(id, sender, Boolean(message.from_me), !message.starred); break
+        case "forward": requestForward(id); break
+        case "delete": requestDelete([message]); break
+        case "info": requestInfo(message); break
+        case "copy": backend.copyText(String(message.body || "")); break
+        case "pin": requestPin(id, sender, MessageSummary.body(message)); break
+        case "edit": requestEdit(id, String(message.body || "")); break
+        }
+    }
+
+    // What a message's menu asks for, whether from the menu or the selection bar.
+    function requestReply(messageId, body) {
+        // A post answers nothing: the reply would be dropped.
+        if (selectedIsChannel || groupAdminsOnly)
+            return
+        replyTargetId = messageId
+        replyPreview = body
+        composer.forceActiveFocus()
+    }
+
+    function requestEdit(messageId, body) {
+        // A change is sent like a message, and refused like one.
+        if (groupAdminsOnly)
+            return
+        editDialog.messageId = messageId
+        editField.text = body
+        editDialog.open()
+    }
+
+    function requestDelete(messages) {
+        deleteDialog.messages = messages.map(m => ({ id: String(m.id), sender_jid: String(m.sender_jid || "") }))
+        deleteDialog.open()
+    }
+
+    function requestPin(messageId, senderJid, body) {
+        pinDialog.messageId = messageId
+        pinDialog.senderJid = senderJid
+        pinDialog.messagePreview = body
+        pinSevenDays.checked = true
+        pinDialog.open()
+    }
+
+    function requestForward(messageId) {
+        forwardDialog.messageId = messageId
+        forwardDialog.open()
+    }
+
+    function requestInfo(message) {
+        infoDrawerOpen = false
+        messageInfoMessage = message
+        messageInfoChatJid = String(backend.selectedChat.jid || "")
+        messageInfoOpen = true
+    }
+
     function isMessageSelected(messageId) {
         const id = String(messageId || "")
         for (let i = 0; i < selectedMessages.length; ++i) {
@@ -618,8 +723,11 @@ ApplicationWindow {
         }
         if (!found)
             next.push({ id: id, sender_jid: String(message.sender_jid || ""),
-                        from_me: Boolean(message.from_me), starred: Boolean(message.starred) })
+                        from_me: Boolean(message.from_me), starred: Boolean(message.starred),
+                        message: message })
         selectedMessages = next
+        if (touchFirst && next.length === 0)
+            endMessageSelection()
     }
 
     // Which long messages the reader has opened. They are held here rather
@@ -669,12 +777,6 @@ ApplicationWindow {
         endMessageSelection()
     }
 
-    function deleteSelectedMessages() {
-        const chosen = selectedMessages
-        for (let i = 0; i < chosen.length; ++i)
-            backend.deleteMessage(chosen[i].id, chosen[i].sender_jid)
-        endMessageSelection()
-    }
 
     // The PWA's "Select chats" turns the sidebar into a picker with the row
     // menu's own actions applied in bulk.
@@ -2039,6 +2141,9 @@ ApplicationWindow {
                 visible: Boolean(backend.selectedChat.jid)
                 spacing: 0
 
+                // On a phone the bar is WhatsApp's app's: a back arrow, the
+                // count, and for one message Reply, Star, Delete, Forward and
+                // a menu; for several, Star, Delete and Forward.
                 Rectangle {
                     objectName: "messageSelectionBar"
                     Layout.fillWidth: true
@@ -2046,18 +2151,21 @@ ApplicationWindow {
                     visible: window.messageSelectionActive
                     color: Theme.surface
 
+                    readonly property bool phone: window.touchFirst
+                    readonly property var sole: window.soleSelectedMessage
+
                     RowLayout {
                         anchors.fill: parent
-                        anchors.leftMargin: 14
-                        anchors.rightMargin: 14
-                        spacing: 10
+                        anchors.leftMargin: parent.phone ? 4 : 14
+                        anchors.rightMargin: parent.phone ? 4 : 14
+                        spacing: parent.phone ? 2 : 10
 
                         ThemedToolButton {
                             objectName: "messageSelectionCancelButton"
                             Layout.preferredWidth: 40
                             Layout.preferredHeight: 40
-                            iconSource: Qt.resolvedUrl("icons/close.svg")
-                            iconSize: 20
+                            iconSource: Qt.resolvedUrl(parent.parent.phone ? "icons/back.svg" : "icons/close.svg")
+                            iconSize: parent.parent.phone ? 22 : 20
                             Accessible.name: qsTr("Cancel selection")
                             onClicked: window.endMessageSelection()
                             background: Rectangle { radius: 20; color: parent.hovered ? Theme.hoverRow : "transparent" }
@@ -2067,23 +2175,64 @@ ApplicationWindow {
                         Label {
                             objectName: "messageSelectionCountLabel"
                             Layout.fillWidth: true
-                            text: qsTr("%1 selected").arg(window.selectedMessages.length)
+                            text: parent.parent.phone ? String(window.selectedMessages.length)
+                                                      : qsTr("%1 selected").arg(window.selectedMessages.length)
                             color: Theme.text
-                            font.pixelSize: 16
+                            font.pixelSize: parent.parent.phone ? 20 : 16
                             font.weight: Font.Medium
+                        }
+                        ThemedToolButton {
+                            objectName: "messageSelectionReplyButton"
+                            Layout.preferredWidth: 40
+                            Layout.preferredHeight: 40
+                            visible: parent.parent.phone && window.messageActionAllowed(parent.parent.sole, "reply")
+                            iconSource: Qt.resolvedUrl("icons/reply.svg")
+                            iconSize: 20
+                            Accessible.name: qsTr("Reply")
+                            onClicked: window.runSoleSelectionAction("reply")
+                            background: Rectangle { radius: 20; color: parent.hovered ? Theme.hoverRow : "transparent" }
+                        }
+                        // A message that can still be edited has Edit here,
+                        // and Star moves into the menu.
+                        ThemedToolButton {
+                            objectName: "messageSelectionEditButton"
+                            Layout.preferredWidth: 40
+                            Layout.preferredHeight: 40
+                            visible: parent.parent.phone && window.messageActionAllowed(parent.parent.sole, "edit")
+                            iconSource: Qt.resolvedUrl("icons/edit.svg")
+                            iconSize: 20
+                            Accessible.name: qsTr("Edit")
+                            onClicked: window.runSoleSelectionAction("edit")
+                            background: Rectangle { radius: 20; color: parent.hovered ? Theme.hoverRow : "transparent" }
                         }
                         ThemedToolButton {
                             objectName: "messageSelectionStarButton"
                             Layout.preferredWidth: 40
                             Layout.preferredHeight: 40
+                            visible: !(parent.parent.phone && window.messageActionAllowed(parent.parent.sole, "edit"))
                             enabled: window.selectedMessages.length > 0
-                            iconSource: Qt.resolvedUrl("icons/star.svg")
+                            iconSource: Qt.resolvedUrl(window.selectionAllStarred ? "icons/star-filled.svg" : "icons/star.svg")
                             iconSize: 20
-                            Accessible.name: qsTr("Star selected messages")
-                            onClicked: window.starSelectedMessages(true)
+                            Accessible.name: window.selectionAllStarred ? qsTr("Unstar selected messages") : qsTr("Star selected messages")
+                            onClicked: window.starSelectedMessages(!window.selectionAllStarred)
                             background: Rectangle { radius: 20; color: parent.hovered ? Theme.hoverRow : "transparent" }
                             ToolTip.visible: hovered
                             ToolTip.text: Accessible.name
+                        }
+                        // The phone puts Delete before Forward, and not in red.
+                        ThemedToolButton {
+                            objectName: "messageSelectionPhoneDeleteButton"
+                            Layout.preferredWidth: 40
+                            Layout.preferredHeight: 40
+                            visible: parent.parent.phone && window.selectionDeletable
+                            iconSource: Qt.resolvedUrl("icons/delete.svg")
+                            iconSize: 20
+                            Accessible.name: qsTr("Delete selected messages")
+                            onClicked: {
+                                window.requestDelete(window.selectedMessages)
+                                window.endMessageSelection()
+                            }
+                            background: Rectangle { radius: 20; color: parent.hovered ? Theme.hoverRow : "transparent" }
                         }
                         ThemedToolButton {
                             objectName: "messageSelectionForwardButton"
@@ -2107,15 +2256,70 @@ ApplicationWindow {
                             objectName: "messageSelectionDeleteButton"
                             Layout.preferredWidth: 40
                             Layout.preferredHeight: 40
-                            enabled: window.selectedMessages.length > 0
+                            visible: !parent.parent.phone
+                            enabled: window.selectionDeletable
                             iconSource: Qt.resolvedUrl("icons/delete.svg")
                             iconSize: 20
                             iconTint: Theme.danger
                             Accessible.name: qsTr("Delete selected messages")
-                            onClicked: window.deleteSelectedMessages()
+                            onClicked: {
+                                window.requestDelete(window.selectedMessages)
+                                window.endMessageSelection()
+                            }
                             background: Rectangle { radius: 20; color: parent.hovered ? Theme.hoverRow : "transparent" }
                             ToolTip.visible: hovered
                             ToolTip.text: Accessible.name
+                        }
+                        ThemedToolButton {
+                            id: messageSelectionMenuButton
+                            objectName: "messageSelectionMenuButton"
+                            Layout.preferredWidth: 40
+                            Layout.preferredHeight: 40
+                            visible: parent.parent.phone && parent.parent.sole !== null
+                            iconSource: Qt.resolvedUrl("icons/menu.svg")
+                            iconSize: 20
+                            Accessible.name: qsTr("More options")
+                            onClicked: messageSelectionMenu.toggleUnder(messageSelectionMenuButton)
+                            background: Rectangle { radius: 20; color: parent.hovered ? Theme.hoverRow : "transparent" }
+
+                            WhatsAppMenuPopup {
+                                id: messageSelectionMenu
+                                objectName: "messageSelectionMenu"
+                                parent: Overlay.overlay
+                                width: 200
+                                anchorItem: messageSelectionMenuButton
+                                readonly property var sole: window.soleSelectedMessage
+
+                                WhatsAppMenuItem {
+                                    objectName: "messageSelectionInfoItem"
+                                    visible: window.messageActionAllowed(messageSelectionMenu.sole, "info")
+                                    height: visible ? implicitHeight : 0
+                                    text: qsTr("Info")
+                                    onClicked: { messageSelectionMenu.close(); window.runSoleSelectionAction("info") }
+                                }
+                                WhatsAppMenuItem {
+                                    objectName: "messageSelectionCopyItem"
+                                    visible: window.messageActionAllowed(messageSelectionMenu.sole, "copy")
+                                    height: visible ? implicitHeight : 0
+                                    text: qsTr("Copy")
+                                    onClicked: { messageSelectionMenu.close(); window.runSoleSelectionAction("copy") }
+                                }
+                                WhatsAppMenuItem {
+                                    objectName: "messageSelectionPinItem"
+                                    visible: window.messageActionAllowed(messageSelectionMenu.sole, "pin")
+                                    height: visible ? implicitHeight : 0
+                                    text: qsTr("Pin")
+                                    onClicked: { messageSelectionMenu.close(); window.runSoleSelectionAction("pin") }
+                                }
+                                WhatsAppMenuItem {
+                                    objectName: "messageSelectionStarItem"
+                                    visible: window.messageActionAllowed(messageSelectionMenu.sole, "edit")
+                                        && window.messageActionAllowed(messageSelectionMenu.sole, "star")
+                                    height: visible ? implicitHeight : 0
+                                    text: messageSelectionMenu.sole && messageSelectionMenu.sole.starred ? qsTr("Unstar") : qsTr("Star")
+                                    onClicked: { messageSelectionMenu.close(); window.runSoleSelectionAction("star") }
+                                }
+                            }
                         }
                     }
                 }
@@ -2549,33 +2753,19 @@ ApplicationWindow {
                             onReadMoreToggled: messageId => window.toggleMessageExpanded(messageId)
                             onPromptAnswered: (messageId, choiceId) => window.answerPrompt(messageId, choiceId)
                             navigationHighlighted: String(modelData.id || "") === window.highlightedMessageId
+                            touchFirst: window.touchFirst
                             selectionActive: window.messageSelectionActive
                             selected: window.messageSelectionActive && window.isMessageSelected(modelData.id)
+                            soleSelected: selected && window.selectedMessages.length === 1
                             onSelectionToggled: message => window.toggleMessageSelection(message)
+                            onSelectionStarted: message => window.beginTouchSelection(message)
                             chatTitle: backend.selectedChat.title || ""
                             chatAvatarSource: Theme.fileUrl(backend.selectedChat.avatar_path)
                             ownTitle: backend.status.user_name || ""
-                            onEditRequested: (messageId, body) => {
-                                // A change is sent like a message, and refused like one.
-                                if (window.groupAdminsOnly)
-                                    return
-                                editDialog.messageId = messageId
-                                editField.text = body
-                                editDialog.open()
-                            }
-                            onDeleteRequested: (messageId, senderJid) => {
-                                deleteDialog.messageId = messageId
-                                deleteDialog.senderJid = senderJid
-                                deleteDialog.open()
-                            }
-                            onReplyRequested: (messageId, body) => {
-                                // A post answers nothing: the reply would be dropped.
-                                if (window.selectedIsChannel || window.groupAdminsOnly)
-                                    return
-                                window.replyTargetId = messageId
-                                window.replyPreview = body
-                                composer.forceActiveFocus()
-                            }
+                            onEditRequested: (messageId, body) => window.requestEdit(messageId, body)
+                            onDeleteRequested: (messageId, senderJid) =>
+                                window.requestDelete([{ id: messageId, sender_jid: senderJid }])
+                            onReplyRequested: (messageId, body) => window.requestReply(messageId, body)
                             onQuotedMessageRequested: messageId => window.jumpToMessage(messageId)
                             onMentionRequested: (jid, name) => backend.openChat(jid, name)
                             onInteractiveRequested: message => interactiveMessageDialog.showMessage(message)
@@ -2583,28 +2773,14 @@ ApplicationWindow {
                                 window.transientNotice = qsTr("This is a view-once message. Open WhatsApp on your phone to view it.")
                                 noticeTimer.restart()
                             }
-                            onPinRequested: (messageId, senderJid, body) => {
-                                pinDialog.messageId = messageId
-                                pinDialog.senderJid = senderJid
-                                pinDialog.messagePreview = body
-                                pinSevenDays.checked = true
-                                pinDialog.open()
-                            }
+                            onPinRequested: (messageId, senderJid, body) => window.requestPin(messageId, senderJid, body)
                             onStarRequested: (messageId, senderJid, fromMe, starred) =>
                                 backend.starMessage(messageId, senderJid, fromMe, starred)
-                            onForwardRequested: messageId => {
-                                forwardDialog.messageId = messageId
-                                forwardDialog.open()
-                            }
+                            onForwardRequested: messageId => window.requestForward(messageId)
                             onImagePreviewRequested: message => window.openChatImage(message)
                             onHistoryRequested: message =>
                                 messageHistoryDialog.show(String(backend.selectedChat.jid || ""), message)
-							onInfoRequested: message => {
-								window.infoDrawerOpen = false
-								window.messageInfoMessage = message
-								window.messageInfoChatJid = String(backend.selectedChat.jid || "")
-								window.messageInfoOpen = true
-							}
+                            onInfoRequested: message => window.requestInfo(message)
                         }
                         property bool followTail: true
                         property bool positioningTail: false
@@ -5427,12 +5603,13 @@ ApplicationWindow {
         id: deleteDialog
         chatScoped: true
         objectName: "deleteMessageDialog"
-        property string messageId: ""
-        property string senderJid: ""
-        title: qsTr("Delete this message for everyone?")
+        // Each is { id, sender_jid }, one's own, from the menu or the selection.
+        property var messages: []
+        title: messages.length > 1 ? qsTr("Delete %1 messages for everyone?").arg(messages.length)
+                                   : qsTr("Delete this message for everyone?")
         acceptText: qsTr("Delete")
         destructive: true
-        onAccepted: backend.deleteMessage(messageId, senderJid)
+        onAccepted: messages.forEach(m => backend.deleteMessage(m.id, m.sender_jid))
     }
 
     // Dropping a file onto the conversation attaches it, as WhatsApp Web does.

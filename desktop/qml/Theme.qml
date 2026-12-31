@@ -136,6 +136,8 @@ QtObject {
     // read-only so a test can be a phone.
     property bool touchLinks: Qt.platform.os === "android" || Qt.platform.os === "ios"
     readonly property color touchLink: dark ? "#21C063" : "#1B8755"
+    // WhatsApp's app tints a selected message's whole row green.
+    readonly property color touchSelection: dark ? "#3321C063" : "#3325D366"
     // Chat-filter pills. The live client draws one hairline for every state and
     // marks the selected filter with the fill and a darker green label.
     readonly property color filterChipBorder: dark ? "#3B4A54" : "#33000000"
