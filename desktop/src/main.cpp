@@ -4147,7 +4147,7 @@ QtObject {
         auto *plainDelegate = harness->findChild<QObject *>(QStringLiteral("plainHistoryDelegate"));
         if (editedDelegate == nullptr || deletedDelegate == nullptr || plainDelegate == nullptr)
             return WHATSAPPGO_TEST_FAILURE();
-        // WhatsApp's app writes "Edited" before the time; Web keeps "edited".
+        // WhatsApp's app and Web both write "Edited" before the time.
         {
             auto *mark = editedDelegate->findChild<QQuickItem *>(QStringLiteral("editedMark"));
             const QString desktopWord = mark ? mark->property("text").toString() : QString();
@@ -4156,7 +4156,7 @@ QtObject {
             const QString phoneWord = mark ? mark->property("text").toString() : QString();
             editedDelegate->setProperty("touchFirst", false);
             QCoreApplication::processEvents();
-            if (!mark || !mark->isVisible() || desktopWord != QStringLiteral("edited") || phoneWord != QStringLiteral("Edited")) {
+            if (!mark || !mark->isVisible() || desktopWord != QStringLiteral("Edited") || phoneWord != QStringLiteral("Edited")) {
                 qWarning() << "the edited mark reads" << desktopWord << "on a desktop and" << phoneWord << "on a phone";
                 return WHATSAPPGO_TEST_FAILURE();
             }

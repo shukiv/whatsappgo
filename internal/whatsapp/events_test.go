@@ -2071,3 +2071,37 @@ func TestAGroupNotificationCarriesItsWriterApart(t *testing.T) {
 		t.Fatalf("a one-to-one notification: %#v", direct)
 	}
 }
+
+// WhatsApp shows an edited message at the time it was sent, with "Edited"
+// beside it. Taking the edit's own time moved the message and showed when it
+// was corrected instead.
+func TestAnEditKeepsTheTimeTheMessageWasSent(t *testing.T) {
+	st, err := localstore.OpenMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	ctx := context.Background()
+	chat := types.NewJID("573001234567", types.DefaultUserServer)
+	sent := time.Now().Add(-time.Hour).Truncate(time.Second)
+	if err := st.UpsertMessage(ctx, model.Message{ID: "original", ChatJID: chat.String(), SenderJID: chat.String(), Timestamp: sent.UnixMilli(), Kind: "text", Body: "first words", Status: "received"}, "Karen", false); err != nil {
+		t.Fatal(err)
+	}
+	c := &Client{store: st}
+	c.handleMessage(&waEvents.Message{
+		Info:   types.MessageInfo{MessageSource: types.MessageSource{Chat: chat, Sender: chat}, ID: "edit-stanza", Timestamp: sent.Add(2 * time.Minute)},
+		IsEdit: true,
+		Message: &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{
+			Type:          waE2E.ProtocolMessage_MESSAGE_EDIT.Enum(),
+			Key:           &waCommon.MessageKey{ID: proto.String("original")},
+			EditedMessage: &waE2E.Message{Conversation: proto.String("better words")},
+		}},
+	})
+	got, err := st.GetMessage(ctx, chat.String(), "original")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Body != "better words" || !got.Edited || got.Timestamp != sent.UnixMilli() {
+		t.Fatalf("the edited message: body %q edited %v at %v, sent at %v", got.Body, got.Edited, time.UnixMilli(got.Timestamp), sent)
+	}
+}

@@ -914,6 +914,11 @@ func (c *Client) handleMessage(evt *waEvents.Message) {
 		// the reader can still see what the message said before.
 		_ = c.store.RecordMessageRevision(context.Background(), msg.ChatJID, msg.ID, msg.Timestamp)
 	}
+	if messageIsEdit(evt) && previousErr == nil && previous.Timestamp > 0 {
+		// WhatsApp shows an edited message at the time it was sent, with
+		// "Edited" beside it. The edit's own time stays with the revision.
+		msg.Timestamp = previous.Timestamp
+	}
 	if previous.Kind == "view_once" {
 		msg = model.ViewOncePlaceholder(msg)
 	}
@@ -1200,6 +1205,9 @@ func (c *Client) handleHistorySync(evt *waEvents.HistorySync) {
 					// it was made. Keep the version it replaces, exactly as the
 					// live path does.
 					_ = c.store.RecordMessageRevision(context.Background(), msg.ChatJID, msg.ID, msg.Timestamp)
+				}
+				if messageIsEdit(parsed) && previous.Timestamp > 0 {
+					msg.Timestamp = previous.Timestamp
 				}
 			}
 			msg = c.withCachedThumbnail(msg, parsed.Message)

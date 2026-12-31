@@ -909,8 +909,8 @@ Item {
             Label {
                 objectName: "editedMark"
                 visible: Boolean(root.modelData.edited)
-                // WhatsApp's app writes "Edited" before the time.
-                text: root.touchFirst ? qsTr("Edited") : qsTr("edited")
+                // WhatsApp's app and Web both write "Edited" before the time.
+                text: qsTr("Edited")
                 color: Theme.textMuted
                 font.pixelSize: root.metaFontSize
                 anchors.verticalCenter: parent.verticalCenter
