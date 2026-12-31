@@ -20,11 +20,21 @@ Rectangle {
     property string ownAvatar: ""
     property bool searchActive: false
     property string query: ""
+    // A hold starts picking messages, as in WhatsApp's app; a tap then adds
+    // or drops one.
+    property var selectedIds: []
+    readonly property bool selecting: selectedIds.length > 0
+    readonly property var selectedItems: root.messages.filter(item => root.selectedIds.indexOf(String(item.id)) >= 0)
+    // Delete and Pin act in the open chat, so only a page for that chat has them.
+    property bool chatActions: false
 
     signal backRequested()
     signal messageActivated(var item)
     signal unstarAllRequested()
     signal retryRequested()
+    signal forwardRequested(var pairs)
+    signal deleteRequested(var items)
+    signal pinRequested(var item)
 
     readonly property var avatars: {
         const byJid = {}
@@ -76,7 +86,36 @@ Rectangle {
         root.searchActive = false
     }
 
-    onVisibleChanged: if (!visible) root.endSearch()
+    function toggleSelected(item) {
+        const id = String(item.id || "")
+        const next = root.selectedIds.filter(chosen => chosen !== id)
+        if (next.length === root.selectedIds.length && id !== "")
+            next.push(id)
+        root.selectedIds = next
+    }
+
+    function endSelection() {
+        root.selectedIds = []
+    }
+
+    function runSelectionAction(name) {
+        const items = root.selectedItems
+        root.endSelection()
+        if (items.length === 0)
+            return
+        if (name === "starredUnstarSelected")
+            backend.unstarStarredMessages(items.map(item => String(item.id)))
+        else if (name === "starredCopySelected")
+            backend.copyText(String(items[0].body || ""))
+        else if (name === "starredForwardSelected")
+            root.forwardRequested(items.map(item => ({ id: String(item.id), chat_jid: String(item.chat_jid) })))
+        else if (name === "starredDeleteSelected")
+            root.deleteRequested(items)
+        else if (name === "starredPinSelected")
+            root.pinRequested(items[0])
+    }
+
+    onVisibleChanged: if (!visible) { root.endSearch(); root.endSelection() }
 
     color: Theme.androidDark ? "#000000" : Theme.surface
 
@@ -104,16 +143,19 @@ Rectangle {
                     Layout.preferredHeight: 48
                     iconSource: Qt.resolvedUrl("icons/back.svg")
                     iconSize: 22
-                    Accessible.name: root.searchActive ? qsTr("Close search") : qsTr("Back")
-                    onClicked: root.searchActive ? root.endSearch() : root.backRequested()
+                    Accessible.name: root.selecting ? qsTr("Cancel selection")
+                        : root.searchActive ? qsTr("Close search") : qsTr("Back")
+                    onClicked: root.selecting ? root.endSelection()
+                        : root.searchActive ? root.endSearch() : root.backRequested()
                     background: Rectangle { radius: 24; color: parent.down ? Theme.pressedRow : "transparent" }
                 }
 
                 Label {
+                    objectName: "starredTitle"
                     Layout.fillWidth: true
                     Layout.leftMargin: 12
-                    visible: !root.searchActive
-                    text: qsTr("Starred")
+                    visible: !root.searchActive || root.selecting
+                    text: root.selecting ? String(root.selectedIds.length) : qsTr("Starred")
                     color: Theme.text
                     font.pixelSize: 20
                     font.weight: Font.Medium
@@ -124,7 +166,7 @@ Rectangle {
                     id: searchField
                     objectName: "starredSearchField"
                     Layout.fillWidth: true
-                    visible: root.searchActive
+                    visible: root.searchActive && !root.selecting
                     placeholderText: qsTr("Search…")
                     placeholderTextColor: Theme.textMuted
                     color: Theme.text
@@ -141,7 +183,7 @@ Rectangle {
                     objectName: "starredSearchButton"
                     Layout.preferredWidth: 48
                     Layout.preferredHeight: 48
-                    visible: !root.searchActive && root.messages.length > 0
+                    visible: !root.searchActive && !root.selecting && root.messages.length > 0
                     iconSource: Qt.resolvedUrl("icons/search.svg")
                     iconSize: 22
                     Accessible.name: qsTr("Search")
@@ -156,7 +198,7 @@ Rectangle {
                     objectName: "starredClearButton"
                     Layout.preferredWidth: 48
                     Layout.preferredHeight: 48
-                    visible: root.searchActive && root.query !== ""
+                    visible: root.searchActive && !root.selecting && root.query !== ""
                     iconSource: Qt.resolvedUrl("icons/close.svg")
                     iconSize: 22
                     Accessible.name: qsTr("Clear search")
@@ -173,12 +215,35 @@ Rectangle {
                     objectName: "starredMenuButton"
                     Layout.preferredWidth: 48
                     Layout.preferredHeight: 48
-                    visible: root.messages.length > 0
+                    visible: !root.selecting && root.messages.length > 0
                     iconSource: Qt.resolvedUrl("icons/menu.svg")
                     iconSize: 22
                     Accessible.name: qsTr("More options")
                     onClicked: starredMenu.toggleUnder(menuButton)
                     background: Rectangle { radius: 24; color: parent.down ? Theme.pressedRow : "transparent" }
+                }
+
+                // The picked messages' actions, in the app's order.
+                Repeater {
+                    model: [
+                        { name: "starredUnstarSelected", icon: "icons/star.svg", label: qsTr("Unstar"), shown: true },
+                        { name: "starredDeleteSelected", icon: "icons/delete.svg", label: qsTr("Delete"), shown: root.chatActions },
+                        { name: "starredCopySelected", icon: "icons/copy.svg", label: qsTr("Copy"), shown: root.selectedIds.length === 1 },
+                        { name: "starredForwardSelected", icon: "icons/forward.svg", label: qsTr("Forward"), shown: true },
+                        { name: "starredPinSelected", icon: "icons/pin.svg", label: qsTr("Pin"), shown: root.chatActions && root.selectedIds.length === 1 }
+                    ]
+                    ThemedToolButton {
+                        required property var modelData
+                        objectName: modelData.name
+                        Layout.preferredWidth: 48
+                        Layout.preferredHeight: 48
+                        visible: root.selecting && modelData.shown
+                        iconSource: Qt.resolvedUrl(modelData.icon)
+                        iconSize: 22
+                        Accessible.name: modelData.label
+                        onClicked: root.runSelectionAction(modelData.name)
+                        background: Rectangle { radius: 24; color: parent.down ? Theme.pressedRow : "transparent" }
+                    }
                 }
             }
 
@@ -209,9 +274,13 @@ Rectangle {
                 objectName: "starredRow_" + index
                 width: ListView.view.width
                 padding: 0
+                readonly property bool picked: root.selectedIds.indexOf(String(modelData.id)) >= 0
                 Accessible.name: root.heading(modelData) + ". " + MessageSummary.body(modelData)
-                onClicked: root.messageActivated(modelData)
-                background: Rectangle { color: row.down ? Theme.pressedRow : "transparent" }
+                onClicked: root.selecting ? root.toggleSelected(modelData) : root.messageActivated(modelData)
+                onPressAndHold: root.toggleSelected(modelData)
+                background: Rectangle {
+                    color: row.picked ? Theme.touchSelection : row.down ? Theme.pressedRow : "transparent"
+                }
 
                 // Measured off the phone app: 81 points from one row to the
                 // next, the bubble lined up with the names above it.

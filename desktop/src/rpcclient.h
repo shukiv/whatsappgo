@@ -393,6 +393,8 @@ public:
     // Unstars every message on the loaded starred list (up to 100; the list
     // reloads after and shows any left).
     Q_INVOKABLE void unstarLoadedStarred();
+    // Only those of the given IDs that are in the loaded Starred list.
+    Q_INVOKABLE void unstarStarredMessages(const QStringList &ids);
     Q_INVOKABLE void openFile(const QString &path);
     Q_INVOKABLE bool openExternally(const QString &url);
     Q_INVOKABLE void downloadMedia(const QString &messageId);
@@ -773,6 +775,7 @@ private:
     bool m_historyStartReached = true;
     // Called after each change to the three flags canLoadOlderMessages reads.
     void noteHistoryEdge();
+    void unstarStarredItem(const QVariantMap &item);
     qint64 m_nextBefore = 0;
     // Paired with m_nextBefore: messages sharing a timestamp are only ordered
     // by id, so the cursor needs both halves to page past them.

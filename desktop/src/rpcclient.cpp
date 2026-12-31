@@ -4543,23 +4543,35 @@ void RpcClient::unstarLoadedStarred()
 {
     // From the list this client loaded, not from a copy QML hands back, so
     // only messages the daemon itself reported as starred are touched.
+    for (const auto &value : std::as_const(m_starredMessages))
+        unstarStarredItem(value.toMap());
+}
+
+void RpcClient::unstarStarredMessages(const QStringList &ids)
+{
     for (const auto &value : std::as_const(m_starredMessages)) {
         const auto item = value.toMap();
-        const auto id = item.value(QStringLiteral("id")).toString();
-        const auto chat = item.value(QStringLiteral("chat_jid")).toString();
-        if (id.isEmpty() || chat.isEmpty())
-            continue;
-        sendRequest(QStringLiteral("message.star"),
-                    {{QStringLiteral("chat_jid"), chat}, {QStringLiteral("message_id"), id},
-                     {QStringLiteral("sender_jid"), item.value(QStringLiteral("sender_jid")).toString()},
-                     {QStringLiteral("from_me"), item.value(QStringLiteral("from_me")).toBool()},
-                     {QStringLiteral("starred"), false}},
-                    [this](const QJsonValue &, const QJsonObject &error) {
-                        // The message.starred events reload the list.
-                        if (!error.isEmpty())
-                            emit errorOccurred(error.value(QStringLiteral("message")).toString());
-                    });
+        if (ids.contains(item.value(QStringLiteral("id")).toString()))
+            unstarStarredItem(item);
     }
+}
+
+void RpcClient::unstarStarredItem(const QVariantMap &item)
+{
+    const auto id = item.value(QStringLiteral("id")).toString();
+    const auto chat = item.value(QStringLiteral("chat_jid")).toString();
+    if (id.isEmpty() || chat.isEmpty())
+        return;
+    sendRequest(QStringLiteral("message.star"),
+                {{QStringLiteral("chat_jid"), chat}, {QStringLiteral("message_id"), id},
+                 {QStringLiteral("sender_jid"), item.value(QStringLiteral("sender_jid")).toString()},
+                 {QStringLiteral("from_me"), item.value(QStringLiteral("from_me")).toBool()},
+                 {QStringLiteral("starred"), false}},
+                [this](const QJsonValue &, const QJsonObject &error) {
+                    // The message.starred events reload the list.
+                    if (!error.isEmpty())
+                        emit errorOccurred(error.value(QStringLiteral("message")).toString());
+                });
 }
 
 void RpcClient::openFile(const QString &path)

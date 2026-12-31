@@ -4442,6 +4442,13 @@ ApplicationWindow {
         onBackRequested: window.starredOpen = false
         onRetryRequested: backend.loadStarredMessages(chatJid)
         onUnstarAllRequested: unstarAllDialog.open()
+        chatActions: chatJid !== "" && chatJid === String(backend.selectedChat.jid || "")
+        onForwardRequested: pairs => {
+            forwardDialog.messagePairs = pairs
+            forwardDialog.open()
+        }
+        onDeleteRequested: items => window.requestDelete(items)
+        onPinRequested: item => window.requestPin(String(item.id), String(item.sender_jid || ""), String(item.body || ""))
         onMessageActivated: item => window.afterKeyboard(() => {
             window.starredOpen = false
             window.infoDrawerOpen = false
@@ -4674,7 +4681,8 @@ ApplicationWindow {
             return true
         }
         if (window.starredOpen) {
-            if (starredPage.searchActive) starredPage.endSearch()
+            if (starredPage.selecting) starredPage.endSelection()
+            else if (starredPage.searchActive) starredPage.endSearch()
             else window.starredOpen = false
             return true
         }
@@ -5833,7 +5841,8 @@ ApplicationWindow {
     }
     WhatsAppDialog {
         id: forwardDialog
-        chatScoped: true
+        // Pairs name their own chat, so they need no open chat behind them.
+        chatScoped: messagePairs.length === 0
         objectName: "forwardMessageDialog"
         acceptName: "forwardSendAction"
         property string messageId: ""

@@ -10312,8 +10312,82 @@ QtObject {
             QMetaObject::invokeMethod(mainRoot, "navigateBack", Q_RETURN_ARG(QVariant, wentBack));
             settle(200);
             // Unstar all asks first, and then unstars every loaded message.
+            // From the main menu, with no chat open behind the page.
+            backend.closeChat();
+            settle(100);
             QMetaObject::invokeMethod(mainRoot, "openStarred", Q_RETURN_ARG(QVariant, opened), Q_ARG(QVariant, QString()));
             settle(400);
+            // A hold picks a message, as in WhatsApp's app: the header counts
+            // them and offers their actions, a tap adds one instead of opening
+            // it, and Back drops the picks before it leaves the page.
+            QMetaObject::invokeMethod(starredList, "forceLayout");
+            const auto starredRow = [&](int index) {
+                QQuickItem *row = nullptr;
+                QMetaObject::invokeMethod(starredList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, index));
+                return row;
+            };
+            // Repeater buttons are visual children only, not QObject ones.
+            std::function<QQuickItem *(QQuickItem *, const QString &)> findItem = [&](QQuickItem *item, const QString &name) -> QQuickItem * {
+                if (!item)
+                    return nullptr;
+                if (item->objectName() == name)
+                    return item;
+                for (auto *child : item->childItems())
+                    if (auto *found = findItem(child, name))
+                        return found;
+                return nullptr;
+            };
+            const auto pickBar = [&] {
+                QStringList actions;
+                for (const char *name : {"starredUnstarSelected", "starredDeleteSelected", "starredCopySelected",
+                                         "starredForwardSelected", "starredPinSelected"}) {
+                    auto *button = findItem(starred, QLatin1String(name));
+                    if (button && button->isVisible())
+                        actions << QString::fromLatin1(name).mid(7).chopped(8);
+                }
+                auto *title = starred->findChild<QQuickItem *>(QStringLiteral("starredTitle"));
+                return (title ? title->property("text").toString() : QStringLiteral("-")) + QLatin1Char(' ') + actions.join(QLatin1Char(','));
+            };
+            const auto press = [&](const char *name) {
+                if (auto *button = findItem(starred, QLatin1String(name)))
+                    QMetaObject::invokeMethod(button, "clicked");
+                settle(200);
+            };
+            if (auto *row = starredRow(0))
+                QMetaObject::invokeMethod(row, "pressAndHold");
+            settle(100);
+            const QString pickedOne = pickBar();
+            if (auto *row = starredRow(1))
+                QMetaObject::invokeMethod(row, "clicked");
+            settle(100);
+            const QString pickedTwo = pickBar() + QLatin1Char(' ') + starredScreen().section(u' ', 0, 0);
+            QMetaObject::invokeMethod(mainRoot, "navigateBack", Q_RETURN_ARG(QVariant, wentBack));
+            settle(100);
+            const QString pickBack = pickBar() + QLatin1Char(' ') + starredScreen().section(u' ', 0, 0);
+            const int unstarsBeforePick = starredUnstars;
+            if (auto *row = starredRow(1))
+                QMetaObject::invokeMethod(row, "pressAndHold");
+            settle(100);
+            press("starredUnstarSelected");
+            const int pickUnstars = starredUnstars - unstarsBeforePick;
+            if (auto *row = starredRow(0))
+                QMetaObject::invokeMethod(row, "pressAndHold");
+            settle(100);
+            press("starredForwardSelected");
+            auto *forward = mainRoot->findChild<QObject *>(QStringLiteral("forwardMessageDialog"));
+            // Send must work with no chat open: the pairs name their own chat.
+            const QString forwarded = forward && forward->property("visible").toBool()
+                ? QStringLiteral("%1 %2").arg(forward->property("messagePairs").toList().size())
+                      .arg(forward->property("confirmationMatches").toBool())
+                : QStringLiteral("closed");
+            if (forward)
+                QMetaObject::invokeMethod(forward, "close");
+            settle(200);
+            require(pickedOne == QStringLiteral("1 Unstar,Copy,Forward") && pickedTwo == QStringLiteral("2 Unstar,Forward page")
+                        && pickBack == QStringLiteral("Starred  page") && pickUnstars == 1 && forwarded == QStringLiteral("1 1"),
+                    QStringLiteral("picking starred messages: one \"%1\", two \"%2\", Back \"%3\", Unstar sent %4, Forward %5")
+                        .arg(pickedOne, pickedTwo, pickBack).arg(pickUnstars).arg(forwarded));
+            const int unstarBase = starredUnstars;
             auto *unstarAll = mainRoot->findChild<QObject *>(QStringLiteral("unstarAllDialog"));
             QMetaObject::invokeMethod(starred, "unstarAllRequested");
             settle(300);
@@ -10352,7 +10426,7 @@ QtObject {
                         && starredLeft == QStringLiteral("none  []")
                         && chatStarredBack == QStringLiteral("page 573001234567")
                         && chatStarredLeft == QStringLiteral("none 573001234567")
-                        && asked && unstarsBeforeYes == 0 && unstars == 3 && dialogLook == QStringLiteral("1 1 1"),
+                        && asked && unstarsBeforeYes == unstarBase && unstars == unstarBase + 3 && dialogLook == QStringLiteral("1 1 1"),
                     QStringLiteral("the phone's Starred page: opened \"%1\", a tap \"%2\", Back \"%3\", search \"%4\", "
                                    "Back from the search \"%5\", Back again \"%6\"; one chat's page: Back \"%7\", Back again \"%8\"; "
                                    "Unstar all asked %9, unstarred %10 before yes and %11 after; headings plain %12; "
