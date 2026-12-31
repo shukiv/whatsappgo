@@ -19,6 +19,8 @@ Item {
     property real leadingInset: 0
     property color color: Theme.text
     property font font: Qt.font({ pixelSize: 14 })
+    // What the chat's search bar holds; every match in the text is marked.
+    property string searchQuery: ""
     readonly property alias selectedText: editor.selectedText
     // A message that fits on one line can carry its timestamp beside it.
     //
@@ -197,6 +199,13 @@ Item {
             objectName: "messageLinkHover"
             cursorShape: editor.activeLink !== "" ? Qt.PointingHandCursor : Qt.IBeamCursor
         }
+    }
+
+    SearchMarks {
+        editor: editor
+        query: root.searchQuery
+        background: Theme.bubbleSearchMark
+        foreground: Theme.bubbleSearchMarkText
     }
 
     Repeater {

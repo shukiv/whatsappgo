@@ -54,7 +54,9 @@
 #include <QQmlProperty>
 #include <QQuickItem>
 #include <QQuickTextDocument>
+#include <QTextBlock>
 #include <QTextDocument>
+#include <QTextLayout>
 #include <QTextOption>
 #include <QScopeGuard>
 #include <QQuickView>
@@ -10067,13 +10069,42 @@ QtObject {
                     .arg(shown("conversationSearchDateButton")).arg(shown("conversationSearchOlderButton"))
                     .arg(shown("conversationSearchNewerButton"));
             };
+            // Every match in the bubbles is marked, whatever its case, in
+            // the app's colours: "id:text" for each marked run.
+            const auto marks = [&] {
+                QMetaObject::invokeMethod(messageList, "forceLayout");
+                QStringList marked;
+                const int count = messageList->property("count").toInt();
+                for (int index = 0; index < count; ++index) {
+                    QQuickItem *row = nullptr;
+                    QMetaObject::invokeMethod(messageList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, index));
+                    auto *body = row ? row->findChild<QQuickItem *>(QStringLiteral("messageBody")) : nullptr;
+                    auto *quick = body ? body->property("textDocument").value<QQuickTextDocument *>() : nullptr;
+                    if (!quick)
+                        continue;
+                    for (auto block = quick->textDocument()->begin(); block.isValid(); block = block.next())
+                        for (const auto &range : block.layout()->formats()) {
+                            const auto colours = range.format.background().color().name() + range.format.foreground().color().name();
+                            if (range.format.background().style() != Qt::NoBrush)
+                                marked << row->property("modelData").toMap().value(QStringLiteral("id")).toString() + QLatin1Char(':')
+                                        + block.text().mid(range.start, range.length)
+                                        + (colours == QStringLiteral("#eaedee#0a1014") || colours == QStringLiteral("#ffff00#12181c")
+                                               ? QString() : QLatin1Char(' ') + colours);
+                        }
+                }
+                return marked.join(QLatin1Char(','));
+            };
             const QString opened = searchScreen() + (searchField && searchField->hasActiveFocus() ? QStringLiteral(" typing") : QString());
             if (searchField) {
-                searchField->setProperty("text", QStringLiteral("station"));
+                searchField->setProperty("text", QStringLiteral("Station"));
                 QMetaObject::invokeMethod(searchField, "textEdited");
             }
             settle(300);
             const QString found = searchScreen();
+            const QString marked = marks();
+            auto *pill = item("conversationSearchPill");
+            const QString bar = QStringLiteral("composer %1 pill %2").arg(shown("composerBar"))
+                .arg(pill && pill->isVisible() && pill->property("radius").toReal() >= pill->height() / 2 - 0.5);
             const auto hitId = [&] { return searchBar ? searchBar->property("hitId").toString() : QString(); };
             if (searchField)
                 QMetaObject::invokeMethod(searchField, "accepted");
@@ -10087,8 +10118,14 @@ QtObject {
             QMetaObject::invokeMethod(mainRoot, "navigateBack", Q_RETURN_ARG(QVariant, wentBack));
             settle(200);
             const QString closed = searchScreen() + QLatin1Char(' ') + backend.property("conversationQuery").toString();
+            const QString unmarked = marks();
+            const QChar composerBack = shown("composerBar");
             mainRoot->setProperty("touchFirst", wasTouch);
             settle(100);
+            require(marked == QStringLiteral("narrow-2:station") && bar == QStringLiteral("composer 0 pill 1")
+                        && unmarked.isEmpty() && composerBack == QLatin1Char('1'),
+                    QStringLiteral("the phone's chat search marks \"%1\" (%2); after Back marks \"%3\", composer %4")
+                        .arg(marked, bar, unmarked).arg(composerBack));
             require(opened == QStringLiteral("1001 100 typing") && found == QStringLiteral("1001 011")
                         && newest == QStringLiteral("narrow-long") && olderHit == QStringLiteral("narrow-1")
                         && closed.startsWith(QStringLiteral("0101 ")) && closed.endsWith(QLatin1Char(' ')),

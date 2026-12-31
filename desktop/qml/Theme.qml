@@ -169,6 +169,12 @@ QtObject {
     // letters on a light box, sampled off the phone.
     readonly property color searchMatchBox: "#F7F8FA"
     readonly property color searchMatchBoxText: "#0A1014"
+    // A chat's own search marks every match in the bubbles, sampled off the
+    // app: a light box in the dark theme, yellow in the light one.
+    readonly property color bubbleSearchMark: dark ? "#EAEDEE" : "#FFFF00"
+    readonly property color bubbleSearchMarkText: dark ? "#0A1014" : "#12181C"
+    // The phone's chat search is one rounded bar on the header.
+    readonly property color conversationSearchPill: androidDark ? "#12181C" : androidLight ? "#F7F5F3" : surfaceMuted
     readonly property color touchSelection: dark ? "#3321C063" : "#3325D366"
     // Chat-filter pills. The live client draws one hairline for every state and
     // marks the selected filter with the fill and a darker green label.

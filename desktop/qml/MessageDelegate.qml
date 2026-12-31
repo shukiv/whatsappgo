@@ -9,6 +9,8 @@ Item {
     required property var modelData
     // Phones get modal popups: a tap outside one only closes it.
     property bool touchFirst: Qt.platform.os === "android" || Qt.platform.os === "ios"
+    // The open chat search's words, marked in the body; see SearchMarks.
+    property string searchQuery: ""
     property string chatTitle: ""
     property url chatAvatarSource
     property string ownTitle: ""
@@ -1947,6 +1949,7 @@ Item {
                 plainText: root.bodyExpanded || !root.bodyTruncatable
                     ? root.fullBodyText : root.bodyExcerptText
                 mentions: root.modelData.revoked || root.viewOnceKind ? [] : root.modelData.mentions || []
+                searchQuery: root.modelData.revoked ? "" : root.searchQuery
                 mentionNavigationEnabled: root.actionsEnabled && !root.selectionActive
                 onMentionActivated: (jid, name) => root.mentionRequested(jid, name)
                 onDetectedItemRequested: (kind, value, href) => {

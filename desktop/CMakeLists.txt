@@ -187,6 +187,8 @@ qt_add_qml_module(whatsappgo
         src/composertext.h
         src/composermentions.cpp
         src/composermentions.h
+        src/searchmarks.cpp
+        src/searchmarks.h
         src/videosurface.cpp
         src/videosurface.h
         src/stickeranimation.cpp
