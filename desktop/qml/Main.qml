@@ -3202,6 +3202,7 @@ ApplicationWindow {
                                     Layout.fillWidth: true
                                     visible: text !== ""
                                     text: window.replySender
+                                    textFormat: Text.PlainText
                                     color: window.replySenderColor
                                     font.pixelSize: 13
                                     font.weight: Font.DemiBold

@@ -79,8 +79,10 @@ func (c *Client) groupSenderLabel(ctx context.Context, sender string) (result st
 	if phone != "" && jid.Server == types.HiddenUserServer {
 		contacts = append(contacts, c.contactInfo(ctx, types.NewJID(phone, types.DefaultUserServer)))
 	}
+	// A business names itself, so its name does not count as saved: it still
+	// reads as someone the phone does not know, with its number.
 	for _, info := range contacts {
-		if name := strings.TrimSpace(firstNonEmpty(info.FullName, info.FirstName, info.BusinessName)); name != "" {
+		if name := strings.TrimSpace(firstNonEmpty(info.FullName, info.FirstName)); name != "" {
 			result.contact = name
 			return result
 		}

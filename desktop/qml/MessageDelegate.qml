@@ -900,6 +900,8 @@ Item {
                     ? String(root.modelData.sender_phone || "") : ""
                 readonly property bool rightAligned: effectiveHorizontalAlignment === Text.AlignRight
                 text: savedName || (root.touchFirst && ownName !== "" ? "~\u00a0" + ownName : ownName) || senderNumber
+                // A name is whatever its owner typed: never markup.
+                textFormat: Text.PlainText
                 leftPadding: senderPhoneLabel.visible && rightAligned ? senderPhoneLabel.implicitWidth + 6 : 0
                 rightPadding: senderPhoneLabel.visible && !rightAligned ? senderPhoneLabel.implicitWidth + 6 : 0
                 // Each writer in their own colour, as WhatsApp does (#48).
@@ -929,6 +931,7 @@ Item {
                     objectName: "senderPhoneLabel"
                     visible: senderLabel.otherNumber !== ""
                     text: senderLabel.otherNumber
+                    textFormat: Text.PlainText
                     color: Theme.textMuted
                     font.pixelSize: 12
                     x: senderLabel.rightAligned ? 0
@@ -995,6 +998,7 @@ Item {
                         id: replySender
                         width: parent.width
                         text: root.modelData.reply_from_me ? qsTr("You") : (root.modelData.reply_sender || qsTr("Message"))
+                        textFormat: Text.PlainText
                         color: Theme.primary
                         font.pixelSize: 11
                         font.weight: Font.Medium

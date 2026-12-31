@@ -173,7 +173,8 @@ func TestGroupSendersAreNamedAsWhatsAppDoes(t *testing.T) {
 		case savedPN:
 			return types.ContactInfo{Found: true, FullName: "Roberto Díaz"}
 		case strangerLID:
-			return types.ContactInfo{Found: true, PushName: "NIGHTOWL"}
+			// A business name is the sender's own, not one this phone saved.
+			return types.ContactInfo{Found: true, PushName: "NIGHTOWL", BusinessName: "Night Owl Ltd"}
 		}
 		return types.ContactInfo{}
 	}

@@ -4952,7 +4952,9 @@ QtObject {
             QCoreApplication::processEvents();
             if (saved != std::make_pair(QStringLiteral("Dani from work"), QString())
                     || unsavedPhone != std::make_pair(QStringLiteral("~\u00a0Daniel Shtrasman"), QStringLiteral("+57 300 1234567"))
-                    || unsavedDesktop != std::make_pair(QStringLiteral("Daniel Shtrasman"), QString())) {
+                    || unsavedDesktop != std::make_pair(QStringLiteral("Daniel Shtrasman"), QString())
+                    // A name is typed by its owner and is never markup.
+                    || senderName->property("textFormat").toInt() != 0 /* Text.PlainText */) {
                 qWarning() << "group sender names: saved" << saved << "unsaved on a phone" << unsavedPhone << "on a desktop" << unsavedDesktop;
                 return WHATSAPPGO_TEST_FAILURE();
             }
