@@ -3434,9 +3434,21 @@ ApplicationWindow {
                         // hiding it under a finger would end the touch.
                         visible: window.touchFirst && window.voiceMode !== "locked"
                             && (!window.selectedIsChannel || hasText)
-                        hasText: composer.text.trim().length > 0
+                        // A phone's keyboard holds the word being typed apart
+                        // until it is done; it is text all the same.
+                        hasText: composer.text.trim().length > 0 || composer.preeditText.length > 0
                         cancelDistance: Math.max(100, composerColumn.width / 3)
-                        onSendTextRequested: sendButton.clicked()
+                        onSendTextRequested: {
+                            // The word still being typed goes with the message,
+                            // and the box keeps the keyboard: text typed after a
+                            // send was lost when a button took the focus.
+                            Qt.inputMethod.commit()
+                            const typing = composer.activeFocus
+                            sendButton.clicked()
+                            Qt.inputMethod.reset()
+                            if (typing)
+                                composer.forceActiveFocus()
+                        }
                         onRecordStarted: {
                             window.startVoiceRecording()
                             if (window.voiceRecordingContext) {

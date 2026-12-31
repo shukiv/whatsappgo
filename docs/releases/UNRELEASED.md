@@ -6,6 +6,17 @@ use them; a rebuild does not replace an already running process.
 
 ## Fixed
 
+- A message deleted for everyone reads "You deleted this message" to its
+  sender and "This message was deleted" to everyone else, as in WhatsApp's
+  apps. It showed "Unsupported message".
+- On Android, words typed straight after sending a message reach the message
+  box. The send button took the keyboard's focus, so the keyboard stayed open
+  and the next words went nowhere until the box was tapped again. The word
+  still being typed also goes with the message.
+- On Android, holding the words of a message opens its menu, as holding the
+  rest of the bubble does. It selected one word, with Android's selection
+  handles drawn elsewhere on the screen.
+
 - A chat muted from this app can be unmuted again. The unmute was sent with
   an end time 100 years ahead, and the server's copy of it came back as a
   mute until then, so every way of unmuting left the chat muted. A chat stuck

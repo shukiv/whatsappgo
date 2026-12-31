@@ -2273,7 +2273,9 @@ ApplicationWindow {
                 && sheet->property("kind").toString() == QStringLiteral("link") && !opened("messageContextMenu");
             closeAll();
             hold(pointAt(QStringLiteral("phone")));
-            const bool wordMenu = opened("messageContextMenu") && !(sheet && sheet->property("visible").toBool());
+            // No text is selected in a bubble on a phone; the hold is the menu's.
+            const bool wordMenu = opened("messageContextMenu") && !(sheet && sheet->property("visible").toBool())
+                && !editor->property("selectByMouse").toBool() && editor->property("selectedText").toString().isEmpty();
             closeAll();
             hold(pointAt(QStringLiteral("31/12")));
             const bool dateMenu = opened("messageContextMenu") && !(sheet && sheet->property("visible").toBool());
@@ -3878,6 +3880,32 @@ QtObject {
         auto *plainDelegate = harness->findChild<QObject *>(QStringLiteral("plainHistoryDelegate"));
         if (editedDelegate == nullptr || deletedDelegate == nullptr || plainDelegate == nullptr)
             return WHATSAPPGO_TEST_FAILURE();
+        // A deleted message says so, as in WhatsApp's apps, in the sender's
+        // words or the reader's; it showed "Unsupported message".
+        {
+            auto *deletedBody = deletedDelegate->findChild<QQuickItem *>(QStringLiteral("messageBodyText"));
+            const auto deletedText = [&] { return deletedBody ? deletedBody->property("plainText").toString() : QString(); };
+            const bool readerWords = deletedBody && deletedBody->isVisible()
+                && deletedText() == QStringLiteral("This message was deleted");
+            auto ownDeleted = deletedMessage;
+            ownDeleted.insert(QStringLiteral("from_me"), true);
+            deletedDelegate->setProperty("modelData", ownDeleted);
+            QCoreApplication::processEvents();
+            const bool senderWords = deletedBody && deletedBody->isVisible()
+                && deletedText() == QStringLiteral("You deleted this message");
+            deletedDelegate->setProperty("modelData", deletedMessage);
+            QCoreApplication::processEvents();
+            bool unsupportedShown = false;
+            for (auto *label : deletedDelegate->findChildren<QQuickItem *>()) {
+                if (label->property("text").toString() == QStringLiteral("Unsupported message") && label->isVisible())
+                    unsupportedShown = true;
+            }
+            if (!readerWords || !senderWords || unsupportedShown) {
+                qWarning() << "a deleted message: reader's words" << readerWords << "sender's words" << senderWords
+                           << "shown as unsupported" << unsupportedShown << deletedText();
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+        }
         auto *editedAction = historyActionOf(editedDelegate);
         const bool offeredOnEdited = editedAction != nullptr && editedAction->property("visible").toBool();
         const bool editedAsked = editedAction != nullptr && QMetaObject::invokeMethod(editedAction, "click");
@@ -6578,6 +6606,31 @@ QtObject {
             const bool phoneButtons = hold->isVisible() && !send->isVisible() && qFuzzyCompare(hold->width(), 52.0)
                 && pill->mapToScene(QPointF(pill->width(), 0)).x() + 6 <= hold->mapToScene(QPointF(0, 0)).x() + 0.5
                 && qAbs(pill->mapToScene(QPointF(0, pill->height())).y() - hold->mapToScene(QPointF(0, hold->height())).y()) < 0.5;
+            // A send from the green button keeps the box ready for typing.
+            // A button that took the focus left the keyboard open with
+            // nowhere for the next words to go.
+            bool sentFromButton = false;
+            const auto buttonSent = QObject::connect(&backend, &RpcClient::textSendFinished, &app,
+                [&sentFromButton](const QString &, const QString &, const QString &, const QString &, bool) { sentFromButton = true; });
+            composer->setProperty("text", QStringLiteral("A message sent with the green button"));
+            composer->forceActiveFocus();
+            settle();
+            {
+                struct Thumb : QTest::QTouchEventSequence {
+                    Thumb(QWindow *window, QPointingDevice *device) : QTest::QTouchEventSequence(window, device, false) {}
+                };
+                QPointingDevice *thumb = QTest::createTouchDevice();
+                const QPoint centre = hold->mapToScene(QPointF(hold->width() / 2, hold->height() / 2)).toPoint();
+                Thumb(applicationWindow, thumb).press(0, centre, applicationWindow).commit();
+                settle();
+                Thumb(applicationWindow, thumb).release(0, centre, applicationWindow).commit();
+                settle();
+            }
+            for (int waited = 0; waited < 40 && !sentFromButton; ++waited)
+                settle();
+            QObject::disconnect(buttonSent);
+            const bool keptTyping = sentFromButton && composer->hasActiveFocus()
+                && composer->property("text").toString().isEmpty();
             mainRoot->setProperty("voiceMode", QStringLiteral("locked"));
             settle();
             const bool lockedShown = panel->isVisible() && !pill->isVisible() && !hold->isVisible() && panel->width() > 300;
@@ -6585,9 +6638,10 @@ QtObject {
             mainRoot->setProperty("touchFirst", false);
             settle();
             const bool desktopBack = !hold->isVisible() && send->isVisible() && pill->isVisible() && !panel->isVisible();
-            require(desktopFirst && phoneButtons && lockedShown && desktopBack,
-                    QStringLiteral("the composer's voice controls: desktop %1, phone %2, locked recording %3, desktop again %4")
-                        .arg(desktopFirst).arg(phoneButtons).arg(lockedShown).arg(desktopBack));
+            require(desktopFirst && phoneButtons && lockedShown && desktopBack && keptTyping,
+                    QStringLiteral("the composer's voice controls: desktop %1, phone %2, locked recording %3, desktop again %4, "
+                                   "box kept for typing after a send %5")
+                        .arg(desktopFirst).arg(phoneButtons).arg(lockedShown).arg(desktopBack).arg(keptTyping));
         }
         bool enterSent = false;
         const auto sentObservation = QObject::connect(&backend, &RpcClient::textSendFinished, &app,

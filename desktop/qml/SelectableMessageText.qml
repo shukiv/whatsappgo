@@ -167,7 +167,11 @@ Item {
             + (Theme.numberOnly(root.plainText) ? "</div>" : "")
         textFormat: TextEdit.RichText
         readOnly: true
-        selectByMouse: true
+        // A phone selects no text in a bubble, as in WhatsApp's app: a hold
+        // anywhere on the message opens its menu, which has Copy. Android's
+        // own selection took the hold for one word, with its handles drawn
+        // elsewhere on the screen.
+        selectByMouse: !Theme.touchLinks
         // Keeping a selection alive after the editor loses focus left the
         // highlight painted in every message that had ever been selected, so
         // a drag appeared to select across several bubbles at once.

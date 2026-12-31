@@ -285,7 +285,9 @@ Item {
     // reuses delegates, so state kept here would follow the delegate onto a
     // different message after a scroll.
     property bool bodyExpanded: false
-    readonly property string fullBodyText: modelData.revoked ? qsTr("This message was deleted")
+    // A deleted message reads as in WhatsApp's apps; its body is gone.
+    readonly property string fullBodyText: modelData.revoked
+        ? (modelData.from_me ? qsTr("You deleted this message") : qsTr("This message was deleted"))
         : viewOnceKind ? "" : modelData.body || ""
     readonly property string bodyExcerptText: Theme.bodyExcerpt(fullBodyText)
     readonly property bool bodyTruncatable: bodyExcerptText !== fullBodyText
@@ -1694,7 +1696,7 @@ Item {
             SelectableMessageText {
                 id: bodyText
                 objectName: "messageBodyText"
-                visible: (Boolean(root.modelData.body) || (root.viewOnceKind && Boolean(root.modelData.revoked)))
+                visible: (Boolean(root.modelData.body) || Boolean(root.modelData.revoked))
                     && !root.contactKind && !root.locationKind && (!root.viewOnceKind || Boolean(root.modelData.revoked))
                 width: root.metaBeside ? implicitWidth : root.contentWidth
                 maximumWidth: root.contentMaxWidth
@@ -1842,6 +1844,7 @@ Item {
             Label {
                 id: unsupportedLabel
                 visible: !Boolean(root.modelData.body) && !root.mediaKind && !root.viewOnceKind && root.modelData.kind !== "system"
+                    && !root.modelData.revoked
                 text: root.modelData.kind === "scheduled"
                     ? qsTr("Scheduled message — your phone shows it at its time")
                     : qsTr("Unsupported message")
