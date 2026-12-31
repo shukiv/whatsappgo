@@ -1042,7 +1042,7 @@ Item {
                 readonly property real naturalWidth: Math.max(replySender.implicitWidth, replyLabel.implicitWidth + (root.modelData.reply_view_once ? 21 : 0)) + 19
                 width: root.contentWidth
                 height: visible ? Math.max(44, replyPreviewColumn.implicitHeight + 10) : 0
-                color: Theme.replyBackground
+                color: root.modelData.from_me ? Theme.replyBackgroundOutgoing : Theme.replyBackgroundIncoming
                 radius: 5
                 Rectangle {
                     anchors.left: parent.left
@@ -1065,7 +1065,7 @@ Item {
                         width: parent.width
                         text: root.modelData.reply_from_me ? qsTr("You") : (root.modelData.reply_sender || qsTr("Message"))
                         textFormat: Text.PlainText
-                        color: Theme.primary
+                        color: root.modelData.reply_from_me ? Theme.replyOwnName : Theme.primary
                         font.pixelSize: 11
                         font.weight: Font.Medium
                         elide: Text.ElideRight
@@ -1086,7 +1086,7 @@ Item {
                             text: root.modelData.reply_view_once ? qsTr("View once message")
                                 : Theme.emojiRichText(Theme.quotedExcerpt(
                                     root.modelData.reply_preview || qsTr("Replied message")))
-                            color: Theme.textMuted
+                            color: root.modelData.from_me ? Theme.replyTextOutgoing : Theme.textMuted
                             font.pixelSize: 12
                             elide: Text.ElideRight
                             // The text is already cut to an excerpt: RichText
