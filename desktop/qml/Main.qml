@@ -4187,7 +4187,14 @@ ApplicationWindow {
                                             window.startVoiceRecording()
                                         }
                                     }
-                                    ToolTip.visible: hovered
+                                    // A click turns Send into the microphone
+                                    // under a still pointer; as on WhatsApp
+                                    // Web, its tip waits until the pointer
+                                    // leaves.
+                                    property bool tipDismissed: false
+                                    onPressed: tipDismissed = true
+                                    onHoveredChanged: if (!hovered) tipDismissed = false
+                                    ToolTip.visible: hovered && !tipDismissed
                                     ToolTip.text: Accessible.name
                                 }
                             }

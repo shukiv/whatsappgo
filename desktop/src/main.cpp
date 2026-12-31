@@ -10284,6 +10284,20 @@ QtObject {
         const auto boxedText = boxed.evaluate().toString();
         require(!boxed.hasError() && boxedText == QStringLiteral("&lt;img src=x&gt; <span style=\"background-color:#F7F8FA;color:#0A1014\">hola</span> &amp; co"),
                 QStringLiteral("a boxed match read \"%1\"").arg(boxedText));
+        // A number typed without its spaces marks the digits of a title
+        // written with them, and never a run with words between its digits.
+        const auto highlighted = [&](const QString &call) {
+            QQmlExpression expression(qmlContext(standalone.get()), standalone.get(), call);
+            const auto text = expression.evaluate().toString();
+            require(!expression.hasError(), QStringLiteral("the highlight helper failed on %1").arg(call));
+            return text;
+        };
+        const auto numberText = highlighted(QStringLiteral("SearchHighlight.markup('+57 300 1234567', '3001234', '#25D366')"));
+        require(numberText == QStringLiteral("+57 <font color=\"#25D366\"><b>300 1234</b></font>567"),
+                QStringLiteral("a number typed without spaces read \"%1\"").arg(numberText));
+        const auto wordsText = highlighted(QStringLiteral("SearchHighlight.markup('Room 12 and 34', '1234', '#25D366')"));
+        require(wordsText == QStringLiteral("Room 12 and 34"),
+                QStringLiteral("digits with words between them were marked: \"%1\"").arg(wordsText));
 
         standalone->setProperty("contactHits", QVariantList{});
         QCoreApplication::processEvents();
