@@ -26,6 +26,8 @@ Item {
     onSoleSelectedChanged: if (!soleSelected && quickReactionPopup) quickReactionPopup.close()
     signal editRequested(string messageId, string body)
     signal deleteRequested(string messageId, string senderJid)
+    // On a phone, a tap on a group writer's picture or name: who they are.
+    signal senderDetailsRequested(var details)
     signal replyRequested(string messageId, string body)
     signal pinRequested(string messageId, string senderJid, string body)
     signal starRequested(string messageId, string senderJid, bool fromMe, bool starred)
@@ -61,6 +63,17 @@ Item {
         const jid = String(root.modelData.sender_jid || "")
         if (jid === "")
             return false
+        // WhatsApp's app opens a sheet about the writer, with Message in it.
+        if (root.touchFirst) {
+            root.senderDetailsRequested({
+                jid: jid,
+                savedName: String(root.modelData.sender_contact || ""),
+                ownName: String(root.modelData.sender_name || ""),
+                phone: String(root.modelData.sender_phone || ""),
+                picture: root.senderPicture
+            })
+            return true
+        }
         root.mentionRequested(jid, String(root.modelData.sender_contact || root.modelData.sender_name || ""))
         return true
     }

@@ -2949,6 +2949,7 @@ ApplicationWindow {
                             onReplyRequested: (messageId, body) => window.requestReply(messageId, body)
                             onQuotedMessageRequested: messageId => window.jumpToMessage(messageId)
                             onMentionRequested: (jid, name) => backend.openChat(jid, name)
+                            onSenderDetailsRequested: details => senderSheet.show(details)
                             onInteractiveRequested: message => interactiveMessageDialog.showMessage(message)
                             onViewOnceNoticeRequested: {
                                 window.transientNotice = qsTr("This is a view-once message. Open WhatsApp on your phone to view it.")
@@ -5790,6 +5791,15 @@ ApplicationWindow {
                 Accessible.name: text
             }
         }
+    }
+    SenderSheet {
+        id: senderSheet
+        onMessageRequested: (jid, name) => backend.openChat(jid, name)
+        onInfoRequested: (jid, name) => {
+            backend.openChat(jid, name)
+            Qt.callLater(window.openContactInfo)
+        }
+        onSaveRequested: (phone, name) => backend.saveContact(phone, name)
     }
     WhatsAppDialog {
         id: editDialog

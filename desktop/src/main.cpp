@@ -4777,6 +4777,7 @@ QtObject {
                 property string previewedMediaPath: ""
                 property string quotedMessageId: ""
                 property string openedChatJid: ""
+                property var senderDetails: null
                 property string openedChatName: ""
                 property var groupMessage
                 property var directMessage
@@ -4821,6 +4822,7 @@ QtObject {
                         harness.openedChatJid = jid
                         harness.openedChatName = name
                     }
+                    onSenderDetailsRequested: details => harness.senderDetails = details
                 }
                 MessageDelegate {
                     objectName: "directSenderDelegate"
@@ -5072,6 +5074,27 @@ QtObject {
                 qWarning() << "group sender pictures: first" << first << "rest" << rest << "desktop" << desktop;
                 return WHATSAPPGO_TEST_FAILURE();
             }
+        }
+
+        // On a phone the name, like the picture, opens a sheet about the
+        // writer rather than their chat, as WhatsApp's app does.
+        {
+            const QVariant openedBefore = harness->property("openedChatJid");
+            harness->setProperty("openedChatJid", QString());
+            groupDelegate->setProperty("touchFirst", true);
+            QCoreApplication::processEvents();
+            QVariant opened;
+            QMetaObject::invokeMethod(groupDelegate, "openSenderChat", Q_RETURN_ARG(QVariant, opened));
+            groupDelegate->setProperty("touchFirst", false);
+            QCoreApplication::processEvents();
+            const QVariantMap details = harness->property("senderDetails").toMap();
+            if (!opened.toBool() || details.value(QStringLiteral("jid")).toString() != QStringLiteral("123456789012345@lid")
+                    || details.value(QStringLiteral("ownName")).toString() != QStringLiteral("Daniel Shtrasman")
+                    || !harness->property("openedChatJid").toString().isEmpty()) {
+                qWarning() << "a phone's tap on a group writer:" << opened << details << harness->property("openedChatJid");
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+            harness->setProperty("openedChatJid", openedBefore);
         }
 
         // One-to-one bubbles carry no name at all, so there is nothing to
@@ -7397,6 +7420,35 @@ QtObject {
                 require(shown && messageList->property("followTail").toBool() && !composer->hasActiveFocus(),
                         QStringLiteral("the phone's scroll-down button: small with two chevrons %1, back at the newest %2, keyboard kept shut %3")
                             .arg(shown).arg(messageList->property("followTail").toBool()).arg(!composer->hasActiveFocus()));
+            }
+            // The sheet about a group's writer: someone not saved is titled by
+            // their number with "~" and their own name under it, and may be
+            // saved; someone saved by that name alone.
+            {
+                auto *sheet = mainRoot->findChild<QObject *>(QStringLiteral("senderSheet"));
+                const auto shows = [&](const QVariantMap &details) {
+                    QMetaObject::invokeMethod(sheet, "show", Q_ARG(QVariant, details));
+                    pump(100);
+                    const auto text = [&](const char *name) {
+                        auto *label = sheet->findChild<QObject *>(QLatin1String(name));
+                        return label && label->property("visible").toBool() ? label->property("text").toString() : QString();
+                    };
+                    auto *save = sheet->findChild<QObject *>(QStringLiteral("senderSheetSave"));
+                    const QString seen = QStringLiteral("%1|%2|%3|%4").arg(sheet->property("visible").toBool())
+                        .arg(text("senderSheetTitle"), text("senderSheetSubtitle")).arg(save && save->property("enabled").toBool());
+                    QMetaObject::invokeMethod(sheet, "close");
+                    pump(300);
+                    return seen;
+                };
+                const QString stranger = sheet ? shows({{QStringLiteral("jid"), QStringLiteral("100000000000004@lid")},
+                                                        {QStringLiteral("ownName"), QStringLiteral("Carl")},
+                                                        {QStringLiteral("phone"), QStringLiteral("+57 300 1234567")}}) : QString();
+                const QString friendly = sheet ? shows({{QStringLiteral("jid"), QStringLiteral("100000000000001@lid")},
+                                                        {QStringLiteral("savedName"), QStringLiteral("Zoe Adams")},
+                                                        {QStringLiteral("ownName"), QStringLiteral("Zo")}}) : QString();
+                require(stranger == QStringLiteral("1|+57 300 1234567|~\u00a0Carl|1")
+                            && friendly == QStringLiteral("1|Zoe Adams||0"),
+                        QStringLiteral("the writer's sheet: someone not saved \"%1\", someone saved \"%2\"").arg(stranger, friendly));
             }
             mainRoot->setProperty("touchFirst", false);
             touchTheme->setProperty("touchLinks", false);

@@ -250,6 +250,7 @@ qt_add_qml_module(whatsappgo
         qml/VoiceHoldStrip.qml
         qml/VoiceRecordingPanel.qml
         qml/DetectedItemSheet.qml
+        qml/SenderSheet.qml
         qml/MediaPreview.qml
         qml/ScheduleSendDialog.qml
         qml/ScheduledMessagesDialog.qml
