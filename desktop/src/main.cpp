@@ -9945,6 +9945,20 @@ QtObject {
             QMetaObject::invokeMethod(mainRoot, "navigateBack", Q_RETURN_ARG(QVariant, wentBack));
             settle(300);
             const QString done = screen() + QLatin1Char(' ') + backend.chatQuery();
+            // A chat hit, unlike a message hit, ends the search, as in
+            // WhatsApp's app: Back from the chat is the plain list.
+            field->forceActiveFocus();
+            field->setProperty("text", QStringLiteral("hola"));
+            settle(300);
+            QMetaObject::invokeMethod(pane, "chatChosen", Q_ARG(QString, QStringLiteral("573001234567@s.whatsapp.net")),
+                                      Q_ARG(QString, QStringLiteral("Karen Gomez")));
+            settle(300);
+            const bool chatHitOpened = mainRoot->property("narrowConversation").toBool();
+            QMetaObject::invokeMethod(mainRoot, "navigateBack", Q_RETURN_ARG(QVariant, wentBack));
+            settle(300);
+            const QString afterChatHit = screen() + QLatin1Char(' ') + backend.chatQuery();
+            require(chatHitOpened && afterChatHit == QStringLiteral("1110  "),
+                    QStringLiteral("a phone's chat hit opened the chat %1 and Back left \"%2\"").arg(chatHitOpened).arg(afterChatHit));
             // A chat opened from the list, not from a search, comes back to
             // the list.
             backend.openChat(QStringLiteral("573001234567@s.whatsapp.net"), QStringLiteral("Karen Gomez"));

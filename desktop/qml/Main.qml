@@ -492,8 +492,8 @@ ApplicationWindow {
         searchField.focus = false
         Qt.inputMethod.hide()
     }
-    // A hit opens its chat. A phone keeps the search for Back to return to
-    // and puts the keyboard away; a desktop's search is done with.
+    // A message hit opens its chat. A phone keeps the search for Back to
+    // return to and puts the keyboard away; a desktop's search is done with.
     function settleChatSearch() {
         if (touchFirst) {
             searchField.focus = false
@@ -2197,9 +2197,14 @@ ApplicationWindow {
                         chatHits: backend.chatSearchHits
                         contactHits: backend.contactSearchHits
                         messageHits: backend.messageSearchHits
+                        // A chat or contact hit ends the search, on a phone
+                        // too: WhatsApp's app keeps it only for a message hit.
                         onChatChosen: (jid, title) => {
                             backend.openChat(jid, title)
-                            window.settleChatSearch()
+                            if (window.touchFirst)
+                                window.leavePhoneSearch()
+                            else
+                                window.clearChatSearch()
                         }
                         // The conversation has to be open before the row can be
                         // found, and jumpToMessage pages back until it is.

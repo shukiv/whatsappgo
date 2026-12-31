@@ -76,15 +76,18 @@ adb shell setprop debug.whatsappgo.notify_test 1
 posted=0
 conversation=0
 for _ in $(seq 20); do
-    if adb shell dumpsys notification --noredact | grep -qF "${test_key}"; then
+    dump=$(adb shell dumpsys notification --noredact)
+    if printf '%s\n' "${dump}" | grep -qF "${test_key}"; then
         posted=1
         # A conversation, as WhatsApp's: the record from its key to the next.
-        if adb shell dumpsys notification --noredact \
+        # Read from the same dump, and again until it shows: the first dump
+        # to name the key can come before the record is complete.
+        if printf '%s\n' "${dump}" \
                 | awk -v key="${test_key}" 'index($0, key) { on = 1 } on && /NotificationRecord\(/ && !index($0, key) { exit } on' \
                 | grep -qF 'Notification$MessagingStyle'; then
             conversation=1
+            break
         fi
-        break
     fi
     sleep 1
 done
