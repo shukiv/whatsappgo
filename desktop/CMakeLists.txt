@@ -97,6 +97,13 @@ qt_add_executable(whatsappgo
     src/desktopentry.h
 )
 
+# main.cpp holds the test harness in one very large function. GCC 11, on the
+# AppImage's ubuntu-22.04 runner, spent 18 to over 40 minutes optimising it at
+# -O3 (GCC 14 takes under a minute). Nothing in it runs hot.
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    set_source_files_properties(src/main.cpp PROPERTIES COMPILE_OPTIONS "-O1")
+endif()
+
 qt_add_resources(whatsappgo "desktop-assets"
     PREFIX "/"
     BASE "${CMAKE_CURRENT_SOURCE_DIR}/../assets"
