@@ -5327,6 +5327,23 @@ QtObject {
 		// the popups have done their job.
 		const bool menuShown = menu && menu->property("visible").toBool();
 		const bool reactionsShown = quickReactions && quickReactions->property("visible").toBool();
+        // WhatsApp Web's order: Reply, Copy, React, Forward, Pin, Star, then
+        // Delete under a line, in the menu's ordinary colour.
+        QStringList menuOrder;
+        if (auto *column = starAction ? starAction->parentItem() : nullptr) {
+            auto rows = column->childItems();
+            std::sort(rows.begin(), rows.end(), [](QQuickItem *a, QQuickItem *b) { return a->y() < b->y(); });
+            for (auto *row : std::as_const(rows))
+                if (row->isVisible() && row->height() > 0)
+                    menuOrder << (row->property("text").toString().isEmpty() ? QStringLiteral("|") : row->property("text").toString());
+        }
+        auto *deleteAction = delegate->findChild<QObject *>(QStringLiteral("messageDeleteAction"));
+        const QString shownOrder = menuOrder.join(QLatin1Char(','));
+        const bool webOrder = shownOrder.contains(QRegularExpression(
+                QStringLiteral("^(Message info,)?Reply,Copy( selected text)?,React,Forward,Pin,(Star|Unstar),(Edit,)?\\|,Delete$")))
+            && deleteAction && !deleteAction->property("destructive").toBool();
+        if (!webOrder)
+            qWarning().noquote() << "the message menu reads" << shownOrder;
 		const bool infoClicked = infoAction && QMetaObject::invokeMethod(infoAction, "click");
 		QCoreApplication::processEvents();
 		auto *infoPreview = infoDrawer ? infoDrawer->findChild<QObject *>(QStringLiteral("messageInfoPreview")) : nullptr;
@@ -5424,7 +5441,7 @@ QtObject {
                 // shrunken face inside it.
                 && qAbs(reactionBadge->height() - 24.0) < 0.01
                 && reactionSummary->property("font").value<QFont>().pixelSize() == 16
-                && menuOpened && menuShown
+                && menuOpened && menuShown && webOrder
 				&& qAbs(menu->property("width").toReal() - 196.0) < 0.01
 				&& menuFitsWindow && reactionsFitWindow
 				&& infoClicked && harness->property("infoMessageId").toString() == QStringLiteral("message-test")

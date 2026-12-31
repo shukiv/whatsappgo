@@ -2699,6 +2699,16 @@ Item {
                     }
                 }
 
+                // WhatsApp Web's order: Reply, Copy, React, Forward, Pin, Star,
+                // then Delete under a line.
+                WhatsAppMenuItem {
+                    text: qsTr("Reply")
+                    iconSource: Qt.resolvedUrl("icons/reply.svg")
+                    onClicked: {
+                        root.closeActionPopups()
+                        root.replyRequested(root.modelData.id, root.modelData.body || root.mediaLabel)
+                    }
+                }
                 WhatsAppMenuItem {
                     visible: Boolean(contextMenu.capturedSelection)
                     height: visible ? 36 : 0
@@ -2733,20 +2743,23 @@ Item {
                 }
 
                 WhatsAppMenuItem {
-                    text: qsTr("Reply")
-                    iconSource: Qt.resolvedUrl("icons/reply.svg")
-                    onClicked: {
-                        root.closeActionPopups()
-                        root.replyRequested(root.modelData.id, root.modelData.body || root.mediaLabel)
-                    }
-                }
-                WhatsAppMenuItem {
                     text: qsTr("React")
                     iconSource: Qt.resolvedUrl("icons/smile.svg")
                     onClicked: {
                         quickReactionPopup.pairedWithMenu = false
                         contextMenu.close()
                         root.openReactionTray(messageReactionButton)
+                    }
+                }
+                WhatsAppMenuItem {
+                    objectName: "messageForwardAction"
+                    visible: !root.modelData.revoked && !root.viewOnceKind
+                    height: visible ? 36 : 0
+                    text: qsTr("Forward")
+                    iconSource: Qt.resolvedUrl("icons/forward.svg")
+                    onClicked: {
+                        root.closeActionPopups()
+                        root.forwardRequested(root.modelData.id)
                     }
                 }
                 WhatsAppMenuItem {
@@ -2775,23 +2788,6 @@ Item {
                     }
                 }
                 WhatsAppMenuItem {
-                    objectName: "messageForwardAction"
-                    visible: !root.modelData.revoked && !root.viewOnceKind
-                    height: visible ? 36 : 0
-                    text: qsTr("Forward")
-                    iconSource: Qt.resolvedUrl("icons/forward.svg")
-                    onClicked: {
-                        root.closeActionPopups()
-                        root.forwardRequested(root.modelData.id)
-                    }
-                }
-                Rectangle {
-                    visible: Boolean(root.modelData.from_me)
-                    width: parent.width
-                    height: visible ? 1 : 0
-                    color: Theme.border
-                }
-                WhatsAppMenuItem {
                     visible: Boolean(root.modelData.from_me) && root.modelData.kind === "text" && !root.modelData.revoked
                     height: visible ? 36 : 0
                     text: qsTr("Edit")
@@ -2801,6 +2797,11 @@ Item {
                         root.editRequested(root.modelData.id, root.modelData.body || "")
                     }
                 }
+                Rectangle {
+                    width: parent.width
+                    height: 1
+                    color: Theme.border
+                }
                 // As in WhatsApp: any message can go, for oneself; the dialog
                 // offers "for everyone" for one's own.
                 WhatsAppMenuItem {
@@ -2809,7 +2810,6 @@ Item {
                     height: visible ? 36 : 0
                     text: qsTr("Delete")
                     iconSource: Qt.resolvedUrl("icons/delete.svg")
-                    destructive: true
                     onClicked: {
                         root.closeActionPopups()
                         root.deleteRequested(root.modelData.id, root.modelData.sender_jid || "")
