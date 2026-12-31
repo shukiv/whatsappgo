@@ -2275,7 +2275,7 @@ ApplicationWindow {
                                         if (window.selectedIsChannel)
                                             backend.setChannelMuted(backend.selectedChat.jid, !muted)
                                         else
-                                            backend.setChatMuted(backend.selectedChat.jid, !muted)
+                                            window.requestChatMute(!muted)
                                     }
                                 }
                                 // Leaving a followed channel is done from the
@@ -3578,9 +3578,7 @@ ApplicationWindow {
                 onSharedRequested: category => backend.refreshSharedContent(category)
                 onLoadMoreRequested: category => backend.refreshSharedContent(category, true)
                 onSearchRequested: window.openConversationSearch()
-                onMuteChanged: muted => {
-                    backend.setChatMuted(backend.selectedChat.jid, muted)
-                }
+                onMuteChanged: muted => window.requestChatMute(muted)
                 onArchiveChanged: archived => {
                     backend.setChatArchived(backend.selectedChat.jid, archived)
                     window.infoDrawerOpen = false
@@ -5098,6 +5096,54 @@ ApplicationWindow {
             Layout.fillWidth: true
             placeholderText: qsTr("List name")
             onAccepted: if (newListDialog.acceptEnabled) newListDialog.accept()
+        }
+    }
+    // Muting asks for how long, as WhatsApp's apps do; unmuting is one tap.
+    function requestChatMute(muted) {
+        if (!backend.selectedChat.jid)
+            return
+        if (muted)
+            muteDialog.open()
+        else
+            backend.setChatMuted(backend.selectedChat.jid, false)
+    }
+    WhatsAppDialog {
+        id: muteDialog
+        chatScoped: true
+        objectName: "muteNotificationsDialog"
+        title: qsTr("Mute message notifications")
+        subtitle: qsTr("Other members will not see that you muted this chat. You will still be notified if you are mentioned.")
+        acceptText: qsTr("OK")
+        onOpened: muteEightHours.checked = true
+        // Zero is "Always" to the daemon.
+        onAccepted: backend.setChatMuted(confirmationChat, true,
+                                         muteEightHours.checked ? 8 * 60 * 60 : muteWeek.checked ? 7 * 24 * 60 * 60 : 0)
+        ColumnLayout {
+            Layout.fillWidth: true
+            spacing: 8
+            ButtonGroup { id: muteGroup }
+            DialogRadioButton {
+                id: muteEightHours
+                objectName: "muteEightHours"
+                Layout.fillWidth: true
+                checked: true
+                text: qsTr("8 hours")
+                ButtonGroup.group: muteGroup
+            }
+            DialogRadioButton {
+                id: muteWeek
+                objectName: "muteWeek"
+                Layout.fillWidth: true
+                text: qsTr("1 week")
+                ButtonGroup.group: muteGroup
+            }
+            DialogRadioButton {
+                id: muteAlways
+                objectName: "muteAlways"
+                Layout.fillWidth: true
+                text: qsTr("Always")
+                ButtonGroup.group: muteGroup
+            }
         }
     }
     WhatsAppDialog {

@@ -261,7 +261,9 @@ controls in this drawer are not yet implemented.
 **Starred messages** in Contact info shows stars from that conversation only.
 The main menu's **Starred messages** shows stars across the current account.
 
-Mute and archive changes are synchronized with WhatsApp. Calling, blocking,
+Muting a chat, from its menu or from Contact info, asks for how long: 8 hours,
+1 week or Always. Unmuting takes one tap. Mute and archive changes are
+synchronized with WhatsApp. Calling, blocking,
 reporting, and editing Favorites are not exposed
 reliably by the linked-device API, so the drawer identifies or omits those
 actions instead of displaying controls that would fail silently.

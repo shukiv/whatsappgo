@@ -1157,6 +1157,10 @@ int main(int argc, char *argv[])
     QJsonObject lastChannelPost;
     int channelMessageSends = 0;
     int channelTypingReports = 0;
+    // The narrow run's last chat.mute, how many came, and what it left Alice muted until.
+    QJsonObject lastChatMute;
+    int chatMuteRequests = 0;
+    qint64 aliceMutedUntil = 0;
     if (searchResultsTest || composerDraftTest || messageScrollTest || bugReportTest
             || channelPostsTest || channelRowTest || archivedListTest || videoDownloadTest || narrowLayoutTest
             || menuPlacementTest) {
@@ -1170,9 +1174,9 @@ int main(int argc, char *argv[])
                                         .arg(stubPath, stubDaemon.errorString());
             return WHATSAPPGO_TEST_FAILURE();
         }
-        QObject::connect(&stubDaemon, &QLocalServer::newConnection, &app, [&stubDaemon, composerDraftTest, messageScrollTest, channelPostsTest, channelRowTest, archivedListTest, narrowLayoutTest, fixtureChannel, ownedChannel, &channelPostRequests, &rejectedDraftSends, &lastChannelPost, &channelMessageSends, &channelTypingReports] {
+        QObject::connect(&stubDaemon, &QLocalServer::newConnection, &app, [&stubDaemon, composerDraftTest, messageScrollTest, channelPostsTest, channelRowTest, archivedListTest, narrowLayoutTest, fixtureChannel, ownedChannel, &channelPostRequests, &rejectedDraftSends, &lastChannelPost, &channelMessageSends, &channelTypingReports, &lastChatMute, &chatMuteRequests, &aliceMutedUntil] {
             auto *socket = stubDaemon.nextPendingConnection();
-            QObject::connect(socket, &QLocalSocket::readyRead, socket, [socket, composerDraftTest, messageScrollTest, channelPostsTest, channelRowTest, archivedListTest, narrowLayoutTest, fixtureChannel, ownedChannel, &channelPostRequests, &rejectedDraftSends, &lastChannelPost, &channelMessageSends, &channelTypingReports] {
+            QObject::connect(socket, &QLocalSocket::readyRead, socket, [socket, composerDraftTest, messageScrollTest, channelPostsTest, channelRowTest, archivedListTest, narrowLayoutTest, fixtureChannel, ownedChannel, &channelPostRequests, &rejectedDraftSends, &lastChannelPost, &channelMessageSends, &channelTypingReports, &lastChatMute, &chatMuteRequests, &aliceMutedUntil] {
                 while (socket->canReadLine()) {
                     const auto request = QJsonDocument::fromJson(socket->readLine()).object();
                     const auto method = request.value(QStringLiteral("method")).toString();
@@ -1206,6 +1210,14 @@ int main(int argc, char *argv[])
                         result = QJsonObject{{QStringLiteral("logged_in"), true},
                                              {QStringLiteral("state"), QStringLiteral("connected")}};
                     }
+                    if (narrowLayoutTest && method == QStringLiteral("chat.mute")) {
+                        lastChatMute = request.value(QStringLiteral("params")).toObject();
+                        ++chatMuteRequests;
+                        const auto seconds = lastChatMute.value(QStringLiteral("duration_seconds")).toInteger();
+                        aliceMutedUntil = !lastChatMute.value(QStringLiteral("value")).toBool() ? 0
+                            : seconds > 0 ? QDateTime::currentMSecsSinceEpoch() + seconds * 1000
+                                          : 4102444800000LL; // "Always": far ahead, as the daemon reports it
+                    }
                     if (narrowLayoutTest && method == QStringLiteral("contact.about"))
                         result = QJsonObject{{QStringLiteral("about"), QStringLiteral("Out walking the dog")}};
                     // Alice's number, and as WhatsApp writes it.
@@ -1214,6 +1226,7 @@ int main(int argc, char *argv[])
                         result = QJsonObject{{QStringLiteral("phone"), QStringLiteral("15550000001")},
                                              {QStringLiteral("chat"), QJsonObject{{QStringLiteral("jid"), QStringLiteral("15550000001@s.whatsapp.net")},
                                                                                   {QStringLiteral("title"), QStringLiteral("Alice")},
+                                                                                  {QStringLiteral("muted_until"), aliceMutedUntil},
                                                                                   {QStringLiteral("display_phone"), QStringLiteral("+1 555-000-0001")}}}};
                     if (narrowLayoutTest && method == QStringLiteral("status.get"))
                         result = QJsonObject{{QStringLiteral("logged_in"), true},
@@ -1239,6 +1252,7 @@ int main(int argc, char *argv[])
                         if (!params.value(QStringLiteral("archived")).toBool() && params.value(QStringLiteral("offset")).toInt() == 0) {
                             chats.append(QJsonObject{{QStringLiteral("jid"), QStringLiteral("15550000001@s.whatsapp.net")},
                                                      {QStringLiteral("title"), QStringLiteral("Alice")},
+                                                     {QStringLiteral("muted_until"), aliceMutedUntil},
                                                      {QStringLiteral("last_message_preview"), QStringLiteral("See you at the station at eight, the one by the river")},
                                                      {QStringLiteral("last_message_at"), 1790000000000LL},
                                                      {QStringLiteral("unread_count"), 2}});
@@ -8567,6 +8581,52 @@ QtObject {
                 auto *toggle = item("drawerMuteToggle");
                 require(toggle && qFuzzyCompare(toggle->width(), 40.0) && qFuzzyCompare(toggle->height(), 24.0),
                         QStringLiteral("the mute toggle is not Web's 40 x 24"));
+            }
+            // Muting asks for how long, 8 hours first, as WhatsApp's apps do.
+            // Cancel sends nothing, and unmuting is one tap with no dialog.
+            {
+                const auto waitUntil = [&settle](const std::function<bool()> &done) {
+                    for (int tries = 0; tries < 30 && !done(); ++tries)
+                        settle(50);
+                    return done();
+                };
+                auto *muteRow = item("drawerMuteRow");
+                auto *muteDialog = mainRoot->findChild<QObject *>(QStringLiteral("muteNotificationsDialog"));
+                auto *eightHours = mainRoot->findChild<QObject *>(QStringLiteral("muteEightHours"));
+                auto *week = mainRoot->findChild<QObject *>(QStringLiteral("muteWeek"));
+                auto *menuMute = mainRoot->findChild<QObject *>(QStringLiteral("conversationMuteItem"));
+                require(muteRow && muteDialog && eightHours && week && menuMute,
+                        QStringLiteral("the mute row, the chat menu's mute or the mute dialog is missing"));
+                if (muteRow && muteDialog && eightHours && week && menuMute) {
+                    const auto dialogOpen = [muteDialog] { return muteDialog->property("visible").toBool(); };
+                    require(QMetaObject::invokeMethod(muteRow, "clicked") && waitUntil(dialogOpen)
+                                && eightHours->property("checked").toBool() && chatMuteRequests == 0,
+                            QStringLiteral("the mute row did not ask for how long with 8 hours chosen (open %1, 8 hours %2, sent %3)")
+                                .arg(dialogOpen()).arg(eightHours->property("checked").toBool()).arg(chatMuteRequests));
+                    // The dialog fades out, so it is gone a moment after Cancel.
+                    const auto dialogClosed = [&] { return !dialogOpen(); };
+                    QMetaObject::invokeMethod(muteDialog, "reject");
+                    require(waitUntil(dialogClosed) && chatMuteRequests == 0, QStringLiteral("Cancel in the mute dialog still muted the chat"));
+                    require(QMetaObject::invokeMethod(menuMute, "clicked") && waitUntil(dialogOpen) && chatMuteRequests == 0,
+                            QStringLiteral("the chat menu's Mute notifications did not ask for how long"));
+                    week->setProperty("checked", true);
+                    QMetaObject::invokeMethod(muteDialog, "accept");
+                    require(waitUntil([&] { return chatMuteRequests == 1; }) && waitUntil(dialogClosed)
+                                && lastChatMute.value(QStringLiteral("chat_jid")).toString() == alice
+                                && lastChatMute.value(QStringLiteral("value")).toBool()
+                                && lastChatMute.value(QStringLiteral("duration_seconds")).toInt() == 7 * 24 * 60 * 60,
+                            QStringLiteral("1 week in the mute dialog sent %1 request(s), the last %2")
+                                .arg(chatMuteRequests).arg(QString::fromUtf8(QJsonDocument(lastChatMute).toJson(QJsonDocument::Compact))));
+                    require(waitUntil([&] { return contactInfo->property("isMuted").toBool(); }),
+                            QStringLiteral("the mute switch did not turn on once the chat was muted"));
+                    require(QMetaObject::invokeMethod(muteRow, "clicked")
+                                && waitUntil([&] { return chatMuteRequests == 2; }) && !dialogOpen()
+                                && !lastChatMute.value(QStringLiteral("value")).toBool(),
+                            QStringLiteral("a tap on the mute switch of a muted chat did not unmute it at once (sent %1, dialog %2)")
+                                .arg(chatMuteRequests).arg(dialogOpen()));
+                    require(waitUntil([&] { return !contactInfo->property("isMuted").toBool(); }),
+                            QStringLiteral("the mute switch stayed on after unmuting"));
+                }
             }
             // A Repeater's tiles are not QObject children, so they are found
             // through the row that holds them.

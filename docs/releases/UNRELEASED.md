@@ -67,6 +67,10 @@ use them; a rebuild does not replace an already running process.
 
 ## Changed
 
+- Muting a chat from its menu or from Contact info asks for how long, as in
+  WhatsApp's apps: 8 hours (chosen first), 1 week or Always. It muted for
+  ever at once. Unmuting is still one tap.
+
 - On Android, pulling a message to the right answers it, as in WhatsApp's
   app: the bubble follows the finger, a reply arrow shows beside it, and
   letting go past the arrow opens the reply with the keyboard. A short pull
