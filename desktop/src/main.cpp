@@ -5041,15 +5041,21 @@ QtObject {
             const auto saved = shows({{QStringLiteral("sender_contact"), QStringLiteral("Dani from work")},
                                       {QStringLiteral("sender_phone"), QStringLiteral("+57 300 1234567")}}, true);
             const auto unsavedPhone = shows({{QStringLiteral("sender_phone"), QStringLiteral("+57 300 1234567")}}, true);
+            // The grey number is a target too, as wide as the number.
+            auto *phoneButton = phoneLabel ? phoneLabel->findChild<QQuickItem *>(QStringLiteral("senderPhoneButton")) : nullptr;
+            const bool phoneTappable = phoneButton && phoneButton->isEnabled() && phoneButton->width() > 0
+                && qAbs(phoneButton->width() - phoneLabel->width()) < 0.5;
             const auto unsavedDesktop = shows({{QStringLiteral("sender_phone"), QStringLiteral("+57 300 1234567")}}, false);
             groupDelegate->setProperty("modelData", original);
             QCoreApplication::processEvents();
             if (saved != std::make_pair(QStringLiteral("Dani from work"), QString())
                     || unsavedPhone != std::make_pair(QStringLiteral("~\u00a0Daniel Shtrasman"), QStringLiteral("+57 300 1234567"))
                     || unsavedDesktop != std::make_pair(QStringLiteral("Daniel Shtrasman"), QString())
+                    || !phoneTappable
                     // A name is typed by its owner and is never markup.
                     || senderName->property("textFormat").toInt() != 0 /* Text.PlainText */) {
-                qWarning() << "group sender names: saved" << saved << "unsaved on a phone" << unsavedPhone << "on a desktop" << unsavedDesktop;
+                qWarning() << "group sender names: saved" << saved << "unsaved on a phone" << unsavedPhone << "on a desktop" << unsavedDesktop
+                           << "number tappable" << phoneTappable;
                 return WHATSAPPGO_TEST_FAILURE();
             }
         }
@@ -7504,8 +7510,13 @@ QtObject {
                         return label && label->property("visible").toBool() ? label->property("text").toString() : QString();
                     };
                     auto *save = sheet->findChild<QObject *>(QStringLiteral("senderSheetSave"));
-                    const QString seen = QStringLiteral("%1|%2|%3|%4").arg(sheet->property("visible").toBool())
-                        .arg(text("senderSheetTitle"), text("senderSheetSubtitle")).arg(save && save->property("enabled").toBool());
+                    auto *message = sheet->findChild<QObject *>(QStringLiteral("senderSheetMessage"));
+                    auto *call = sheet->findChild<QObject *>(QStringLiteral("senderSheetCall"));
+                    // The tiles share the row equally, whatever their words.
+                    const bool even = message && call && qAbs(message->property("width").toReal() - call->property("width").toReal()) <= 1.5;
+                    const QString seen = QStringLiteral("%1|%2|%3|%4|%5").arg(sheet->property("visible").toBool())
+                        .arg(text("senderSheetTitle"), text("senderSheetSubtitle"))
+                        .arg(save && save->property("visible").toBool() && save->property("enabled").toBool()).arg(even);
                     QMetaObject::invokeMethod(sheet, "close");
                     pump(300);
                     return seen;
@@ -7515,9 +7526,10 @@ QtObject {
                                                         {QStringLiteral("phone"), QStringLiteral("+57 300 1234567")}}) : QString();
                 const QString friendly = sheet ? shows({{QStringLiteral("jid"), QStringLiteral("100000000000001@lid")},
                                                         {QStringLiteral("savedName"), QStringLiteral("Zoe Adams")},
-                                                        {QStringLiteral("ownName"), QStringLiteral("Zo")}}) : QString();
-                require(stranger == QStringLiteral("1|+57 300 1234567|~\u00a0Carl|1")
-                            && friendly == QStringLiteral("1|Zoe Adams||0"),
+                                                        {QStringLiteral("ownName"), QStringLiteral("Zo")},
+                                                        {QStringLiteral("phone"), QStringLiteral("+57 300 1112233")}}) : QString();
+                require(stranger == QStringLiteral("1|+57 300 1234567|~\u00a0Carl|1|1")
+                            && friendly == QStringLiteral("1|Zoe Adams|+57 300 1112233|0|1"),
                         QStringLiteral("the writer's sheet: someone not saved \"%1\", someone saved \"%2\"").arg(stranger, friendly));
             }
             mainRoot->setProperty("touchFirst", false);

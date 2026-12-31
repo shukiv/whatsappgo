@@ -66,7 +66,8 @@ func (c *Client) describeGroupMember(ctx context.Context, p types.GroupParticipa
 	}
 	m.ContactName, m.ContactFirstName, m.PushName = c.memberNames(ctx, addresses)
 	if m.Name == "" && m.Phone != "" {
-		m.Name = "+" + m.Phone
+		// Written as WhatsApp writes a number, as the rest of the app does.
+		m.Name = firstNonEmpty(displayPhone(m.Phone), "+"+m.Phone)
 	}
 	// An LID is not a phone number. Do not mislabel its opaque digits as one.
 	if m.Name == "" {

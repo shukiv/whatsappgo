@@ -978,6 +978,7 @@ Item {
                 maximumLineCount: 1
 
                 MouseArea {
+                    id: senderNameButton
                     objectName: "senderNameButton"
                     // Only over the name itself. The label is as wide as the
                     // bubble, and a click on the empty half of that line is
@@ -1003,6 +1004,15 @@ Item {
                     x: senderLabel.rightAligned ? 0
                         : senderLabel.leftPadding + Math.min(senderLabel.contentWidth, senderLabel.width - senderLabel.rightPadding) + 6
                     anchors.baseline: parent.baseline
+
+                    // WhatsApp's app opens the same sheet from the number as
+                    // from the name.
+                    MouseArea {
+                        objectName: "senderPhoneButton"
+                        anchors.fill: parent
+                        enabled: senderNameButton.enabled
+                        onClicked: root.openSenderChat()
+                    }
                 }
             }
 

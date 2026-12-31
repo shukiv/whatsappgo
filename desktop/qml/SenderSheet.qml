@@ -63,7 +63,9 @@ Popup {
     component Tile: AbstractButton {
         id: tile
         property string iconName: ""
+        // Equal shares of the row, whatever their words.
         Layout.fillWidth: true
+        Layout.preferredWidth: 1
         implicitHeight: 72
         Accessible.name: text
         opacity: enabled ? 1 : 0.45
@@ -153,6 +155,7 @@ Popup {
                 }
             }
             Tile {
+                objectName: "senderSheetCall"
                 text: qsTr("Call")
                 iconName: "phone"
                 enabled: false
@@ -166,8 +169,9 @@ Popup {
                 objectName: "senderSheetSave"
                 text: qsTr("Save")
                 iconName: "user-add"
-                // Only someone not saved yet, with a number to save.
-                enabled: root.savedName === "" && /[0-9]/.test(root.phone)
+                // Only for someone not saved yet, and only with a number to save.
+                visible: root.savedName === ""
+                enabled: /[0-9]/.test(root.phone)
                 onClicked: {
                     root.close()
                     root.saveRequested(root.phone, root.ownName)
