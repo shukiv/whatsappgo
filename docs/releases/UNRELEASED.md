@@ -19,8 +19,8 @@ use them; a rebuild does not replace an already running process.
   "1 votes" and so on.
 
 - WhatsApp's text formatting is shown: *bold*, _italic_, ~strikethrough~,
-  `code`, ``` blocks and bulleted lists, with the markers hidden as in
-  WhatsApp's apps. Messages showed the markers as typed. Links keep their
+  `code` (on a light box), ``` blocks and bulleted lists, with the markers
+  hidden as in WhatsApp's apps. Messages showed the markers as typed. Links keep their
   markers, and a_b_c or 2*3*4 stay as written.
 
 - A message deleted for everyone reads "You deleted this message" to its

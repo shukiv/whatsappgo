@@ -373,8 +373,10 @@ QtObject {
         "*": ["<b>", "</b>"], "_": ["<i>", "</i>"], "~": ["<s>", "</s>"],
         // Qt's own fixed-pitch markup; a family named "monospace" is a
         // fontconfig alias that Android does not have.
-        "`": ["<code>", "</code>"]
+        "`": ["<code style=\"background-color:" + (dark ? "#2a3237" : "#eceff1") + "\">", "</code>"]
     })
+    // A ``` block is monospace on the bubble itself, without the inline box.
+    readonly property var blockTags: ["<code>", "</code>"]
     function formatBoundary(character) {
         return character === undefined || /[\s.,!?;:()\[\]{}"'“”‘’<>\-*_~`\/]/.test(character)
     }
@@ -477,7 +479,7 @@ QtObject {
         for (let i = 0; i < parts.length; ++i) {
             if (i % 2 === 1) {
                 html += parts[i].trim().length > 0
-                    ? formatTags["`"][0] + richTextSegment(parts[i].replace(/^\n/, "").replace(/\n$/, "")) + formatTags["`"][1]
+                    ? blockTags[0] + richTextSegment(parts[i].replace(/^\n/, "").replace(/\n$/, "")) + blockTags[1]
                     : richTextSegment("```" + parts[i] + "```")
             } else if (parts.length === 1 || parts[i] !== "") {
                 html += formattedLines(parts[i], linkColor, underlined, i > 0 || Boolean(continued), i < parts.length - 1)

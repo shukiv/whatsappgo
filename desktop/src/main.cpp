@@ -2217,7 +2217,7 @@ ApplicationWindow {
                 const QString formatted = rich(QStringLiteral("[TEST fmt] *bold* _italic_ ~strike~ `mono`"));
                 const bool styled = formatted.contains(QStringLiteral("<b>bold</b>"))
                     && formatted.contains(QStringLiteral("<i>italic</i>")) && formatted.contains(QStringLiteral("<s>strike</s>"))
-                    && formatted.contains(QStringLiteral("<code>mono</code>"))
+                    && formatted.contains(QStringLiteral("background-color:")) && formatted.contains(QStringLiteral("\">mono</code>"))
                     && !formatted.contains(QLatin1Char('*')) && !formatted.contains(QLatin1Char('`'));
                 const bool nested = rich(QStringLiteral("*_both_* and _*both*_")).contains(QStringLiteral("<b><i>both</i></b> and <i><b>both</b></i>"));
                 const QString block = rich(QStringLiteral("before\n```\nline *one*\n_two_\n```\nafter *x*"));
