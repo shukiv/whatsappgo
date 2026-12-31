@@ -10469,6 +10469,38 @@ QtObject {
         require(chatList->property("visible").toBool(),
                 QStringLiteral("clearing the query did not bring the chat list back"));
 
+        // A tip looks as on WhatsApp Web, whatever the platform's style:
+        // white words on a dark box with round corners, centred 3 px above
+        // its control when there is room (the chat list has it).
+        if (auto *menuButton = qobject_cast<QQuickItem *>(chatList)) {
+            QQmlExpression show(qmlContext(menuButton), menuButton, QStringLiteral("ToolTip.show('Menu'); ToolTip.toolTip"));
+            auto *tip = qvariant_cast<QObject *>(show.evaluate());
+            QCoreApplication::processEvents();
+            auto *box = tip ? qvariant_cast<QQuickItem *>(tip->property("background")) : nullptr;
+            auto *words = tip ? qvariant_cast<QQuickItem *>(tip->property("contentItem")) : nullptr;
+            const qreal tipX = tip ? tip->property("x").toReal() : 0;
+            const qreal tipY = tip ? tip->property("y").toReal() : 0;
+            const qreal tipWidth = tip ? tip->property("width").toReal() : 0;
+            const qreal tipHeight = tip ? tip->property("height").toReal() : 0;
+            const QString look = !tip || show.hasError() ? QStringLiteral("no tip ") + show.error().toString()
+                : QStringLiteral("%1 r%2 %3 %4px pad %5/%6/%7/%8 above %9 centred %10")
+                      .arg(box ? box->property("color").value<QColor>().name() : QStringLiteral("?"))
+                      .arg(box ? box->property("radius").toReal() : -1)
+                      .arg(words ? words->property("color").value<QColor>().name() : QStringLiteral("?"))
+                      .arg(words ? words->property("font").value<QFont>().pixelSize() : -1)
+                      .arg(tip->property("leftPadding").toReal()).arg(tip->property("rightPadding").toReal())
+                      .arg(tip->property("topPadding").toReal()).arg(tip->property("bottomPadding").toReal())
+                      .arg(qRound(-tipY - tipHeight))
+                      .arg(qAbs(tipX + tipWidth / 2 - menuButton->width() / 2) < 1 || tipX + tipWidth > menuButton->width());
+            QQmlExpression hide(qmlContext(menuButton), menuButton, QStringLiteral("ToolTip.hide()"));
+            hide.evaluate();
+            QCoreApplication::processEvents();
+            require(look == QStringLiteral("#242626 r4 #ffffff 13px pad 8/8/6/5 above 3 centred 1"),
+                    QStringLiteral("a tip looks \"%1\"").arg(look));
+        } else {
+            require(false, QStringLiteral("the chat list is not an item"));
+        }
+
         // Grouping is checked on a pane of its own, where the hits can be set
         // without a daemon to answer the three requests.
         const QVariantList chatHits{QVariantMap{

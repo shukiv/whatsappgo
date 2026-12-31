@@ -574,6 +574,40 @@ ApplicationWindow {
         }
     }
 
+    // Tips look as on WhatsApp Web, whatever the platform's style: white
+    // words on a small dark box with round corners, centred just above the
+    // control and kept inside the window. Every control shares one tip.
+    Item {
+        id: toolTipStyle
+        objectName: "toolTipStyle"
+        Component {
+            id: toolTipBox
+            Rectangle { color: "#242626"; radius: 4 }
+        }
+        Component {
+            id: toolTipWords
+            Text {
+                required property var tip
+                text: tip.text
+                color: "#FFFFFF"
+                font.pixelSize: 13
+                wrapMode: Text.Wrap
+            }
+        }
+        Component.onCompleted: {
+            const tip = ToolTip.toolTip
+            tip.background = toolTipBox.createObject(toolTipStyle)
+            tip.contentItem = toolTipWords.createObject(toolTipStyle, { tip: tip })
+            tip.leftPadding = 8
+            tip.rightPadding = 8
+            tip.topPadding = 6
+            tip.bottomPadding = 5
+            tip.margins = 8
+            tip.x = Qt.binding(() => tip.parent ? (tip.parent.width - tip.width) / 2 : 0)
+            tip.y = Qt.binding(() => -tip.height - 3)
+        }
+    }
+
     function friendlyTitle(title, jid) {
         const fullJid = String(jid || "")
         const local = fullJid.indexOf("@") >= 0 ? fullJid.slice(0, fullJid.indexOf("@")) : fullJid
@@ -4204,14 +4238,10 @@ ApplicationWindow {
                                             window.startVoiceRecording()
                                         }
                                     }
-                                    // A click turns Send into the microphone
-                                    // under a still pointer; its tip waits
-                                    // until the pointer leaves, so it does not
-                                    // sit over the new bubble.
-                                    property bool tipDismissed: false
-                                    onPressed: tipDismissed = true
-                                    onHoveredChanged: if (!hovered) tipDismissed = false
-                                    ToolTip.visible: hovered && !tipDismissed
+                                    // As on WhatsApp Web, the tip stays while
+                                    // the pointer does: Send turns into the
+                                    // microphone and the tip says so, above it.
+                                    ToolTip.visible: hovered
                                     ToolTip.text: Accessible.name
                                 }
                             }
