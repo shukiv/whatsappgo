@@ -1058,9 +1058,10 @@ Item {
                     anchors.left: parent.left
                     anchors.top: parent.top
                     anchors.bottom: parent.bottom
+                    objectName: "replyQuoteBar"
                     width: 4
                     radius: 2
-                    color: Theme.primary
+                    color: !root.modelData.reply_from_me && replySender.directChat ? Theme.replyOtherBar : Theme.primary
                 }
                 Column {
                     id: replyPreviewColumn
@@ -1083,7 +1084,8 @@ Item {
                             : ((directChat ? String(backend.selectedChat.title || "") : "")
                                || root.modelData.reply_sender || qsTr("Message"))
                         textFormat: Text.PlainText
-                        color: root.modelData.reply_from_me ? Theme.replyOwnName : Theme.primary
+                        color: root.modelData.reply_from_me ? Theme.replyOwnName
+                            : directChat ? Theme.replyOtherName : Theme.primary
                         font.pixelSize: 11
                         font.weight: Font.Medium
                         elide: Text.ElideRight

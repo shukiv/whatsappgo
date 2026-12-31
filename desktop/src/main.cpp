@@ -2218,7 +2218,7 @@ ApplicationWindow {
                     QStringList found;
                     for (const char *name : {"chatBackground", "surface", "incomingBubble", "composer", "outgoingBubble", "primary",
                                              "daySeparator", "textMuted", "replyBackgroundIncoming", "replyBackgroundOutgoing",
-                                             "replyTextOutgoing", "replyOwnName"})
+                                             "replyTextOutgoing", "replyOwnName", "replyOtherName", "replyOtherBar"})
                         found << theme->property(name).value<QColor>().name();
                     return found.join(QLatin1Char(' '));
                 };
@@ -2234,9 +2234,9 @@ ApplicationWindow {
                 const QString webLight = colours();
                 theme->setProperty("preferredMode", previousMode);
                 if (androidDark != QStringLiteral("#0a1014 #0a1014 #20272b #20272b #144d37 #21c063 "
-                                                  "#12181c #8d9599 #1d2429 #134333 #a1b4ad #a6e5c0")
+                                                  "#12181c #8d9599 #1d2429 #134333 #a1b4ad #a6e5c0 #dbd3ff #a791ff")
                         || webDark != QStringLiteral("#0b141a #111b21 #202c33 #202c33 #005c4b #00a884 "
-                                                     "#202c33 #8696a0 #111b21 #111b21 #8696a0 #00a884")
+                                                     "#202c33 #8696a0 #111b21 #111b21 #8696a0 #00a884 #00a884 #00a884")
                         || androidLight != webLight) {
                     qWarning() << "palettes: Android dark" << androidDark << "Web dark" << webDark
                                << "Android light" << androidLight << "Web light" << webLight;
@@ -7506,12 +7506,23 @@ QtObject {
                 settle();
                 auto *row = rowAt(0);
                 auto *quoted = row ? row->findChild<QObject *>(QStringLiteral("replyQuoteSender")) : nullptr;
+                auto *bar = row ? row->findChild<QObject *>(QStringLiteral("replyQuoteBar")) : nullptr;
                 const QString named = quoted ? quoted->property("text").toString() : QString();
+                // In purple on Android, dark, as WhatsApp's app draws them.
+                const QString previousMode = touchTheme->property("preferredMode").toString();
+                const bool previousPalette = touchTheme->property("androidPalette").toBool();
+                touchTheme->setProperty("preferredMode", QStringLiteral("dark"));
+                touchTheme->setProperty("androidPalette", true);
+                const QString purple = quoted && bar ? quoted->property("color").value<QColor>().name() + QLatin1Char(' ')
+                        + bar->property("color").value<QColor>().name() : QString();
+                touchTheme->setProperty("preferredMode", previousMode);
+                touchTheme->setProperty("androidPalette", previousPalette);
                 messages->remove(QStringLiteral("scroll-quote"));
                 settle();
-                require(!chat.value(QStringLiteral("title")).toString().isEmpty() && named == chat.value(QStringLiteral("title")).toString(),
-                        QStringLiteral("a quote in a one-to-one chat names its writer \"%1\", not the chat's \"%2\"")
-                            .arg(named, chat.value(QStringLiteral("title")).toString()));
+                require(!chat.value(QStringLiteral("title")).toString().isEmpty() && named == chat.value(QStringLiteral("title")).toString()
+                            && purple == QStringLiteral("#dbd3ff #a791ff"),
+                        QStringLiteral("a quote in a one-to-one chat names its writer \"%1\", not the chat's \"%2\", in %3")
+                            .arg(named, chat.value(QStringLiteral("title")).toString(), purple));
             }
             // A deleted message, selected on a phone, offers Delete and the
             // menu alone: no Star or Forward, as in WhatsApp's app.

@@ -129,6 +129,9 @@ QtObject {
     readonly property color replyBackgroundOutgoing: androidDark ? "#134333" : replyBackground
     readonly property color replyTextOutgoing: androidDark ? "#A1B4AD" : textMuted
     readonly property color replyOwnName: androidDark ? "#A6E5C0" : primary
+    // The other person quoted in a one-to-one chat: purple on Android, dark.
+    readonly property color replyOtherName: androidDark ? "#DBD3FF" : primary
+    readonly property color replyOtherBar: androidDark ? "#A791FF" : primary
     // WhatsApp Web's `--icon-ack`, measured from the live client. It carries the
     // same value in both themes, which is why this one is not a light/dark pair.
     readonly property color readReceipt: "#007BFC"
