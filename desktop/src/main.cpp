@@ -11303,6 +11303,16 @@ QtObject {
             gather(dialogItem);
             require(allKeys.contains(QStringLiteral("Ctrl Alt /")) && allKeys.contains(QStringLiteral("Ctrl Alt Shift ] | [")),
                     QStringLiteral("the shortcut keycaps read \"%1\"").arg(allKeys.join(QStringLiteral(", "))));
+            // The list is longer than the dialog: its bar shows at rest.
+            auto *shortcutBar = dialogItem ? walk(dialogItem, QStringLiteral("shortcutHelpScrollBar")) : nullptr;
+            auto *shortcutThumb = shortcutBar ? qvariant_cast<QQuickItem *>(shortcutBar->property("contentItem")) : nullptr;
+            require(shortcutBar && shortcutThumb && shortcutBar->property("size").toReal() < 1.0
+                        && shortcutThumb->isVisible() && shortcutThumb->opacity() > 0.3,
+                    QStringLiteral("the shortcut list's bar: %1 size %2, thumb %3 opacity %4")
+                        .arg(shortcutBar ? QStringLiteral("found") : QStringLiteral("none"))
+                        .arg(shortcutBar ? shortcutBar->property("size").toReal() : -1)
+                        .arg(shortcutThumb && shortcutThumb->isVisible() ? QStringLiteral("shown") : QStringLiteral("hidden"))
+                        .arg(shortcutThumb ? shortcutThumb->opacity() : -1));
             auto *okLabel = ok ? qvariant_cast<QObject *>(ok->property("contentItem")) : nullptr;
             const QString okText = okLabel ? okLabel->property("text").toString() : QStringLiteral("no OK");
             const QString look = QStringLiteral("%1 %2|%3|%4|%5")

@@ -5806,6 +5806,9 @@ ApplicationWindow {
             clip: true
             contentWidth: availableWidth
             ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+            // The style's bar hides at rest, and the list's last rows were
+            // below the edge with no sign of them; Web's bar stays in view.
+            ScrollBar.vertical: OverlayScrollBar { objectName: "shortcutHelpScrollBar" }
             GridLayout {
                 width: parent.width
                 columns: shortcutsDialog.width >= 700 ? 2 : 1
