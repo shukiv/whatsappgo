@@ -177,12 +177,15 @@ type Message struct {
 	ReplyViewOnce      bool   `json:"reply_view_once,omitempty"`
 	Edited             bool   `json:"edited"`
 	Revoked            bool   `json:"revoked"`
-	MediaMIME          string `json:"media_mime,omitempty"`
-	MediaName          string `json:"media_name,omitempty"`
-	MediaPath          string `json:"media_path,omitempty"`
-	MediaThumbnail     string `json:"media_thumbnail,omitempty"`
-	MediaSize          int64  `json:"media_size,omitempty"`
-	GIFPlayback        bool   `json:"gif_playback,omitempty"`
+	// A "timer" notice: the disappearing-message timer its writer set, in
+	// seconds; 0 turned it off.
+	TimerSeconds   int64  `json:"timer_seconds,omitempty"`
+	MediaMIME      string `json:"media_mime,omitempty"`
+	MediaName      string `json:"media_name,omitempty"`
+	MediaPath      string `json:"media_path,omitempty"`
+	MediaThumbnail string `json:"media_thumbnail,omitempty"`
+	MediaSize      int64  `json:"media_size,omitempty"`
+	GIFPlayback    bool   `json:"gif_playback,omitempty"`
 	// Display-only original retained beside the PNG sticker fallback.
 	StickerSource   string     `json:"sticker_source,omitempty"`
 	StickerAnimated bool       `json:"sticker_animated,omitempty"`

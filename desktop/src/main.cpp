@@ -5799,6 +5799,23 @@ QtObject {
             auto *icon = delegate ? qobject_cast<QQuickItem *>(delegate->findChild<QObject *>(QStringLiteral("chatPreviewKindIcon"))) : nullptr;
             deletedMarked = icon && icon->isVisible() && icon->property("source").toUrl().toString().endsWith(QStringLiteral("icons/block.svg"));
         }
+        // A timer notice as a group's last message names who changed it in
+        // its own words: no "You:" in front and no ticks after.
+        bool noticePlain = false;
+        {
+            QVariantMap row = chat;
+            row[QStringLiteral("jid")] = QStringLiteral("120363000000000001@g.us");
+            row[QStringLiteral("is_group")] = true;
+            row[QStringLiteral("last_message_kind")] = QStringLiteral("timer");
+            row[QStringLiteral("last_message_preview")] = QStringLiteral("You turned off disappearing messages");
+            row[QStringLiteral("last_message_from_me")] = true;
+            row[QStringLiteral("last_message_status")] = QStringLiteral("sent");
+            std::unique_ptr<QObject> delegate(chatComponent.createWithInitialProperties({
+                {QStringLiteral("width"), 436}, {QStringLiteral("modelData"), row}, {QStringLiteral("current"), false}}));
+            QCoreApplication::processEvents();
+            auto *ticks = delegate ? qobject_cast<QQuickItem *>(delegate->findChild<QObject *>(QStringLiteral("chatPreviewReceipt"))) : nullptr;
+            noticePlain = delegate && ticks && !ticks->isVisible() && delegate->property("previewSender").toString().isEmpty();
+        }
 
         QQmlComponent messageComponent(&engine, QUrl(QStringLiteral("qrc:/qt/qml/org/whatsappgo/qml/MessageDelegate.qml")));
         const auto shortLine = QStringLiteral("This is one short quoted line.");
@@ -5893,6 +5910,7 @@ QtObject {
                 && note(playedVoiceUnmarked, "played voice note no longer marked in the list")
                 && note(ownVoiceUnmarked, "our own recording not marked as waiting")
                 && note(deletedMarked, "a deleted last message has no no-entry mark in the list")
+                && note(noticePlain, "a timer notice in the list has a \"You:\" or ticks")
                 && note(bubble && bubble->width() < 360.0, "bubble width")
                 && note(tail && qFuzzyIsNull(tail->rotation()) && tail->z() >= 0.0, "bubble tail")
                 && note(runTailHidden, "a bubble that continues a run has a tail or a square corner")
@@ -10389,6 +10407,85 @@ QtObject {
                         && pageTapped == QStringLiteral("1|15550000001@s.whatsapp.net=7776000|86400,604800,7776000*,0") && pageLeft,
                     QStringLiteral("the phone's timer page: opened \"%1\", after a tap on 90 days \"%2\", Back left it %3")
                         .arg(pageOpened, pageTapped).arg(pageLeft));
+        }
+        // A change of the chat's timer is a notice in the chat, as in the
+        // app: a chip, not a bubble, naming who changed it, with the next
+        // bubble starting a run of its own; a tap opens the chat's timer.
+        {
+            const bool wasTouch = mainRoot->property("touchFirst").toBool();
+            mainRoot->setProperty("touchFirst", true);
+            backend.openChat(QStringLiteral("15550000001@s.whatsapp.net"), QStringLiteral("Alice"));
+            settle(600);
+            std::function<QQuickItem *(QQuickItem *, const QString &)> pageItem = [&pageItem](QQuickItem *from, const QString &name) -> QQuickItem * {
+                if (!from)
+                    return nullptr;
+                if (from->objectName() == name)
+                    return from;
+                const auto children = from->childItems();
+                for (auto *child : children)
+                    if (auto *hit = pageItem(child, name))
+                        return hit;
+                return nullptr;
+            };
+            const auto push = [&](const QJsonObject &message) {
+                if (narrowStubSocket)
+                    narrowStubSocket->write(QJsonDocument(QJsonObject{{QStringLiteral("event"), QStringLiteral("message.upsert")},
+                                                                      {QStringLiteral("data"), message}}).toJson(QJsonDocument::Compact) + '\n');
+                settle(300);
+            };
+            const qint64 now = QDateTime::currentMSecsSinceEpoch();
+            const QString alice = QStringLiteral("15550000001@s.whatsapp.net");
+            push(QJsonObject{{QStringLiteral("id"), QStringLiteral("timer-on")}, {QStringLiteral("chat_jid"), alice},
+                             {QStringLiteral("sender_jid"), alice}, {QStringLiteral("kind"), QStringLiteral("timer")},
+                             {QStringLiteral("timer_seconds"), 86400}, {QStringLiteral("timestamp"), now},
+                             {QStringLiteral("status"), QStringLiteral("received")}});
+            push(QJsonObject{{QStringLiteral("id"), QStringLiteral("after-timer")}, {QStringLiteral("chat_jid"), alice},
+                             {QStringLiteral("sender_jid"), alice}, {QStringLiteral("kind"), QStringLiteral("text")},
+                             {QStringLiteral("body"), QStringLiteral("Seen it")}, {QStringLiteral("timestamp"), now + 1},
+                             {QStringLiteral("status"), QStringLiteral("received")}});
+            push(QJsonObject{{QStringLiteral("id"), QStringLiteral("timer-off")}, {QStringLiteral("chat_jid"), alice},
+                             {QStringLiteral("from_me"), true}, {QStringLiteral("kind"), QStringLiteral("timer")},
+                             {QStringLiteral("timestamp"), now + 2}, {QStringLiteral("status"), QStringLiteral("sent")}});
+            QHash<QString, QQuickItem *> rows;
+            QMetaObject::invokeMethod(messageList, "forceLayout");
+            settle(200);
+            for (int index = 0; index < messageList->property("count").toInt(); ++index) {
+                QQuickItem *row = nullptr;
+                QMetaObject::invokeMethod(messageList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, index));
+                if (row)
+                    rows.insert(row->property("modelData").toMap().value(QStringLiteral("id")).toString(), row);
+            }
+            const auto words = [&](const QString &id) {
+                auto *row = rows.value(id);
+                auto *chip = row ? pageItem(row, QStringLiteral("timerNotice")) : nullptr;
+                auto *text = row ? pageItem(row, QStringLiteral("timerNoticeText")) : nullptr;
+                auto *bubble = row ? pageItem(row, QStringLiteral("messageBubble")) : nullptr;
+                if (!chip || !text || !chip->isVisible())
+                    return QStringLiteral("no notice");
+                QString plain = text->property("text").toString();
+                plain.replace(QRegularExpression(QStringLiteral("<[^>]*>")), QString()).replace(QStringLiteral("&nbsp;"), QString());
+                return plain.trimmed() + (bubble && bubble->isVisible() ? QStringLiteral(" +bubble") : QString());
+            };
+            snap(QStringLiteral("timer-notice"));
+            const QString on = words(QStringLiteral("timer-on"));
+            const QString off = words(QStringLiteral("timer-off"));
+            auto *after = rows.value(QStringLiteral("after-timer"));
+            const bool afterOwnRun = after && !after->property("modelData").toMap().value(QStringLiteral("continues_run")).toBool();
+            if (auto *chip = rows.contains(QStringLiteral("timer-on")) ? pageItem(rows.value(QStringLiteral("timer-on")), QStringLiteral("timerNotice")) : nullptr)
+                press(chip, 40);
+            settle(300);
+            auto *timerPage = item("disappearingPage");
+            const bool tapOpened = timerPage && timerPage->isVisible();
+            QVariant leftPage;
+            QMetaObject::invokeMethod(mainRoot, "navigateBack", Q_RETURN_ARG(QVariant, leftPage));
+            settle(200);
+            mainRoot->setProperty("touchFirst", wasTouch);
+            settle(100);
+            require(on == QStringLiteral("Alice turned on disappearing messages. New messages will disappear from this chat 24 hours after they're sent, except when kept. Change timer")
+                        && off == QStringLiteral("You turned off disappearing messages. Change timer")
+                        && afterOwnRun && tapOpened,
+                    QStringLiteral("the timer notices read \"%1\" and \"%2\", the next bubble starts its own run %3, a tap opened the timer %4")
+                        .arg(on, off).arg(afterOwnRun).arg(tapOpened));
         }
         // A poll is drawn in its bubble, as in WhatsApp's app: the question,
         // how many may be chosen, each option with its count and a bar

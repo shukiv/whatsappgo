@@ -139,6 +139,9 @@ func (c *Client) SetChatDisappearing(ctx context.Context, chatJID string, second
 	if err := c.store.SetChatDisappearing(ctx, c.store.CanonicalChatJID(ctx, chatJID), seconds, settingTS.Unix()); err != nil {
 		return err
 	}
+	// Nothing comes back for the owner's own change, so its notice is made here.
+	c.recordTimerNotice(ctx, model.Message{ID: timerNoticeID(settingTS, seconds), ChatJID: chatJID, FromMe: true,
+		Status: "sent", Timestamp: settingTS.UnixMilli()}, seconds)
 	c.emit(gateway.Event{Name: "chat.updated", Data: map[string]any{"jid": chatJID, "disappearing_seconds": seconds}})
 	return nil
 }

@@ -253,6 +253,10 @@ CREATE TABLE IF NOT EXISTS metadata (
 		`CREATE INDEX IF NOT EXISTS idx_messages_media_sha ON messages(media_sha) WHERE media_sha <> ''`); err != nil {
 		return err
 	}
+	// A timer-change notice's new timer, in seconds (0 turned it off).
+	if err := s.ensureColumn(ctx, "messages", "timer_seconds", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
 	if err := s.ensureColumn(ctx, "messages", "media_duration", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
@@ -554,11 +558,11 @@ const mergeAliasMessagesSQL = `INSERT INTO messages
  (id,chat_jid,sender_jid,sender_name,timestamp,kind,body,from_me,status,reply_to,edited,revoked,
  media_mime,media_name,media_path,media_thumbnail,media_size,delivered_at,read_at,played_at,
  link_url,link_title,link_description,link_thumbnail,media_duration,audio_waveform,starred,
- forwarding_score,contact_name,contact_phone,contact_count,latitude,longitude,gif_playback,reply_view_once,mentions,prompt)
+ forwarding_score,contact_name,contact_phone,contact_count,latitude,longitude,gif_playback,reply_view_once,mentions,prompt,timer_seconds)
  SELECT id,?,sender_jid,sender_name,timestamp,kind,body,from_me,status,reply_to,edited,revoked,
  media_mime,media_name,media_path,media_thumbnail,media_size,delivered_at,read_at,played_at,
  link_url,link_title,link_description,link_thumbnail,media_duration,audio_waveform,starred,
- forwarding_score,contact_name,contact_phone,contact_count,latitude,longitude,gif_playback,reply_view_once,mentions,prompt
+ forwarding_score,contact_name,contact_phone,contact_count,latitude,longitude,gif_playback,reply_view_once,mentions,prompt,timer_seconds
  FROM messages WHERE chat_jid=?
  ON CONFLICT(chat_jid,id) DO UPDATE SET
  sender_jid=COALESCE(NULLIF(messages.sender_jid,''),excluded.sender_jid),
@@ -591,6 +595,7 @@ const mergeAliasMessagesSQL = `INSERT INTO messages
  media_thumbnail=COALESCE(NULLIF(messages.media_thumbnail,''),excluded.media_thumbnail),
  media_size=MAX(messages.media_size,excluded.media_size),
  media_duration=MAX(messages.media_duration,excluded.media_duration),
+ timer_seconds=MAX(messages.timer_seconds,excluded.timer_seconds),
  gif_playback=MAX(messages.gif_playback,excluded.gif_playback),
  reply_view_once=MAX(messages.reply_view_once,excluded.reply_view_once),
  audio_waveform=COALESCE(messages.audio_waveform,excluded.audio_waveform),
@@ -665,8 +670,8 @@ func (s *Store) UpsertMessage(ctx context.Context, msg model.Message, chatTitle 
 		return err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO messages
-	 (id,chat_jid,sender_jid,sender_name,timestamp,kind,body,from_me,status,reply_to,edited,revoked,media_mime,media_name,media_path,media_thumbnail,media_size,link_url,link_title,link_description,link_thumbnail,media_duration,audio_waveform,contact_name,contact_phone,contact_count,latitude,longitude,delivered_at,read_at,played_at,forwarding_score,gif_playback,reply_view_once,mentions,prompt)
-	 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+	 (id,chat_jid,sender_jid,sender_name,timestamp,kind,body,from_me,status,reply_to,edited,revoked,media_mime,media_name,media_path,media_thumbnail,media_size,link_url,link_title,link_description,link_thumbnail,media_duration,audio_waveform,contact_name,contact_phone,contact_count,latitude,longitude,delivered_at,read_at,played_at,forwarding_score,gif_playback,reply_view_once,mentions,prompt,timer_seconds)
+	 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
  ON CONFLICT(chat_jid,id) DO UPDATE SET
   sender_jid=excluded.sender_jid,sender_name=excluded.sender_name,timestamp=excluded.timestamp,
 	  -- A deletion is a tombstone. History synchronisation redelivers the
@@ -721,6 +726,7 @@ func (s *Store) UpsertMessage(ctx context.Context, msg model.Message, chatTitle 
    WHEN excluded.link_url<>'' AND excluded.link_url<>messages.link_url THEN excluded.link_thumbnail
    WHEN excluded.link_thumbnail<>'' THEN excluded.link_thumbnail ELSE messages.link_thumbnail END,
   media_duration=CASE WHEN excluded.media_duration>0 THEN excluded.media_duration ELSE messages.media_duration END,
+  timer_seconds=excluded.timer_seconds,
   gif_playback=MAX(messages.gif_playback,excluded.gif_playback),
   reply_view_once=MAX(messages.reply_view_once,excluded.reply_view_once),
   audio_waveform=CASE WHEN excluded.audio_waveform IS NOT NULL THEN excluded.audio_waveform ELSE messages.audio_waveform END,
@@ -738,7 +744,7 @@ func (s *Store) UpsertMessage(ctx context.Context, msg model.Message, chatTitle 
 		msg.LinkURL, msg.LinkTitle, msg.LinkDescription, msg.LinkThumbnail, msg.MediaDuration, packWaveform(msg.AudioWaveform),
 		msg.ContactName, msg.ContactPhone, msg.ContactCount, msg.Latitude, msg.Longitude,
 		msg.DeliveredAt, msg.ReadAt, msg.PlayedAt, msg.ForwardingScore, msg.GIFPlayback, msg.ReplyViewOnce,
-		packMentions(msg.Mentions), packPrompt(msg.Prompt))
+		packMentions(msg.Mentions), packPrompt(msg.Prompt), msg.TimerSeconds)
 	if err != nil {
 		return err
 	}
@@ -1227,7 +1233,7 @@ func (s *Store) ListMessagesBefore(ctx context.Context, chatJID string, before i
  m.reply_to,m.edited,m.revoked,m.media_mime,m.media_name,m.media_path,m.media_thumbnail,m.media_size,
  m.link_url,m.link_title,m.link_description,m.link_thumbnail,m.media_duration,m.audio_waveform,
  m.contact_name,m.contact_phone,m.contact_count,m.latitude,m.longitude,m.delivered_at,m.read_at,m.played_at,m.starred,m.forwarding_score,
- COALESCE(q.body,''),COALESCE(q.kind,''),COALESCE(q.sender_name,''),COALESCE(q.sender_jid,''),COALESCE(q.from_me,0),m.gif_playback,m.reply_view_once,m.mentions,m.prompt
+ COALESCE(q.body,''),COALESCE(q.kind,''),COALESCE(q.sender_name,''),COALESCE(q.sender_jid,''),COALESCE(q.from_me,0),m.gif_playback,m.reply_view_once,m.mentions,m.prompt,m.timer_seconds
  FROM messages m LEFT JOIN messages q ON q.chat_jid=m.chat_jid AND q.id=m.reply_to
  WHERE m.chat_jid=? AND (m.timestamp,m.id)<(?,?) AND m.kind NOT IN ('unknown','')
  AND NOT (m.kind='system' AND m.body='' AND m.revoked=0) ORDER BY m.timestamp DESC,m.id DESC LIMIT ?`, chatJID, before, beforeID, limit+1)
@@ -1245,7 +1251,7 @@ func (s *Store) ListMessagesBefore(ctx context.Context, chatJID string, before i
 			&m.LinkURL, &m.LinkTitle, &m.LinkDescription, &m.LinkThumbnail, &m.MediaDuration, &waveform,
 			&m.ContactName, &m.ContactPhone, &m.ContactCount, &m.Latitude, &m.Longitude,
 			&m.DeliveredAt, &m.ReadAt, &m.PlayedAt, &m.Starred, &m.ForwardingScore,
-			&quotedBody, &quotedKind, &m.ReplySender, &m.ReplySenderJID, &m.ReplyFromMe, &m.GIFPlayback, &m.ReplyViewOnce, &mentions, &prompt); err != nil {
+			&quotedBody, &quotedKind, &m.ReplySender, &m.ReplySenderJID, &m.ReplyFromMe, &m.GIFPlayback, &m.ReplyViewOnce, &mentions, &prompt, &m.TimerSeconds); err != nil {
 			return model.MessagePage{}, err
 		}
 		m.AudioWaveform = unpackWaveform(waveform)
@@ -1350,10 +1356,10 @@ func (s *Store) GetMessage(ctx context.Context, chatJID, messageID string) (mode
 	err := s.db.QueryRowContext(ctx, `SELECT id,chat_jid,sender_jid,sender_name,timestamp,kind,body,from_me,status,
  reply_to,edited,revoked,media_mime,media_name,media_path,media_thumbnail,media_size,
  link_url,link_title,link_description,link_thumbnail,media_duration,audio_waveform,
- contact_name,contact_phone,contact_count,latitude,longitude,delivered_at,read_at,played_at,starred,forwarding_score,gif_playback,reply_view_once,mentions,prompt
+ contact_name,contact_phone,contact_count,latitude,longitude,delivered_at,read_at,played_at,starred,forwarding_score,gif_playback,reply_view_once,mentions,prompt,timer_seconds
  FROM messages WHERE chat_jid=? AND id=?`, chatJID, messageID).Scan(&m.ID, &m.ChatJID, &m.SenderJID, &m.SenderName, &m.Timestamp, &m.Kind, &m.Body, &m.FromMe, &m.Status, &m.ReplyTo, &m.Edited, &m.Revoked, &m.MediaMIME, &m.MediaName, &m.MediaPath, &m.MediaThumbnail, &m.MediaSize, &m.LinkURL, &m.LinkTitle, &m.LinkDescription, &m.LinkThumbnail, &m.MediaDuration, &waveform,
 		&m.ContactName, &m.ContactPhone, &m.ContactCount, &m.Latitude, &m.Longitude,
-		&m.DeliveredAt, &m.ReadAt, &m.PlayedAt, &m.Starred, &m.ForwardingScore, &m.GIFPlayback, &m.ReplyViewOnce, &mentions, &prompt)
+		&m.DeliveredAt, &m.ReadAt, &m.PlayedAt, &m.Starred, &m.ForwardingScore, &m.GIFPlayback, &m.ReplyViewOnce, &mentions, &prompt, &m.TimerSeconds)
 	m.AudioWaveform = unpackWaveform(waveform)
 	m.Mentions = unpackMentions(mentions)
 	m.Prompt = unpackPrompt(prompt)
@@ -2740,6 +2746,19 @@ func preview(m model.Message) string {
 	}
 	if m.Kind == "scheduled" {
 		return "Scheduled message"
+	}
+	if m.Kind == "timer" {
+		// As the notice itself says it; the window names the other person.
+		switch {
+		case m.FromMe && m.TimerSeconds > 0:
+			return "You turned on disappearing messages"
+		case m.FromMe:
+			return "You turned off disappearing messages"
+		case m.TimerSeconds > 0:
+			return "Disappearing messages were turned on"
+		default:
+			return "Disappearing messages were turned off"
+		}
 	}
 	if strings.TrimSpace(m.Body) != "" {
 		return strings.TrimSpace(model.MentionDisplayText(m.Body, m.Mentions))

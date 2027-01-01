@@ -612,10 +612,10 @@ ApplicationWindow {
         Timer {
             id: touchTipTimer
             interval: 1500
-            onTriggered: ToolTip.toolTip.close()
+            onTriggered: toolTipStyle.ToolTip.toolTip.close()
         }
         Connections {
-            target: ToolTip.toolTip
+            target: toolTipStyle.ToolTip.toolTip
             function onOpened() {
                 if (window.touchFirst)
                     touchTipTimer.restart()
@@ -3363,6 +3363,7 @@ ApplicationWindow {
                             bodyExpanded: window.isMessageExpanded(modelData.id)
                             onReadMoreToggled: messageId => window.toggleMessageExpanded(messageId)
                             onPromptAnswered: (messageId, choiceId) => window.answerPrompt(messageId, choiceId)
+                            onTimerNoticeTapped: window.openDisappearing()
                             navigationHighlighted: String(modelData.id || "") === window.highlightedMessageId
                             touchFirst: window.touchFirst
                             selectionActive: window.messageSelectionActive

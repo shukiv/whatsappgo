@@ -2,6 +2,7 @@ package whatsapp
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -130,5 +131,62 @@ func TestChatTimerFollowsTheNewerChange(t *testing.T) {
 		Ephemeral: &types.GroupEphemeral{IsEphemeral: true, DisappearingTimer: 86400}})
 	if kept(group) != 86400 {
 		t.Fatalf("the group's change left it at %d", kept(group))
+	}
+}
+
+// Each change shows as a notice in the chat, as in WhatsApp's apps: not
+// unread, named by its writer, once however often it is reported.
+func TestTimerChangesLeaveANotice(t *testing.T) {
+	st, err := localstore.OpenMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	ctx := context.Background()
+	c := &Client{store: st, baseCtx: ctx, subs: make(map[uint64]func(gateway.Event))}
+	person := types.NewJID("15550000001", types.DefaultUserServer)
+	group := types.NewJID("120363000000000001", types.GroupServer)
+	change := func(id string, seconds uint32, setAt int64) {
+		c.handleMessage(&waEvents.Message{
+			Info: types.MessageInfo{MessageSource: types.MessageSource{Chat: person, Sender: person}, ID: types.MessageID(id), Timestamp: time.Unix(setAt, 0)},
+			Message: &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{
+				Type: waE2E.ProtocolMessage_EPHEMERAL_SETTING.Enum(), EphemeralExpiration: proto.Uint32(seconds),
+				EphemeralSettingTimestamp: proto.Int64(setAt),
+			}},
+		})
+	}
+	change("on", 86400, 1000)
+	change("on", 86400, 1000) // the same message again
+	change("stale", 0, 900)
+	change("off", 0, 1100)
+	page, err := st.ListMessages(ctx, person.String(), 0, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var notices []string
+	for _, m := range page.Messages {
+		notices = append(notices, fmt.Sprintf("%s:%s:%d:%s", m.ID, m.Kind, m.TimerSeconds, m.SenderJID))
+	}
+	if fmt.Sprint(notices) != "[off:timer:0:15550000001@s.whatsapp.net on:timer:86400:15550000001@s.whatsapp.net]" &&
+		fmt.Sprint(notices) != "[on:timer:86400:15550000001@s.whatsapp.net off:timer:0:15550000001@s.whatsapp.net]" {
+		t.Fatalf("the chat's notices: %v", notices)
+	}
+	chat, err := st.GetChat(ctx, person.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if chat.UnreadCount != 0 || chat.LastMessagePreview != "Disappearing messages were turned off" {
+		t.Fatalf("after the notices the chat reads %q with %d unread", chat.LastMessagePreview, chat.UnreadCount)
+	}
+	by := types.NewJID("15550000003", types.DefaultUserServer)
+	c.handleEvent(&waEvents.GroupInfo{JID: group, Sender: &by, Timestamp: time.Unix(3000, 0),
+		Ephemeral: &types.GroupEphemeral{IsEphemeral: true, DisappearingTimer: 604800}})
+	page, err = st.ListMessages(ctx, group.String(), 0, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Messages) != 1 || page.Messages[0].Kind != "timer" || page.Messages[0].TimerSeconds != 604800 ||
+		page.Messages[0].SenderJID != by.String() || page.Messages[0].FromMe {
+		t.Fatalf("the group's notice: %+v", page.Messages)
 	}
 }

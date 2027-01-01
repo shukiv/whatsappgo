@@ -52,7 +52,8 @@ QVariantMap nextAudioAfter(const QVariantList &messages, const QString &messageI
     for (int row = index + 1; row < messages.size(); ++row) {
         const auto candidate = messages.at(row).toMap();
         const auto kind = candidate.value(QStringLiteral("kind")).toString();
-        if (candidate.value(QStringLiteral("revoked")).toBool() || kind == QStringLiteral("system"))
+        if (candidate.value(QStringLiteral("revoked")).toBool() || kind == QStringLiteral("system")
+                || kind == QStringLiteral("timer"))
             continue;
         if (kind == QStringLiteral("audio"))
             return candidate;
@@ -197,7 +198,8 @@ QDate dayOf(const QVariantMap &message)
 // wrote it. A notice speaks for nobody, so it ends a run.
 QString runKey(const QVariantMap &message)
 {
-    if (message.value(QStringLiteral("kind")).toString() == QStringLiteral("system"))
+    const auto kind = message.value(QStringLiteral("kind")).toString();
+    if (kind == QStringLiteral("system") || kind == QStringLiteral("timer"))
         return {};
     if (message.value(QStringLiteral("from_me")).toBool())
         return QStringLiteral("me");
@@ -398,6 +400,7 @@ void MessageListModel::noteUnreadMessage(const QVariantMap &message)
         || message.value(QStringLiteral("from_me")).toBool()
         || message.value(QStringLiteral("revoked")).toBool()
         || kind.isEmpty() || kind == QStringLiteral("system") || kind == QStringLiteral("unknown")
+        || kind == QStringLiteral("timer")
         || status == QStringLiteral("read") || status == QStringLiteral("played"))
         return;
     // Download/thumbnail events also use message.upsert. An old attachment

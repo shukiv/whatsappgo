@@ -100,9 +100,11 @@ ItemDelegate {
 
     readonly property string rowTimestampText: RowTime.label(root.modelData.last_message_at)
 
+    // A timer notice names its writer itself and has no receipt.
+    readonly property bool previewIsNotice: String(root.modelData.last_message_kind || "") === "timer"
     readonly property string previewSender: {
         if (root.hasDraft || !(root.modelData.is_group || String(root.modelData.jid || "").endsWith("@g.us"))
-                || !String(root.modelData.last_message_preview || "").trim())
+                || !String(root.modelData.last_message_preview || "").trim() || root.previewIsNotice)
             return ""
         if (root.modelData.last_message_from_me)
             return qsTr("You")
@@ -385,7 +387,7 @@ ItemDelegate {
                 ReadReceipt {
                     objectName: "chatPreviewReceipt"
                     visible: !root.hasDraft && Boolean(root.modelData.last_message_from_me)
-                        && String(root.modelData.last_message_status || "") !== ""
+                        && String(root.modelData.last_message_status || "") !== "" && !root.previewIsNotice
                     Layout.alignment: Qt.AlignVCenter
                     status: root.modelData.last_message_status || ""
                 }

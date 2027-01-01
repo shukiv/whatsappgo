@@ -51,6 +51,8 @@ Item {
     signal readMoreToggled(string messageId)
     // One of a received question's answers was pressed.
     signal promptAnswered(string messageId, string choiceId)
+    // A tap on a timer notice, which opens the chat's timer as in the app.
+    signal timerNoticeTapped()
 
     // Clicking who said something opens the conversation with them. The name
     // above a group bubble is often the only place somebody outside the
@@ -88,7 +90,7 @@ Item {
 
     function triggerKeyboardAction(action) {
         if (!actionsEnabled || selectionActive || modelData.revoked
-                || !modelData.id || modelData.kind === "system")
+                || !modelData.id || root.noticeRow)
             return false
         if (action === "reply") {
             replyRequested(modelData.id, viewOnceKind ? mediaLabel : modelData.body || mediaLabel)
@@ -640,6 +642,48 @@ Item {
         if (reactionDetailsPopup) reactionDetailsPopup.close()
     }
 
+    // A change of the chat's disappearing timer is a notice in the chat's
+    // flow, as WhatsApp's apps show it, not a bubble. A deleted message
+    // ("system") is a bubble but, like a notice, offers nothing to do.
+    readonly property bool timerNotice: modelData.kind === "timer"
+    readonly property bool noticeRow: modelData.kind === "system" || timerNotice
+    // Who changed it, as the chat names them: "You", the saved name, the
+    // name they gave themselves, or their number.
+    readonly property string timerNoticeWho: {
+        if (!timerNotice)
+            return ""
+        if (modelData.from_me)
+            return qsTr("You")
+        const jid = String(modelData.sender_jid || "")
+        const user = jid.indexOf("@") > 0 ? jid.substring(0, jid.indexOf("@")) : jid
+        const number = jid.endsWith("@s.whatsapp.net") ? "+" + user : ""
+        if (!String(modelData.chat_jid || "").endsWith("@g.us") && chatTitle !== "")
+            return /^[0-9]{6,}$/.test(chatTitle) ? "+" + chatTitle : chatTitle
+        return String(modelData.sender_contact || "") || String(modelData.sender_name || "") || number || qsTr("Someone")
+    }
+    function timerDuration(seconds) {
+        if (seconds === 86400)
+            return qsTr("24 hours")
+        if (seconds === 604800)
+            return qsTr("7 days")
+        if (seconds === 7776000)
+            return qsTr("90 days")
+        if (seconds % 86400 === 0)
+            return qsTr("%n day(s)", "", seconds / 86400)
+        return qsTr("%n hour(s)", "", Math.max(1, Math.round(seconds / 3600)))
+    }
+    // Markup only for the bold "Change timer"; the name is escaped.
+    readonly property string timerNoticeWords: {
+        if (!timerNotice)
+            return ""
+        const who = Theme.escapeHtml(timerNoticeWho)
+        const seconds = Number(modelData.timer_seconds || 0)
+        if (seconds <= 0)
+            return qsTr("%1 turned off disappearing messages.").arg(who)
+        return qsTr("%1 turned on disappearing messages. New messages will disappear from this chat %2 after they're sent, except when kept.")
+            .arg(who).arg(timerDuration(seconds))
+    }
+
     // The first message of a calendar day carries the date above it, which is
     // where WhatsApp Web puts one day's end and the next one's start.
     readonly property bool startsDay: Boolean(modelData.starts_day)
@@ -661,7 +705,7 @@ Item {
     readonly property real runGap: touchFirst && !continuesRun ? 9 : 0
     // WhatsApp's app, in a group: the writer's picture beside the first
     // bubble of their run, and each of their bubbles moved in after it.
-    readonly property bool senderPictureShown: touchFirst && !modelData.from_me && modelData.kind !== "system"
+    readonly property bool senderPictureShown: touchFirst && !modelData.from_me && !noticeRow
         && String(modelData.chat_jid || "").endsWith("@g.us")
     property string fetchedSenderPicture: ""
     property string fetchedSenderPictureFor: ""
@@ -671,8 +715,9 @@ Item {
     readonly property real incomingIndent: senderPictureShown ? 48 : sideMargin
 
     width: ListView.view ? ListView.view.width : 640
-    implicitHeight: root.daySeparatorHeight + root.unreadSeparatorHeight + root.runGap
-        + bubble.implicitHeight + (reactionsFlow.visible ? 24 : touchFirst ? 2 : 4)
+    implicitHeight: root.daySeparatorHeight + root.unreadSeparatorHeight
+        + (timerNotice ? timerNoticeChip.height + 12
+           : root.runGap + bubble.implicitHeight + (reactionsFlow.visible ? 24 : touchFirst ? 2 : 4))
 
     Rectangle {
         id: daySeparator
@@ -746,6 +791,61 @@ Item {
         }
         Accessible.role: Accessible.Link
         Accessible.name: qsTr("Messages and calls are end-to-end encrypted. Learn more")
+    }
+
+    // A change of the timer, as in WhatsApp's app: a dashed clock before the
+    // words on the date chip's colour, the same grey bold "Change timer" at
+    // the end, and a tap opens the chat's timer.
+    Rectangle {
+        id: timerNoticeChip
+        objectName: "timerNotice"
+        visible: root.timerNotice
+        width: Math.min(root.width - 78, timerNoticeText.implicitWidth + 24)
+        height: visible ? timerNoticeText.height + 12 : 0
+        x: Math.round((root.width - width) / 2)
+        y: root.daySeparatorHeight + root.unreadSeparatorHeight + 6
+        radius: 8
+        color: Theme.daySeparator
+        // Where the centred first line starts, for the clock in front of it.
+        property real firstLineWidth: 0
+
+        Label {
+            id: timerNoticeText
+            objectName: "timerNoticeText"
+            x: 12
+            y: 6
+            width: Math.min(implicitWidth, timerNoticeChip.width - 24)
+            textFormat: Text.StyledText
+            // The no-break spaces keep room for the clock.
+            text: root.timerNotice ? "&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;" + root.timerNoticeWords
+                + " <b>" + qsTr("Change timer") + "</b>" : ""
+            color: Theme.textMuted
+            font.pixelSize: 13
+            wrapMode: Text.Wrap
+            horizontalAlignment: Text.AlignHCenter
+            onLineLaidOut: line => {
+                if (line.number === 0)
+                    timerNoticeChip.firstLineWidth = line.implicitWidth
+            }
+        }
+
+        TintedIcon {
+            objectName: "timerNoticeClock"
+            x: timerNoticeText.x + Math.max(0, (timerNoticeText.width - timerNoticeChip.firstLineWidth) / 2)
+            y: timerNoticeText.y + 1.5
+            width: 12
+            height: 12
+            source: Qt.resolvedUrl("icons/clock-dashed.svg")
+            tint: Theme.textMuted
+        }
+
+        TapHandler {
+            enabled: root.actionsEnabled && !root.selectionActive
+            onTapped: root.timerNoticeTapped()
+        }
+        Accessible.role: Accessible.Button
+        Accessible.name: root.timerNoticeWho + " " + (Number(root.modelData.timer_seconds || 0) > 0
+            ? qsTr("turned on disappearing messages") : qsTr("turned off disappearing messages")) + ". " + qsTr("Change timer")
     }
 
     Rectangle {
@@ -860,6 +960,7 @@ Item {
     Rectangle {
         id: bubble
         objectName: "messageBubble"
+        visible: !root.timerNotice
         transform: Translate { x: root.swipeOffset }
         implicitWidth: root.contentWidth + 2 * root.horizontalPadding
         width: implicitWidth
@@ -899,7 +1000,7 @@ Item {
             x: root.modelData.from_me ? bubble.width : -width
             property color fillColor: bubble.color
             property color edgeColor: bubble.border.width > 0 ? bubble.border.color : bubble.color
-            visible: root.modelData.kind !== "system" && !root.stickerKind && !root.continuesRun
+            visible: !root.noticeRow && !root.stickerKind && !root.continuesRun
 
             renderStrategy: Canvas.Immediate
             antialiasing: true
@@ -2124,7 +2225,7 @@ Item {
 
             Label {
                 id: unsupportedLabel
-                visible: !Boolean(root.modelData.body) && !root.mediaKind && !root.viewOnceKind && root.modelData.kind !== "system"
+                visible: !Boolean(root.modelData.body) && !root.mediaKind && !root.viewOnceKind && !root.noticeRow
                     && !root.modelData.revoked
                 text: root.modelData.kind === "scheduled"
                     ? qsTr("Scheduled message — your phone shows it at its time")
@@ -2147,7 +2248,7 @@ Item {
             focusPolicy: Qt.TabFocus
             opacity: bubbleHover.hovered || hovered || activeFocus || (root.contextMenu && root.contextMenu.opened) ? 1 : 0
 			visible: root.actionsEnabled && !root.selectionActive && !root.touchFirst
-			enabled: visible && root.modelData.kind !== "system"
+			enabled: visible && !root.noticeRow
             Accessible.name: qsTr("Message actions")
             Accessible.description: root.contextMenu && root.contextMenu.opened ? qsTr("Menu open") : qsTr("Menu closed")
             ToolTip.visible: hovered
@@ -2186,8 +2287,8 @@ Item {
         focusPolicy: Qt.TabFocus
         opacity: bubbleHover.hovered || hovered || activeFocus
             || (root.quickReactionPopup && root.quickReactionPopup.opened && !root.quickReactionPopup.pairedWithMenu) ? 1 : 0
-		visible: root.actionsEnabled && !root.selectionActive && !root.touchFirst
-		enabled: visible && root.modelData.kind !== "system" && !root.modelData.revoked
+		visible: root.actionsEnabled && !root.selectionActive && !root.touchFirst && !root.timerNotice
+		enabled: visible && !root.noticeRow && !root.modelData.revoked
         Accessible.name: qsTr("React to message")
         ToolTip.visible: hovered
         ToolTip.text: Accessible.name
@@ -2322,7 +2423,7 @@ Item {
         PointHandler { id: secondFinger; acceptedDevices: PointerDevice.TouchScreen | PointerDevice.Stylus }
         TapHandler {
             objectName: "messageLongPressHandler"
-			enabled: root.actionsEnabled && !root.selectionActive && root.modelData.kind !== "system"
+			enabled: root.actionsEnabled && !root.selectionActive && !root.noticeRow
             acceptedDevices: PointerDevice.TouchScreen | PointerDevice.Stylus
             onLongPressed: {
                 if (firstFinger.active && secondFinger.active)
@@ -2359,7 +2460,7 @@ Item {
             id: swipeToReply
             objectName: "messageSwipeToReply"
             enabled: root.touchFirst && root.actionsEnabled && !root.selectionActive
-                && root.modelData.kind !== "system" && !root.modelData.revoked
+                && !root.noticeRow && !root.modelData.revoked
             target: null
             acceptedDevices: PointerDevice.TouchScreen | PointerDevice.Stylus
             yAxis.enabled: false
@@ -2899,7 +3000,7 @@ Item {
                 // offers "for everyone" for one's own.
                 WhatsAppMenuItem {
                     objectName: "messageDeleteAction"
-                    visible: root.modelData.kind !== "system"
+                    visible: !root.noticeRow
                     height: visible ? 36 : 0
                     text: qsTr("Delete")
                     iconSource: Qt.resolvedUrl("icons/delete.svg")
@@ -2934,7 +3035,8 @@ Item {
         objectName: "messageSelectionOverlay"
         anchors.fill: parent
         z: 40
-        visible: root.selectionActive
+        // A notice is not a message to pick.
+        visible: root.selectionActive && !root.timerNotice
         color: root.selected ? (root.touchFirst ? Theme.touchSelection : Theme.selectedRow) : "transparent"
         opacity: root.selected && !root.touchFirst ? 0.55 : 1
 

@@ -261,7 +261,14 @@ func (c *Client) handleEvent(raw any) {
 			if evt.Ephemeral.IsEphemeral {
 				seconds = int64(evt.Ephemeral.DisappearingTimer)
 			}
-			c.adoptTimer(context.Background(), evt.JID, seconds, evt.Timestamp.Unix(), evt.Timestamp)
+			if c.adoptTimer(context.Background(), evt.JID, seconds, evt.Timestamp.Unix(), evt.Timestamp) {
+				notice := model.Message{ID: timerNoticeID(evt.Timestamp, seconds), ChatJID: evt.JID.String(), Timestamp: evt.Timestamp.UnixMilli()}
+				if evt.Sender != nil {
+					notice.SenderJID = evt.Sender.ToNonAD().String()
+					notice.FromMe = c.isOwnIdentity(*evt.Sender)
+				}
+				c.recordTimerNotice(context.Background(), notice, seconds)
+			}
 		}
 		if evt.Name != nil {
 			_ = c.store.UpdateChatTitle(context.Background(), evt.JID.String(), evt.Name.Name)
@@ -939,7 +946,12 @@ func (c *Client) handleMessage(evt *waEvents.Message) {
 		// group the group's own settings do, so a member's message is not taken.
 		if oneToOne(evt.Info.Chat) {
 			c.linkChatIdentity(context.Background(), evt.Info.Chat, messageAltAddress(evt))
-			c.adoptTimer(context.Background(), evt.Info.Chat, int64(protocol.GetEphemeralExpiration()), protocol.GetEphemeralSettingTimestamp(), evt.Info.Timestamp)
+			seconds := int64(protocol.GetEphemeralExpiration())
+			if c.adoptTimer(context.Background(), evt.Info.Chat, seconds, protocol.GetEphemeralSettingTimestamp(), evt.Info.Timestamp) {
+				notice := model.Message{ID: string(evt.Info.ID), ChatJID: evt.Info.Chat.String(), SenderJID: evt.Info.Sender.ToNonAD().String(),
+					SenderName: evt.Info.PushName, FromMe: evt.Info.IsFromMe, Timestamp: evt.Info.Timestamp.UnixMilli()}
+				c.recordTimerNotice(context.Background(), notice, seconds)
+			}
 		}
 		return
 	}

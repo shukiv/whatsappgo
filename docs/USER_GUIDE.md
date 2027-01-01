@@ -244,6 +244,8 @@ timer, not WhatsAppGo's local retention policy. This is intentional, not a bug.
 Messages WhatsAppGo sends in a chat with a timer carry it, as WhatsApp's apps
 do, so the other side's app removes them after that long. The timer shown is
 the latest one set from any device, whoever set it.
+Each change of the timer seen from then on leaves a note in the chat, saying
+who turned it on or off and for how long; tap the note to change the timer.
 Explicit deletion actions and message revocations remain separate; this policy
 does not change them or the 24-hour visibility of Status stories. See
 [Security and privacy](SECURITY.md) before relying on disappearing messages to

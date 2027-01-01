@@ -2,6 +2,7 @@ package whatsapp
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"go.mau.fi/whatsmeow/proto/waE2E"
@@ -9,6 +10,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/shukiv/whatsappgo/internal/gateway"
+	"github.com/shukiv/whatsappgo/internal/model"
 )
 
 // contextInfoName is the full name of WhatsApp's per-message context, the
@@ -109,4 +111,33 @@ func (c *Client) adoptTimer(ctx context.Context, chat types.JID, seconds, setAt 
 // the timer with a message. In a group only the group's settings do.
 func oneToOne(chat types.JID) bool {
 	return chat.Server == types.DefaultUserServer || chat.Server == types.HiddenUserServer
+}
+
+// recordTimerNotice keeps the notice a chat shows when its timer changes, as
+// WhatsApp's apps show one for every change, whoever made it. It is not
+// unread and notifies nobody.
+func (c *Client) recordTimerNotice(ctx context.Context, msg model.Message, seconds int64) {
+	if msg.ID == "" || msg.ChatJID == "" {
+		return
+	}
+	msg.Kind = "timer"
+	msg.Body = ""
+	msg.Mentions = nil
+	msg.TimerSeconds = seconds
+	msg.ChatJID = c.store.CanonicalChatJID(ctx, msg.ChatJID)
+	if msg.Status == "" {
+		msg.Status = "received"
+	}
+	if err := c.store.UpsertMessage(ctx, msg, "", false); err != nil {
+		c.emit(gateway.Event{Name: "daemon.error", Data: map[string]string{"message": "save timer notice: " + err.Error()}})
+		return
+	}
+	c.emit(gateway.Event{Name: "message.upsert", Data: msg})
+}
+
+// timerNoticeID names a notice that has no message of its own (the owner's
+// change made here, a group's change) by its moment and timer, so the same
+// change reported twice is one notice.
+func timerNoticeID(at time.Time, seconds int64) string {
+	return fmt.Sprintf("timer-%d-%d", at.UnixMilli(), seconds)
 }

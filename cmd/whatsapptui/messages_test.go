@@ -241,6 +241,30 @@ func TestMediaIsNamedRatherThanDrawn(t *testing.T) {
 	}
 }
 
+// A change of the conversation's timer is named, with how long messages now
+// last, and being the daemon's own note it is never acknowledged.
+func TestATimerChangeIsNamedAndNotAcknowledged(t *testing.T) {
+	fake := newFakeDaemon().answer("messages.list", aliceMessages())
+	current := driveFake(t, fake, aliceChat(), press("enter"))
+	fake.forget()
+	for _, change := range []model.Message{
+		{ID: "timer-1", ChatJID: alice, SenderJID: alice, Timestamp: noon + 60_000, Kind: "timer", TimerSeconds: 86400},
+		{ID: "timer-2", ChatJID: alice, SenderJID: alice, Timestamp: noon + 120_000, Kind: "timer", TimerSeconds: 7776000},
+		{ID: "timer-3", ChatJID: alice, SenderJID: alice, Timestamp: noon + 180_000, Kind: "timer"},
+	} {
+		current = pump(t, current, eventMsg(rpc.Event{Event: "message.upsert", Data: change}))
+	}
+	view := current.View()
+	for _, wanted := range []string{"[disappearing messages on · 24 hours]", "[disappearing messages on · 90 days]", "[disappearing messages off]"} {
+		if !strings.Contains(view, wanted) {
+			t.Fatalf("the conversation does not name %q:\n%s", wanted, view)
+		}
+	}
+	if sent := fake.calls("chat.read"); len(sent) != 0 {
+		t.Fatalf("a timer notice was acknowledged: %v", sent)
+	}
+}
+
 // Every one of these fields was written by somebody else, and a terminal obeys
 // some characters instead of printing them. Not one of them may carry an
 // escape sequence through to the terminal.
