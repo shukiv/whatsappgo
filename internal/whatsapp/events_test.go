@@ -2345,3 +2345,24 @@ func TestOpeningAChatAtTheOtherAddressFindsTheKeptOne(t *testing.T) {
 		t.Fatalf("chat.updated for %v", updates)
 	}
 }
+
+// A group message names its writer, not the device they wrote on: one
+// person on two devices is one writer, and Reply privately opens their chat
+// at this address. A send to a device's address goes to the person.
+func TestAWriterIsNamedWithoutTheirDevice(t *testing.T) {
+	group := types.NewJID("120363000000000001", types.GroupServer)
+	onComputer := types.JID{User: "100000000000099", Device: 3, Server: types.HiddenUserServer}
+	m := messageFromEvent(&waEvents.Message{
+		Info:    types.MessageInfo{MessageSource: types.MessageSource{Chat: group, Sender: onComputer, IsGroup: true}, ID: "g1", Timestamp: time.Now()},
+		Message: &waE2E.Message{Conversation: proto.String("hi")},
+	})
+	if m.SenderJID != "100000000000099@lid" {
+		t.Fatalf("writer stored as %q", m.SenderJID)
+	}
+	if got := chatAddress(onComputer).String(); got != "100000000000099@lid" {
+		t.Fatalf("a device's address sends to %q", got)
+	}
+	if got := chatAddress(group).String(); got != group.String() {
+		t.Fatalf("a group's address became %q", got)
+	}
+}

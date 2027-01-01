@@ -1835,7 +1835,9 @@ func messageIsEdit(evt *waEvents.Message) bool {
 
 func messageFromEvent(evt *waEvents.Message) model.Message {
 	isEdit := messageIsEdit(evt)
-	m := model.Message{ID: string(evt.Info.ID), ChatJID: evt.Info.Chat.String(), SenderJID: evt.Info.Sender.String(), SenderName: evt.Info.PushName, Timestamp: evt.Info.Timestamp.UnixMilli(), FromMe: evt.Info.IsFromMe, Status: "received", Edited: isEdit}
+	// The writer, not the device they wrote on: one person on their phone and
+	// on a computer is one writer, and their chat is at this address.
+	m := model.Message{ID: string(evt.Info.ID), ChatJID: evt.Info.Chat.String(), SenderJID: evt.Info.Sender.ToNonAD().String(), SenderName: evt.Info.PushName, Timestamp: evt.Info.Timestamp.UnixMilli(), FromMe: evt.Info.IsFromMe, Status: "received", Edited: isEdit}
 	if m.FromMe {
 		m.Status = "sent"
 	}

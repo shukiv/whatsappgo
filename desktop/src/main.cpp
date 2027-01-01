@@ -10789,7 +10789,8 @@ QtObject {
             const qint64 at = QDateTime::currentMSecsSinceEpoch();
             for (const auto &message : {
                      QJsonObject{{QStringLiteral("id"), QStringLiteral("group-plan")}, {QStringLiteral("chat_jid"), group},
-                                 {QStringLiteral("sender_jid"), writer}, {QStringLiteral("sender_name"), QStringLiteral("Zoe Adams")},
+                                 // Stored before the daemon dropped the device part.
+                                 {QStringLiteral("sender_jid"), QStringLiteral("100000000000001:3@lid")}, {QStringLiteral("sender_name"), QStringLiteral("Zoe Adams")},
                                  {QStringLiteral("kind"), QStringLiteral("text")}, {QStringLiteral("body"), QStringLiteral("Group plan")},
                                  {QStringLiteral("timestamp"), at}, {QStringLiteral("status"), QStringLiteral("received")}},
                      QJsonObject{{QStringLiteral("id"), QStringLiteral("own-plan")}, {QStringLiteral("chat_jid"), group},
@@ -11218,6 +11219,24 @@ QtObject {
             // With no photo the rail, like Settings, shows the default picture.
             auto *railPhoto = shownItem("navigationProfilePhoto");
             const bool railDefault = railPhoto && railPhoto->isVisible() && railPhoto->property("personIcon").toBool();
+            // Beside Settings, Web's start page: a 352 px card, and round
+            // buttons for what can be started; New chat opens the chat list's.
+            auto *startPage = shownItem("settingsStartPage");
+            auto *startCard = startPage ? walk(startPage, QStringLiteral("startCard")) : nullptr;
+            auto *startNewChat = startPage ? walk(startPage, QStringLiteral("startAction_newChat")) : nullptr;
+            const QString start = QStringLiteral("%1 %2 %3 %4")
+                .arg(startCard ? qRound(startCard->width()) : 0)
+                .arg(startCard ? startCard->property("color").value<QColor>().name() : QStringLiteral("-"))
+                .arg(startNewChat ? 1 : 0)
+                .arg(startPage && walk(startPage, QStringLiteral("startAction_newGroup")) ? 1 : 0);
+            if (startNewChat)
+                QMetaObject::invokeMethod(startNewChat, "clicked");
+            QCoreApplication::processEvents();
+            const bool startOpenedNewChat = mainRoot->property("newChatOpen").toBool()
+                && mainRoot->property("activeSection").toString() == QStringLiteral("chats");
+            mainRoot->setProperty("newChatOpen", false);
+            require(start == QStringLiteral("352 #ffffff 1 1") && startOpenedNewChat,
+                    QStringLiteral("beside Settings the start page reads \"%1\", New chat opened it %2").arg(start).arg(startOpenedNewChat));
             QMetaObject::invokeMethod(mainRoot, "showSection", Q_ARG(QVariant, QStringLiteral("chats")));
             QCoreApplication::processEvents();
             require(page == QStringLiteral("Dana Test|back 0|Search|picture 120 default filled 53|account:key,privacy:lock,shortcuts:keyboard,help:circle-help")
@@ -11312,13 +11331,18 @@ QtObject {
             // The list is longer than the dialog: its bar shows at rest.
             auto *shortcutBar = dialogItem ? walk(dialogItem, QStringLiteral("shortcutHelpScrollBar")) : nullptr;
             auto *shortcutThumb = shortcutBar ? qvariant_cast<QQuickItem *>(shortcutBar->property("contentItem")) : nullptr;
+            // Beside the keys, with room to spare, not over the right
+            // column's last ones: styles differ in the padding they give it.
+            auto *shortcutGrid = dialogItem ? walk(dialogItem, QStringLiteral("shortcutHelpGrid")) : nullptr;
+            const bool besideKeys = shortcutBar && shortcutGrid
+                && shortcutGrid->mapToScene(QPointF(shortcutGrid->width(), 0)).x() + 6 <= shortcutBar->mapToScene(QPointF(0, 0)).x();
             require(shortcutBar && shortcutThumb && shortcutBar->property("size").toReal() < 1.0
-                        && shortcutThumb->isVisible() && shortcutThumb->opacity() > 0.3,
-                    QStringLiteral("the shortcut list's bar: %1 size %2, thumb %3 opacity %4")
+                        && shortcutThumb->isVisible() && shortcutThumb->opacity() > 0.3 && besideKeys,
+                    QStringLiteral("the shortcut list's bar: %1 size %2, thumb %3 opacity %4, beside the keys %5")
                         .arg(shortcutBar ? QStringLiteral("found") : QStringLiteral("none"))
                         .arg(shortcutBar ? shortcutBar->property("size").toReal() : -1)
                         .arg(shortcutThumb && shortcutThumb->isVisible() ? QStringLiteral("shown") : QStringLiteral("hidden"))
-                        .arg(shortcutThumb ? shortcutThumb->opacity() : -1));
+                        .arg(shortcutThumb ? shortcutThumb->opacity() : -1).arg(besideKeys));
             auto *okLabel = ok ? qvariant_cast<QObject *>(ok->property("contentItem")) : nullptr;
             const QString okText = okLabel ? okLabel->property("text").toString() : QStringLiteral("no OK");
             const QString look = QStringLiteral("%1 %2|%3|%4|%5")

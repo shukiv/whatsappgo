@@ -428,11 +428,23 @@ func (c *Client) Logout(ctx context.Context) error {
 	return nil
 }
 
+// chatAddress is where a chat is: a person's is at their address, not one of
+// their devices', which whatsmeow refuses to send to. Messages stored before
+// the writer's address lost its device part still name one.
+func chatAddress(chat types.JID) types.JID {
+	if chat.Device != 0 && (chat.Server == types.DefaultUserServer || chat.Server == types.HiddenUserServer) {
+		return chat.ToNonAD()
+	}
+	return chat
+}
+
 func (c *Client) SendText(ctx context.Context, req gateway.TextRequest) (model.Message, error) {
 	chat, err := types.ParseJID(req.ChatJID)
 	if err != nil {
 		return model.Message{}, err
 	}
+	chat = chatAddress(chat)
+	req.ChatJID = chat.String()
 	req.Mentions, err = model.NormalizeMentions(req.ChatJID, req.Text, req.Mentions)
 	if err != nil {
 		return model.Message{}, err

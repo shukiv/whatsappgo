@@ -227,6 +227,7 @@ qt_add_qml_module(whatsappgo
         qml/TintedIcon.qml
         qml/ThemedToolButton.qml
         qml/OverlayScrollBar.qml
+        qml/StartPage.qml
         qml/ReadReceipt.qml
         qml/EmojiPicker.qml
         qml/ExpressionPanel.qml
