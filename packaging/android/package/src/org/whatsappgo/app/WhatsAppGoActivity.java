@@ -82,8 +82,10 @@ public class WhatsAppGoActivity extends QtActivity
         intro = new FrameLayout(this);
         intro.setBackgroundColor(background);
         intro.setContentDescription("WhatsAppGo");
-        // A tap ends it at once.
-        intro.setOnClickListener(tapped -> endIntro());
+        // It ends when the window has drawn. A tap cannot make that sooner,
+        // and ending it early only showed an empty window; it is taken here
+        // so it does not reach the window below.
+        intro.setClickable(true);
         final VideoView player = new VideoView(this);
         introVideo = player;
         player.setVideoURI(Uri.parse("android.resource://" + getPackageName() + "/" + video));

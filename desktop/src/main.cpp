@@ -1598,6 +1598,15 @@ int main(int argc, char *argv[])
             }
         }
     } parkedRowSweeper{&app};
+#ifdef Q_OS_ANDROID
+    // Start-up timing on a phone, where the window took seconds to load. The
+    // first text laid out reads every system font; asking for them here says
+    // what that costs apart from building the window. They name no account.
+    QElapsedTimer startupClock;
+    startupClock.start();
+    const auto fontFamilies = QFontDatabase::families().size();
+    qInfo("whatsappgo: fonts ready, %lld families in %lld ms", qint64(fontFamilies), startupClock.restart());
+#endif
     QQmlApplicationEngine engine;
     engine.addImageProvider(QStringLiteral("lucide"), new LucideProvider);
     engine.rootContext()->setContextProperty(QStringLiteral("backend"), &backend);
@@ -1611,7 +1620,7 @@ int main(int argc, char *argv[])
     if (applicationWindow != nullptr)
         installResizeRepaintGuard(applicationWindow);
 #ifdef Q_OS_ANDROID
-    qInfo("whatsappgo: window loaded %d", applicationWindow != nullptr);
+    qInfo("whatsappgo: window loaded %d in %lld ms", applicationWindow != nullptr, startupClock.elapsed());
     if (applicationWindow != nullptr) {
         applicationWindow->installEventFilter(new AndroidCloseToBackground(applicationWindow));
         followThemeWithSystemBars(applicationWindow);
