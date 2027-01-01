@@ -11195,12 +11195,12 @@ QtObject {
                                                             row->property("showChevron").toBool() ? QStringLiteral(">") : QString())
                              : QLatin1String(key) + QStringLiteral(":-"));
             }
-            // Web's default picture: a filled head and shoulders across the circle.
+            // Web's default picture: a filled head and shoulders, across the
+            // rail's circle and small in the middle of Settings' big one.
             const auto filledPerson = [&](QQuickItem *avatar) {
                 auto *person = avatar ? walk(avatar, QStringLiteral("avatarPerson")) : nullptr;
-                return person && qAbs(person->width() - avatar->width()) <= 1.0
-                        && person->property("source").toUrl().path().endsWith(QStringLiteral("/person-default.svg"))
-                    ? QStringLiteral(" filled") : QString();
+                return person && person->property("source").toUrl().path().endsWith(QStringLiteral("/person-default.svg"))
+                    ? QStringLiteral(" filled %1").arg(qRound(person->width())) : QString();
             };
             const QString page = QStringLiteral("%1|back %2|%3|picture %4|%5")
                 .arg(title ? title->property("text").toString() : QStringLiteral("?"))
@@ -11214,8 +11214,8 @@ QtObject {
             const bool railDefault = railPhoto && railPhoto->isVisible() && railPhoto->property("personIcon").toBool();
             QMetaObject::invokeMethod(mainRoot, "showSection", Q_ARG(QVariant, QStringLiteral("chats")));
             QCoreApplication::processEvents();
-            require(page == QStringLiteral("Dana Test|back 0|Search|picture 120 default filled|account:key,privacy:lock,shortcuts:keyboard,help:circle-help")
-                        && railDefault && !filledPerson(railPhoto).isEmpty(),
+            require(page == QStringLiteral("Dana Test|back 0|Search|picture 120 default filled 53|account:key,privacy:lock,shortcuts:keyboard,help:circle-help")
+                        && railDefault && filledPerson(railPhoto) == QStringLiteral(" filled %1").arg(qRound(railPhoto->width())),
                     QStringLiteral("Settings' top page reads \"%1\", the rail's default picture shown %2").arg(page).arg(railDefault));
         }
 
