@@ -6534,7 +6534,9 @@ ApplicationWindow {
                     spellChecking: settingsPane.spellChecking && editDialog.opened
                     spellLanguage: settingsPane.spellLanguage
                 }
-                ComposerEditMenu { id: editMessageMenu; editor: editField; formatter: editedText }
+                // Built on first use: a menu per text box added hundreds of objects to the start.
+                Loader { id: editMessageMenu; active: false; function showAt(position, x, y) { active = true; item.showAt(position, x, y) }
+                    sourceComponent: ComposerEditMenu { editor: editField; formatter: editedText } }
                 MouseArea {
                     anchors.fill: parent
                     acceptedButtons: Qt.RightButton
@@ -6862,7 +6864,9 @@ ApplicationWindow {
                             spellChecking: settingsPane.spellChecking && dropSendDialog.opened
                             spellLanguage: settingsPane.spellLanguage
                         }
-                        ComposerEditMenu { id: dropCaptionMenu; editor: dropCaption; formatter: dropCaptionFormatter }
+                        // Built on first use: a menu per text box added hundreds of objects to the start.
+                        Loader { id: dropCaptionMenu; active: false; function showAt(position, x, y) { active = true; item.showAt(position, x, y) }
+                            sourceComponent: ComposerEditMenu { editor: dropCaption; formatter: dropCaptionFormatter } }
                         MouseArea {
                             anchors.fill: parent
                             acceptedButtons: Qt.RightButton

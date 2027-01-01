@@ -72,22 +72,30 @@ ItemDelegate {
             elide: Text.ElideRight
         }
 
-        Label {
+        // The parts few rows have are built only in the rows that have them:
+        // every menu is made when the window starts, and a row carrying all
+        // of them cost about 70 objects.
+        Loader {
             Layout.alignment: Qt.AlignVCenter
-            visible: root.trailingText.length > 0
+            active: root.trailingText.length > 0
+            visible: active
+            sourceComponent: Label {
             text: root.trailingText
             color: Theme.primary
             font.pixelSize: 12
             font.weight: Font.DemiBold
             verticalAlignment: Text.AlignVCenter
+            }
         }
 
-        ThemedToolButton {
-            objectName: root.actionObjectName
-            visible: root.actionIconSource.toString().length > 0
+        Loader {
+            active: root.actionIconSource.toString().length > 0
+            visible: active
             Layout.alignment: Qt.AlignVCenter
             Layout.preferredWidth: 32
             Layout.preferredHeight: 32
+            sourceComponent: ThemedToolButton {
+            objectName: root.actionObjectName
             iconSource: root.actionIconSource
             iconSize: 15
             Accessible.name: root.actionAccessibleName
@@ -101,14 +109,17 @@ ItemDelegate {
                 border.width: parent.activeFocus ? 2 : 0
             }
             onClicked: root.actionTriggered()
+            }
         }
 
-        ThemedToolButton {
-            objectName: root.secondaryActionObjectName
-            visible: root.secondaryActionIconSource.toString().length > 0
+        Loader {
+            active: root.secondaryActionIconSource.toString().length > 0
+            visible: active
             Layout.alignment: Qt.AlignVCenter
             Layout.preferredWidth: 32
             Layout.preferredHeight: 32
+            sourceComponent: ThemedToolButton {
+            objectName: root.secondaryActionObjectName
             iconSource: root.secondaryActionIconSource
             iconSize: 15
             iconTint: root.secondaryActionDestructive ? Theme.danger : Theme.icon
@@ -123,27 +134,34 @@ ItemDelegate {
                 border.width: parent.activeFocus ? 2 : 0
             }
             onClicked: root.secondaryActionTriggered()
+            }
         }
 
-        TintedIcon {
-            objectName: root.objectName.length > 0 ? root.objectName + "_submenuArrow" : ""
-            visible: root.submenu
+        Loader {
+            active: root.submenu
+            visible: active
             Layout.alignment: Qt.AlignVCenter
             Layout.preferredWidth: 18
             Layout.preferredHeight: 18
+            sourceComponent: TintedIcon {
+            objectName: root.objectName.length > 0 ? root.objectName + "_submenuArrow" : ""
             source: Qt.resolvedUrl("icons/chevron-right.svg")
             tint: Theme.text
+            }
         }
 
-        Label {
+        Loader {
             Layout.alignment: Qt.AlignVCenter
-            visible: root.checkable && root.checked
+            active: root.checkable && root.checked
+            visible: active
+            sourceComponent: Label {
             text: "✓"
             color: Theme.primary
             font.pixelSize: 16
             font.weight: Font.DemiBold
             verticalAlignment: Text.AlignVCenter
             Accessible.ignored: true
+            }
         }
     }
 }

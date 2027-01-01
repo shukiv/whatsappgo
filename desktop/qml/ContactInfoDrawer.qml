@@ -42,7 +42,11 @@ Rectangle {
     onSharedChatJidChanged: endSharedSelection()
     onProfileChanged: endSharedSelection()
     onActiveCategoryChanged: endSharedSelection()
+    // The page is built the first time the drawer opens, not with the window:
+    // it is about 2,000 objects the start would otherwise wait for.
+    property bool pageWanted: opened
     onOpenedChanged: {
+        if (opened) pageWanted = true
         if (!opened) endSharedSelection()
         else root.requestFullAvatar()
     }
@@ -269,6 +273,7 @@ Rectangle {
         Loader {
             Layout.fillWidth: true
             Layout.fillHeight: true
+            active: root.pageWanted || root.sharedView
             sourceComponent: root.sharedView ? sharedPage : infoPage
         }
     }

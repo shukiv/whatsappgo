@@ -1598,6 +1598,15 @@ int main(int argc, char *argv[])
             }
         }
     } parkedRowSweeper{&app};
+#ifdef Q_OS_ANDROID
+    // Start-up timing on a phone, where the window took seconds to load. The
+    // first text laid out reads every system font; asking for them here says
+    // what that costs apart from building the window. They name no account.
+    QElapsedTimer startupClock;
+    startupClock.start();
+    const auto fontFamilies = QFontDatabase::families().size();
+    qInfo("whatsappgo: fonts ready, %lld families in %lld ms", qint64(fontFamilies), startupClock.restart());
+#endif
     QQmlApplicationEngine engine;
     engine.addImageProvider(QStringLiteral("lucide"), new LucideProvider);
     engine.rootContext()->setContextProperty(QStringLiteral("backend"), &backend);
@@ -1611,7 +1620,7 @@ int main(int argc, char *argv[])
     if (applicationWindow != nullptr)
         installResizeRepaintGuard(applicationWindow);
 #ifdef Q_OS_ANDROID
-    qInfo("whatsappgo: window loaded %d", applicationWindow != nullptr);
+    qInfo("whatsappgo: window loaded %d in %lld ms", applicationWindow != nullptr, startupClock.elapsed());
     if (applicationWindow != nullptr) {
         applicationWindow->installEventFilter(new AndroidCloseToBackground(applicationWindow));
         followThemeWithSystemBars(applicationWindow);
@@ -8941,6 +8950,8 @@ QtObject {
         if (pane == nullptr)
             return WHATSAPPGO_TEST_FAILURE();
         root->setProperty("activeSection", QStringLiteral("profile"));
+        // Settings builds its pages when first shown, and this window is never shown.
+        pane->setProperty("pagesWanted", true);
         pane->setProperty("openSection", QStringLiteral("privacy"));
         QCoreApplication::processEvents();
         // Repeater delegates belong to the visual tree, not the pane's QObject tree.
@@ -9413,9 +9424,13 @@ QtObject {
             return WHATSAPPGO_TEST_FAILURE();
         auto *root = engine.rootObjects().constFirst();
         // Reporting a problem lives in Settings > Help, as on WhatsApp Web;
-        // the header no longer carries a button for it.
-        auto *button = root->findChild<QObject *>(QStringLiteral("settingsRow_reportProblem"));
+        // the header no longer carries a button for it. Settings builds its
+        // pages when first shown, and this window is never shown.
         auto *settings = root->findChild<QObject *>(QStringLiteral("settingsPane"));
+        if (settings)
+            settings->setProperty("pagesWanted", true);
+        QCoreApplication::processEvents();
+        auto *button = root->findChild<QObject *>(QStringLiteral("settingsRow_reportProblem"));
         if (!button || !settings || root->findChild<QObject *>(QStringLiteral("bugReportButton")))
             return WHATSAPPGO_TEST_FAILURE();
         const auto expectedUrl = QStringLiteral("https://github.com/shukiv/whatsappgo/issues");
@@ -12239,6 +12254,13 @@ QtObject {
             return WHATSAPPGO_TEST_FAILURE();
         // The row menu's entries live in a delegate, so they only exist once
         // the list has chats; the smoke run has none and cannot assert them.
+        // Settings and contact information build their pages when first shown;
+        // every destination is asked for here, so have them built.
+        if (auto *settings = root->findChild<QObject *>(QStringLiteral("settingsPane")))
+            settings->setProperty("pagesWanted", true);
+        if (auto *contactInfo = root->findChild<QObject *>(QStringLiteral("contactInfoDrawer")))
+            contactInfo->setProperty("pageWanted", true);
+        QCoreApplication::processEvents();
         for (const auto &name : appMenuItems) {
             if (root->findChild<QObject *>(name) == nullptr) {
                 qInfo().noquote() << QStringLiteral("FAIL: no %1").arg(name);
