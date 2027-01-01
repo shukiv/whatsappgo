@@ -421,7 +421,8 @@ if(ANDROID)
     endif()
     add_library(whatsappd SHARED IMPORTED)
     set_target_properties(whatsappd PROPERTIES IMPORTED_LOCATION "${WHATSAPPGO_ANDROID_DAEMON}")
-    target_link_libraries(whatsappgo PRIVATE whatsappd)
+    # log: main() writes start-up checkpoints before Qt's own logging is up.
+    target_link_libraries(whatsappgo PRIVATE whatsappd log)
     # A phone refuses an update whose version code is not higher than the
     # installed one, so it follows the release number.
     math(EXPR WHATSAPPGO_VERSION_CODE

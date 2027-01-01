@@ -83,6 +83,7 @@
 #include <QInputMethod>
 #include <QJniObject>
 #include <sys/system_properties.h>
+#include <android/log.h>
 #include <QtCore/qcoreapplication_platform.h>
 #endif
 
@@ -485,6 +486,10 @@ static int runTerminalClient(int argc, char *argv[])
 int main(int argc, char *argv[])
 {
 #ifdef Q_OS_ANDROID
+    // Start-up checkpoints for the emulator smoke test, which now and then
+    // sees nothing after "qt started". Written straight to logcat, as Qt's
+    // own logging may not be up yet.
+    __android_log_write(ANDROID_LOG_INFO, "whatsappgo", "main entered");
     // Qt passes the "applicationArguments" extra of the intent that started
     // the app as arguments, and any other app can start it with one. None of
     // the options below is for a phone, and some remove an account or run a
@@ -552,6 +557,9 @@ int main(int argc, char *argv[])
 #endif
 
     QApplication app(argc, argv);
+#ifdef Q_OS_ANDROID
+    __android_log_write(ANDROID_LOG_INFO, "whatsappgo", "application made");
+#endif
     QApplication::setOrganizationName(QStringLiteral("WhatsAppGo"));
     QApplication::setOrganizationDomain(QStringLiteral("whatsappgo.org"));
     QApplication::setApplicationName(QStringLiteral("WhatsAppGo"));

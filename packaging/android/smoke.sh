@@ -43,9 +43,9 @@ done
 # Where every thread of the app stands when the daemon never came up: twice
 # the window stayed blank with nothing logged after "qt started". A
 # google_apis emulator lets adb run as root, which debuggerd needs.
+# How far start-up got: the window's and the daemon's checkpoints.
+adb logcat -d | grep -E 'main entered|application made|whatsappgo: |start requested|qt started' | head -20 || true
 if [ "${listening}" -ne 1 ]; then
-    # How far start-up got: the window's and the daemon's checkpoints.
-    adb logcat -d | grep -E 'whatsappgo: |whatsappd.*start requested|qt started' || true
     hung=$(adb shell pidof "${package}" || true)
     if [ -n "${hung}" ]; then
         adb root >/dev/null 2>&1 || true

@@ -169,6 +169,8 @@ var (
 	logOnce   sync.Once
 )
 
+var enteredOnce sync.Once
+
 // WhatsAppGoStartDaemon starts the daemon for profile unless it already runs.
 // The directories are the app's own: Go in a library does not see the
 // environment the app sets, so the window passes them here, and the daemon
@@ -177,8 +179,9 @@ var (
 //
 //export WhatsAppGoStartDaemon
 func WhatsAppGoStartDaemon(profile, dataHome, cacheHome, runtimeDir *C.char) C.int {
-	// Reached only once Go's runtime is up: the smoke test's checkpoint.
-	C.whatsappgo_log_entered()
+	// Reached only once Go's runtime is up: the smoke test's checkpoint, the
+	// first time only, as the window calls this on every failed dial.
+	enteredOnce.Do(func() { C.whatsappgo_log_entered() })
 	name := C.GoString(profile)
 	dirs := [][2]string{
 		{"XDG_DATA_HOME", C.GoString(dataHome)},
