@@ -607,6 +607,14 @@ ApplicationWindow {
                 wrapMode: Text.Wrap
             }
         }
+        // One line of a tip's words, for the padding that makes a one-line
+        // tip 24 px high, as Web's is, whatever the font's own line height.
+        Text {
+            id: toolTipLine
+            visible: false
+            font.pixelSize: 13
+            text: "X"
+        }
         // A phone has no pointer to move away, so a tip shown by a touch
         // would stay; Android's own tips go after a moment.
         Timer {
@@ -633,8 +641,8 @@ ApplicationWindow {
             tip.contentItem = words
             tip.leftPadding = 8
             tip.rightPadding = 8
-            tip.topPadding = 6
-            tip.bottomPadding = 5
+            tip.topPadding = Qt.binding(() => Math.max(1, Math.floor((24 - toolTipLine.implicitHeight) / 2)))
+            tip.bottomPadding = Qt.binding(() => Math.max(1, 24 - toolTipLine.implicitHeight - tip.topPadding))
             tip.margins = 8
             tip.x = Qt.binding(() => tip.parent ? (tip.parent.width - tip.width) / 2 : 0)
             tip.y = Qt.binding(() => -tip.height - 3)
@@ -3288,7 +3296,11 @@ ApplicationWindow {
                         // just like long conversations whose tail is visible.
                         // ListView's contentHeight excludes its margins.
                         topMargin: count > 0 ? Math.max(10, height - contentHeight - bottomMargin) : 10
-                        bottomMargin: 10
+                        // Web leaves 20 px between the newest bubble and the
+                        // composer, as much as a tip on the composer's
+                        // buttons reaches above it; a row ends 2 px below its
+                        // bubble.
+                        bottomMargin: window.narrow ? 10 : 18
                         boundsBehavior: Flickable.StopAtBounds
                         ScrollBar.vertical: OverlayScrollBar {
                             objectName: "messageScrollBar"

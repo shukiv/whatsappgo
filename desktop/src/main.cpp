@@ -10463,6 +10463,27 @@ QtObject {
             mainRoot->setProperty("touchFirst", true);
             backend.openChat(QStringLiteral("15550000001@s.whatsapp.net"), QStringLiteral("Alice"));
             settle(600);
+            // A wide window leaves Web's 20 px between the newest bubble and
+            // the composer, so a tip on the composer's buttons does not cover it.
+            qreal composerGap = -1;
+            QString gapRow;
+            if (auto *pill = item("composerPill")) {
+                QMetaObject::invokeMethod(messageList, "forceLayout");
+                settle(200);
+                // The list runs bottom to top: the newest message is row 0.
+                QQuickItem *last = nullptr;
+                QMetaObject::invokeMethod(messageList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, last), Q_ARG(int, 0));
+                auto *bubble = last ? last->findChild<QQuickItem *>(QStringLiteral("messageBubble")) : nullptr;
+                if (bubble)
+                    composerGap = pill->mapToScene(QPointF(0, 0)).y() - bubble->mapToScene(QPointF(0, bubble->height())).y();
+                gapRow = last ? last->property("modelData").toMap().value(QStringLiteral("id")).toString() : QStringLiteral("none");
+                gapRow += QStringLiteral(" of %1, bubble %2 high, list bottom %3, pill top %4")
+                              .arg(messageList->property("count").toInt()).arg(bubble ? bubble->height() : -1)
+                              .arg(messageList->mapToScene(QPointF(0, messageList->height())).y())
+                              .arg(pill->mapToScene(QPointF(0, 0)).y());
+            }
+            require(!mainRoot->property("narrow").toBool() && qAbs(composerGap - 20) <= 1,
+                    QStringLiteral("the newest bubble ends %1 px above the composer (%2)").arg(composerGap).arg(gapRow));
             std::function<QQuickItem *(QQuickItem *, const QString &)> pageItem = [&pageItem](QQuickItem *from, const QString &name) -> QQuickItem * {
                 if (!from)
                     return nullptr;
@@ -10816,16 +10837,16 @@ QtObject {
             const qreal tipWidth = tip ? tip->property("width").toReal() : 0;
             const qreal tipHeight = tip ? tip->property("height").toReal() : 0;
             const QString look = !tip || show.hasError() ? QStringLiteral("no tip ") + show.error().toString()
-                : QStringLiteral("%1 r%2 %3 %4px pad %5/%6/%7/%8 above %9 centred %10 open %11")
+                : QStringLiteral("%1 r%2 %3 %4px pad %5/%6 above %7 centred %8 open %9 h%10")
                       .arg(box ? box->property("color").value<QColor>().name() : QStringLiteral("?"))
                       .arg(box ? box->property("radius").toReal() : -1)
                       .arg(words ? words->property("color").value<QColor>().name() : QStringLiteral("?"))
                       .arg(words ? words->property("font").value<QFont>().pixelSize() : -1)
                       .arg(tip->property("leftPadding").toReal()).arg(tip->property("rightPadding").toReal())
-                      .arg(tip->property("topPadding").toReal()).arg(tip->property("bottomPadding").toReal())
                       .arg(qRound(-tipY - tipHeight))
                       .arg(qAbs(tipX + tipWidth / 2 - menuButton->width() / 2) < 1 || tipX + tipWidth > menuButton->width())
-                      .arg(tip->property("opened").toBool());
+                      .arg(tip->property("opened").toBool())
+                      .arg(qRound(tipHeight));
             // The words are drawn inside the box: white pixels where they
             // stand, on the box's dark colour.
             int whiteInBox = -1;
@@ -10843,7 +10864,7 @@ QtObject {
             QQmlExpression hide(qmlContext(menuButton), menuButton, QStringLiteral("ToolTip.hide()"));
             hide.evaluate();
             QCoreApplication::processEvents();
-            require(look == QStringLiteral("#242626 r4 #ffffff 13px pad 8/8/6/5 above 3 centred 1 open 1")
+            require(look == QStringLiteral("#242626 r4 #ffffff 13px pad 8/8 above 3 centred 1 open 1 h24")
                         && words && box && words->parentItem() == box->parentItem() && whiteInBox > 20,
                     QStringLiteral("a tip looks \"%1\", its words in the box %2, white pixels in the box %3")
                         .arg(look).arg(words && box && words->parentItem() == box->parentItem()).arg(whiteInBox));
