@@ -40,6 +40,18 @@ for _ in $(seq 90); do
     fi
     sleep 1
 done
+# Where every thread of the app stands when the daemon never came up: twice
+# the window stayed blank with nothing logged after "qt started". A
+# google_apis emulator lets adb run as root, which debuggerd needs.
+if [ "${listening}" -ne 1 ]; then
+    hung=$(adb shell pidof "${package}" || true)
+    if [ -n "${hung}" ]; then
+        adb root >/dev/null 2>&1 || true
+        adb wait-for-device
+        adb shell debuggerd -b "${hung}" > "${out}/stacks.txt" 2>&1 || true
+        adb shell debuggerd -j "${hung}" > "${out}/stacks-java.txt" 2>&1 || true
+    fi
+fi
 # Long enough for the window to dial the daemon and ask for a pairing code.
 # An emulator runs the arm64 app through translation, which is slow, so the
 # screen is kept twice.
