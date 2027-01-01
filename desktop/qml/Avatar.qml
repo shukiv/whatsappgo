@@ -58,12 +58,15 @@ Item {
         font.pixelSize: Math.round(root.diameter * 20 / 48)
         font.weight: Font.Medium
     }
+    // A person with no picture is Web's filled head and shoulders across the
+    // whole circle; a group, the outline of people.
     TintedIcon {
+        objectName: "avatarPerson"
         anchors.centerIn: parent
         visible: root.personIcon && avatarSource.status !== Image.Ready
-        width: Math.round(root.diameter * 0.51)
+        width: root.groupIcon ? Math.round(root.diameter * 0.51) : root.diameter
         height: width
-        source: Qt.resolvedUrl(root.groupIcon ? "icons/users.svg" : "icons/user.svg")
+        source: Qt.resolvedUrl(root.groupIcon ? "icons/users.svg" : "icons/person-default.svg")
         tint: root.foreground
         Accessible.ignored: true
     }

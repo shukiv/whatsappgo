@@ -73,6 +73,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <functional>
+#include <tuple>
 #include <vector>
 
 #ifdef Q_OS_UNIX
@@ -10920,20 +10921,61 @@ QtObject {
                                                             row->property("showChevron").toBool() ? QStringLiteral(">") : QString())
                              : QLatin1String(key) + QStringLiteral(":-"));
             }
+            // Web's default picture: a filled head and shoulders across the circle.
+            const auto filledPerson = [&](QQuickItem *avatar) {
+                auto *person = avatar ? walk(avatar, QStringLiteral("avatarPerson")) : nullptr;
+                return person && qAbs(person->width() - avatar->width()) <= 1.0
+                        && person->property("source").toUrl().path().endsWith(QStringLiteral("/person-default.svg"))
+                    ? QStringLiteral(" filled") : QString();
+            };
             const QString page = QStringLiteral("%1|back %2|%3|picture %4|%5")
                 .arg(title ? title->property("text").toString() : QStringLiteral("?"))
                 .arg(shownItem("settingsBackButton") ? 1 : 0)
                 .arg(field ? field->property("placeholderText").toString() : QStringLiteral("?"))
-                .arg(picture ? QString::number(qRound(picture->width())) + (picture->property("personIcon").toBool() ? QStringLiteral(" default") : QString()) : QStringLiteral("0"))
+                .arg(picture ? QString::number(qRound(picture->width())) + (picture->property("personIcon").toBool() ? QStringLiteral(" default") : QString())
+                             + filledPerson(picture) : QStringLiteral("0"))
                 .arg(rows.join(QLatin1Char(',')));
             // With no photo the rail, like Settings, shows the default picture.
             auto *railPhoto = shownItem("navigationProfilePhoto");
             const bool railDefault = railPhoto && railPhoto->isVisible() && railPhoto->property("personIcon").toBool();
             QMetaObject::invokeMethod(mainRoot, "showSection", Q_ARG(QVariant, QStringLiteral("chats")));
             QCoreApplication::processEvents();
-            require(page == QStringLiteral("Dana Test|back 0|Search|picture 120 default|account:key,privacy:lock,shortcuts:keyboard,help:circle-help")
-                        && railDefault,
+            require(page == QStringLiteral("Dana Test|back 0|Search|picture 120 default filled|account:key,privacy:lock,shortcuts:keyboard,help:circle-help")
+                        && railDefault && !filledPerson(railPhoto).isEmpty(),
                     QStringLiteral("Settings' top page reads \"%1\", the rail's default picture shown %2").arg(page).arg(railDefault));
+        }
+
+        // WhatsApp Web's own keys work beside the desktop program's: someone
+        // coming from Web in a browser on Linux finds no dead key.
+        {
+            QStringList dead;
+            const auto press = [&](int key, Qt::KeyboardModifiers modifiers) {
+                qt_sendShortcutOverrideEvent(mainWindow, 0, key, modifiers);
+                QCoreApplication::processEvents();
+            };
+            const auto toChats = [&] {
+                mainRoot->setProperty("newChatOpen", false);
+                QMetaObject::invokeMethod(mainRoot, "showSection", Q_ARG(QVariant, QStringLiteral("chats")));
+                QCoreApplication::processEvents();
+            };
+            for (const auto &[name, key, modifiers] : std::initializer_list<std::tuple<const char *, int, Qt::KeyboardModifiers>>{
+                     {"Ctrl+,", Qt::Key_Comma, Qt::ControlModifier},
+                     {"Ctrl+Alt+,", Qt::Key_Comma, Qt::ControlModifier | Qt::AltModifier}}) {
+                toChats();
+                press(key, modifiers);
+                if (mainRoot->property("activeSection").toString() != QStringLiteral("profile"))
+                    dead << QLatin1String(name);
+            }
+            for (const auto &[name, key, modifiers] : std::initializer_list<std::tuple<const char *, int, Qt::KeyboardModifiers>>{
+                     {"Ctrl+N", Qt::Key_N, Qt::ControlModifier},
+                     {"Ctrl+Alt+N", Qt::Key_N, Qt::ControlModifier | Qt::AltModifier}}) {
+                toChats();
+                press(key, modifiers);
+                if (!mainRoot->property("newChatOpen").toBool())
+                    dead << QLatin1String(name);
+            }
+            toChats();
+            require(dead.isEmpty(), QStringLiteral("these keys did nothing: %1").arg(dead.join(QStringLiteral(", "))));
         }
 
         // Grouping is checked on a pane of its own, where the hits can be set

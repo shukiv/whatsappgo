@@ -363,6 +363,7 @@ qt_add_qml_module(whatsappgo
         qml/icons/lock-filled.svg
         qml/icons/clock.svg
         qml/icons/clock-dashed.svg
+        qml/icons/person-default.svg
         qml/icons/key.svg
         qml/icons/keyboard.svg
         qml/icons/circle-help.svg
