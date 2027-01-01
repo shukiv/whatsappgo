@@ -9157,6 +9157,29 @@ QtObject {
                 || composer->property("text").toString() != QStringLiteral("retry this text")
                 || root->property("replyTargetId").toString() != QStringLiteral("retry-reply"))
             return WHATSAPPGO_TEST_FAILURE(); // Failed send discarded text or quote.
+        // The bottom banner leaves after 5 s. The mark above the box stays, so
+        // a reader who looked away still sees why the words came back.
+        root->setProperty("transientError", QString());
+        auto *failedStrip = root->findChild<QObject *>(QStringLiteral("composerSendFailedStrip"));
+        auto *failedLabel = root->findChild<QObject *>(QStringLiteral("composerSendFailedLabel"));
+        auto *failedDismiss = root->findChild<QObject *>(QStringLiteral("composerSendFailedDismiss"));
+        if (!failedStrip || !failedLabel || !failedDismiss || !failedStrip->property("visible").toBool()
+                || !failedLabel->property("text").toString().contains(QStringLiteral("Fixture: WhatsApp is offline")))
+            return WHATSAPPGO_TEST_FAILURE();
+        backend.openChat(QStringLiteral("alice@lid"), QStringLiteral("Alice"));
+        if (failedStrip->property("visible").toBool())
+            return WHATSAPPGO_TEST_FAILURE(); // Another chat's box was marked.
+        backend.openChat(QStringLiteral("bob@lid"), QStringLiteral("Bob"));
+        if (!failedStrip->property("visible").toBool())
+            return WHATSAPPGO_TEST_FAILURE();
+        // Trying again takes the mark away; a second refusal brings it back.
+        QMetaObject::invokeMethod(sendControl, "clicked");
+        if (failedStrip->property("visible").toBool() || !awaitRejectedDraftSend(2)
+                || !failedStrip->property("visible").toBool())
+            return WHATSAPPGO_TEST_FAILURE();
+        QMetaObject::invokeMethod(failedDismiss, "clicked");
+        if (failedStrip->property("visible").toBool())
+            return WHATSAPPGO_TEST_FAILURE();
 
         QImage retryImage(10, 10, QImage::Format_RGB32);
         retryImage.fill(Qt::red);
@@ -9172,7 +9195,7 @@ QtObject {
         if (!retryPreview->property("visible").toBool() || !retrySend->property("enabled").toBool())
             return WHATSAPPGO_TEST_FAILURE();
         QMetaObject::invokeMethod(retrySend, "clicked");
-        if (!awaitRejectedDraftSend(2)
+        if (!awaitRejectedDraftSend(3)
                 || retryPreview->property("sending").toBool()
                 || retryPreview->property("imageUrl").toUrl() != retryUrl
                 || !QFile::exists(retryUrl.toLocalFile())
