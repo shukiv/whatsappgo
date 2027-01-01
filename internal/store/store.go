@@ -518,6 +518,15 @@ func (s *Store) LinkChatAliases(ctx context.Context, canonicalJID, aliasJID stri
 	if _, err := tx.ExecContext(ctx, mergeAliasMessagesSQL, canonicalJID, aliasJID); err != nil {
 		return err
 	}
+	// Quote copies name their chat by the address they were stored under;
+	// they follow the merge, and a deletion already known there reaches them.
+	if _, err := tx.ExecContext(ctx, `UPDATE messages SET reply_copy_chat=? WHERE reply_copy_chat=?`, canonicalJID, aliasJID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE messages SET reply_copy=? WHERE reply_copy<>'' AND reply_copy_chat=?
+ AND reply_to IN (SELECT id FROM messages WHERE chat_jid=? AND revoked=1)`, replyCopyDeleted, canonicalJID, canonicalJID); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO media_payloads(chat_jid,message_id,payload)
 	 SELECT ?,message_id,payload FROM media_payloads WHERE chat_jid=?`, canonicalJID, aliasJID); err != nil {
 		return err
@@ -2628,8 +2637,9 @@ func (s *Store) MarkRevoked(ctx context.Context, chatJID, messageID string) erro
 	// Replies that carry a copy of it, here or in another chat (a private
 	// reply to a group's message), stop showing its words. Only copies of a
 	// message of this chat: an ID is not unique across chats.
+	// A copy that does not say its chat is taken to be of this one.
 	if _, err := tx.ExecContext(ctx, `UPDATE messages SET reply_copy=?
- WHERE reply_to=? AND reply_copy<>'' AND COALESCE(NULLIF(reply_copy_chat,''),chat_jid)=?`, replyCopyDeleted, messageID, chatJID); err != nil {
+ WHERE reply_to=? AND reply_copy<>'' AND reply_copy_chat IN (?,'')`, replyCopyDeleted, messageID, chatJID); err != nil {
 		return err
 	}
 	return tx.Commit()

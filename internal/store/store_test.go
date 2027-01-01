@@ -2420,3 +2420,38 @@ func TestAReplysCopyKeepsNothingOfADeletedOrViewOnceQuote(t *testing.T) {
 		t.Fatalf("%d copies kept the words (%v)", kept, err)
 	}
 }
+
+// A quote copy stored under one address of a person follows the merge of
+// their two addresses: a deletion known before or after it still reaches it.
+func TestAQuoteCopyFollowsAnAddressMerge(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	const phone, lid, chat = "15550000001@s.whatsapp.net", "10001@lid", "120363000000000001@g.us"
+	upsert := func(m model.Message) {
+		t.Helper()
+		if err := s.UpsertMessage(ctx, m, "C", false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Replies in a group quoting the person's one-to-one chat, stored under
+	// the phone number, which the merge folds into the LID.
+	for _, id := range []string{"r1", "r2"} {
+		upsert(model.Message{ID: id, ChatJID: chat, Timestamp: 20, Kind: "text", Body: "Quoted", Status: "read",
+			ReplyTo: "q" + id[1:], ReplyChatJID: phone, ReplyPreview: "Words " + id, ReplySenderJID: phone})
+	}
+	// q1 is deleted under the LID before the merge; q2 after it.
+	upsert(model.Message{ID: "q1", ChatJID: lid, Timestamp: 10, Kind: "text", Body: "Words r1", Status: "read"})
+	if err := s.MarkRevoked(ctx, lid, "q1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.LinkChatAliases(ctx, lid, phone); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkRevoked(ctx, phone, "q2"); err != nil {
+		t.Fatal(err)
+	}
+	var kept int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM messages WHERE reply_copy LIKE 'Words %'`).Scan(&kept); err != nil || kept != 0 {
+		t.Fatalf("%d copies kept the words after the merge (%v)", kept, err)
+	}
+}

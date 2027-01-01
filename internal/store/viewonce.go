@@ -17,7 +17,7 @@ func redactViewOnceTx(ctx context.Context, tx *sql.Tx, chatJID string) error {
 	// A reply's copy of a view-once message, in this chat or another (a
 	// private reply), keeps nothing of it.
 	if _, err := tx.ExecContext(ctx, `UPDATE messages SET reply_copy='',reply_copy_sender='',reply_view_once=1
- WHERE reply_copy<>'' AND (reply_view_once=1 OR (COALESCE(NULLIF(reply_copy_chat,''),chat_jid)=?
+ WHERE reply_copy<>'' AND (reply_view_once=1 OR (reply_copy_chat IN (?,'')
  AND reply_to IN (SELECT id FROM messages WHERE chat_jid=? AND kind='view_once')))`, chatJID, chatJID); err != nil {
 		return err
 	}
