@@ -15,6 +15,9 @@ Popup {
     property string cancelText: qsTr("Cancel")
     property bool showAccept: true
     property bool showCancel: true
+    // WhatsApp Web's larger dialogs have a larger, regular-weight title.
+    property int titlePixelSize: 17
+    property int titleWeight: Font.Medium
     property bool acceptEnabled: true
     property bool closeOnAccept: true
     // Opt-in ownership for operations whose target is the selected chat.
@@ -112,8 +115,8 @@ Popup {
             visible: root.title !== ""
             text: root.title
             color: Theme.text
-            font.pixelSize: 17
-            font.weight: Font.Medium
+            font.pixelSize: root.titlePixelSize
+            font.weight: root.titleWeight
             wrapMode: Text.Wrap
         }
 

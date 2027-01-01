@@ -4595,7 +4595,6 @@ ApplicationWindow {
                 onLogoutRequested: logoutDialog.open()
                 onSaveAccountFileRequested: saveAccountDialog.open()
                 onShortcutsRequested: shortcutsDialog.open()
-                onAppearanceRequested: Theme.preferredMode = Theme.dark ? "light" : "dark"
                 onBugReportRequested: window.reportBug()
                 onAppSettingsRequested: appSettings.open()
                 onAddAccountRequested: addAccountDialog.open()
@@ -5402,6 +5401,12 @@ ApplicationWindow {
         sequence: "Ctrl+Shift+F"
         onActivated: window.openConversationSearch()
     }
+    // Web's key for a voice message.
+    Shortcut {
+        sequence: "Ctrl+Alt+Shift+R"
+        enabled: Boolean(backend.selectedChat.jid) && !window.voiceRecordingContext
+        onActivated: window.startVoiceRecording()
+    }
     Shortcut {
         sequences: ["Ctrl+N", "Ctrl+Alt+N"]
         onActivated: { window.showSection("chats"); window.newChatOpen = true }
@@ -5727,10 +5732,13 @@ ApplicationWindow {
         id: shortcutsDialog
         objectName: "keyboardShortcutsDialog"
         title: qsTr("Keyboard shortcuts")
+        // As on Web: a large regular title and one green OK.
+        titlePixelSize: 22
+        titleWeight: Font.Normal
         preferredWidth: 880
         preferredHeight: 600
-        showAccept: false
-        cancelText: qsTr("Close")
+        showCancel: false
+        acceptText: qsTr("OK")
         ScrollView {
             objectName: "shortcutHelpScroll"
             Layout.fillWidth: true
@@ -5769,6 +5777,7 @@ ApplicationWindow {
                         { keys: "Ctrl+Alt+D", label: qsTr("Forward focused or hovered message") },
                         { keys: "Alt+8", label: qsTr("Star / unstar focused or hovered message") },
                         { keys: "Ctrl+Up", label: qsTr("Edit last message (empty composer)") },
+                        { keys: "Ctrl+Alt+Shift+R", label: qsTr("Start a voice message") },
                         { keys: "Esc", label: qsTr("Back one level (Chats is the starting page)") },
                         { keys: settingsPane.enterIsSend ? "Enter / Ctrl+Enter" : "Ctrl+Enter", label: qsTr("Send the message") },
                         { keys: settingsPane.enterIsSend ? "Shift+Enter" : "Enter", label: qsTr("New line in the message") },
@@ -5786,17 +5795,32 @@ ApplicationWindow {
                             font.pixelSize: 14
                             wrapMode: Text.Wrap
                         }
-                        Rectangle {
-                            Layout.preferredWidth: shortcutKeys.implicitWidth + 16
-                            Layout.preferredHeight: 24
-                            radius: 6
-                            color: Theme.surfaceMuted
-                            Label {
-                                id: shortcutKeys
-                                anchors.centerIn: parent
-                                text: modelData.keys
-                                color: Theme.textMuted
-                                font.pixelSize: 12
+                        // Each key its own keycap, as on Web; " / " between
+                        // two combinations stays a word.
+                        Row {
+                            objectName: "shortcutKeys"
+                            spacing: 4
+                            Repeater {
+                                model: String(modelData.keys).split(" / ").reduce((parts, combination, at) =>
+                                    parts.concat(at > 0 ? ["/"] : [], combination.split("+")), [])
+                                delegate: Rectangle {
+                                    required property string modelData
+                                    readonly property bool separator: modelData === "/"
+                                    objectName: separator ? "shortcutSeparator" : "shortcutKeycap"
+                                    width: separator ? keyLabel.implicitWidth : Math.max(24, keyLabel.implicitWidth + 12)
+                                    height: 24
+                                    radius: 4
+                                    color: separator ? "transparent" : Theme.surfaceMuted
+                                    border.width: separator ? 0 : 1
+                                    border.color: Theme.border
+                                    Label {
+                                        id: keyLabel
+                                        anchors.centerIn: parent
+                                        text: parent.modelData
+                                        color: Theme.textMuted
+                                        font.pixelSize: 12
+                                    }
+                                }
                             }
                         }
                     }

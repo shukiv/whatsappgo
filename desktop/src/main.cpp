@@ -10557,9 +10557,16 @@ QtObject {
             const bool badgeOn = setTimer(86400);
             snap(QStringLiteral("timer-badge"));
             const bool badgeOff = setTimer(0);
-            require(onChipWidth > 300 && onChipWidth <= 480 && badgeOn && !badgeOff,
-                    QStringLiteral("the notice is %1 px wide; the header's timer badge with a timer %2, without %3")
-                        .arg(onChipWidth).arg(badgeOn).arg(badgeOff));
+            // Web's Ctrl+Alt+Shift+R starts a voice message in the open chat.
+            // The shortcut runs at once; read before the offscreen recorder,
+            // which has no microphone, gives up.
+            qt_sendShortcutOverrideEvent(mainWindow, 0, Qt::Key_R, Qt::ControlModifier | Qt::AltModifier | Qt::ShiftModifier);
+            const bool voiceKey = !mainRoot->property("voiceRecordingContext").isNull();
+            QMetaObject::invokeMethod(mainRoot, "cancelVoiceRecording");
+            settle(200);
+            require(onChipWidth > 300 && onChipWidth <= 480 && badgeOn && !badgeOff && voiceKey,
+                    QStringLiteral("the notice is %1 px wide; the header's timer badge with a timer %2, without %3; Ctrl+Alt+Shift+R started a voice message %4")
+                        .arg(onChipWidth).arg(badgeOn).arg(badgeOff).arg(voiceKey));
             const QString on = words(QStringLiteral("timer-on"));
             const QString off = words(QStringLiteral("timer-off"));
             auto *after = rows.value(QStringLiteral("after-timer"));
@@ -11000,6 +11007,97 @@ QtObject {
             }
             toChats();
             require(dead.isEmpty(), QStringLiteral("these keys did nothing: %1").arg(dead.join(QStringLiteral(", "))));
+            // The list of keys looks as on Web: each key its own keycap, a
+            // large regular title, and one green OK.
+            const auto wait = [](int milliseconds) {
+                QElapsedTimer waited;
+                waited.start();
+                while (waited.elapsed() < milliseconds)
+                    QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+            };
+            std::function<QQuickItem *(QQuickItem *, const QString &)> walk = [&walk](QQuickItem *from, const QString &name) -> QQuickItem * {
+                if (!from || !from->isVisible())
+                    return nullptr;
+                if (from->objectName() == name)
+                    return from;
+                for (auto *child : from->childItems())
+                    if (auto *hit = walk(child, name))
+                        return hit;
+                return nullptr;
+            };
+            auto *dialog = mainRoot->findChild<QObject *>(QStringLiteral("keyboardShortcutsDialog"));
+            if (dialog)
+                QMetaObject::invokeMethod(dialog, "open");
+            wait(300);
+            auto *dialogItem = dialog ? qvariant_cast<QQuickItem *>(dialog->property("contentItem")) : nullptr;
+            auto *dialogTitle = dialogItem ? walk(dialogItem, QStringLiteral("dialogTitle")) : nullptr;
+            auto *ok = dialogItem ? walk(dialogItem, QStringLiteral("dialogAcceptButton")) : nullptr;
+            auto *cancel = dialogItem ? walk(dialogItem, QStringLiteral("dialogCancelButton")) : nullptr;
+            QStringList firstKeys;
+            if (auto *keys = dialogItem ? walk(dialogItem, QStringLiteral("shortcutKeys")) : nullptr) {
+                for (auto *cap : keys->childItems())
+                    if (cap->objectName() == QStringLiteral("shortcutKeycap"))
+                        firstKeys << cap->property("modelData").toString();
+            }
+            auto *okLabel = ok ? qvariant_cast<QObject *>(ok->property("contentItem")) : nullptr;
+            const QString okText = okLabel ? okLabel->property("text").toString() : QStringLiteral("no OK");
+            const QString look = QStringLiteral("%1 %2|%3|%4|%5")
+                .arg(dialogTitle ? dialogTitle->property("font").value<QFont>().pixelSize() : -1)
+                .arg(dialogTitle ? dialogTitle->property("font").value<QFont>().weight() : -1)
+                .arg(okText)
+                .arg(cancel && cancel->isVisible() ? QStringLiteral("cancel") : QStringLiteral("no cancel"))
+                .arg(firstKeys.join(QLatin1Char(' ')));
+            if (dialog)
+                QMetaObject::invokeMethod(dialog, "close");
+            wait(200);
+            require(look == QStringLiteral("22 400|OK|no cancel|Ctrl F"),
+                    QStringLiteral("the keyboard shortcuts read \"%1\"").arg(look));
+            // Settings > Chats has one Theme row: it opens the three choices,
+            // and only OK applies one.
+            auto *themeObject = qvariant_cast<QObject *>(QQmlExpression(qmlContext(mainRoot), mainRoot, QStringLiteral("Theme")).evaluate());
+            auto *settings = mainRoot->findChild<QQuickItem *>(QStringLiteral("settingsPane"));
+            QString themeFlow = QStringLiteral("no theme");
+            if (themeObject && settings) {
+                const QString before = themeObject->property("preferredMode").toString();
+                themeObject->setProperty("preferredMode", QStringLiteral("light"));
+                QMetaObject::invokeMethod(mainRoot, "showSection", Q_ARG(QVariant, QStringLiteral("profile")));
+                settings->setProperty("openSection", QStringLiteral("chats"));
+                wait(300);
+                auto *row = walk(settings, QStringLiteral("settingsRow_theme"));
+                auto *themeDialog = settings->findChild<QObject *>(QStringLiteral("themeDialog"));
+                const auto pick = [&](const char *mode) {
+                    auto *body = themeDialog ? qvariant_cast<QQuickItem *>(themeDialog->property("contentItem")) : nullptr;
+                    if (auto *choice = body ? walk(body, QLatin1String("themeChoice_") + QLatin1String(mode)) : nullptr)
+                        QMetaObject::invokeMethod(choice, "clicked");
+                    wait(100);
+                };
+                const QString shown = row ? row->property("trailingText").toString() : QStringLiteral("?");
+                if (row)
+                    QMetaObject::invokeMethod(row, "clicked");
+                wait(300);
+                pick("dark");
+                const QString beforeOk = themeObject->property("preferredMode").toString();
+                if (themeDialog)
+                    QMetaObject::invokeMethod(themeDialog, "accept");
+                wait(300);
+                const QString afterOk = themeObject->property("preferredMode").toString();
+                const QString shownDark = row ? row->property("trailingText").toString() : QStringLiteral("?");
+                if (row)
+                    QMetaObject::invokeMethod(row, "clicked");
+                wait(300);
+                pick("system");
+                if (themeDialog)
+                    QMetaObject::invokeMethod(themeDialog, "reject");
+                wait(300);
+                themeFlow = QStringLiteral("%1|%2|%3 %4|%5").arg(shown, beforeOk, afterOk, shownDark,
+                                                             themeObject->property("preferredMode").toString());
+                themeObject->setProperty("preferredMode", before);
+                settings->setProperty("openSection", QString());
+                QMetaObject::invokeMethod(mainRoot, "showSection", Q_ARG(QVariant, QStringLiteral("chats")));
+                wait(200);
+            }
+            require(themeFlow == QStringLiteral("Light|light|dark Dark|dark"),
+                    QStringLiteral("Settings > Chats > Theme: \"%1\"").arg(themeFlow));
         }
 
         // Grouping is checked on a pane of its own, where the hits can be set

@@ -57,7 +57,8 @@ ColumnLayout {
     signal logoutRequested()
     signal saveAccountFileRequested()
     signal shortcutsRequested()
-    signal appearanceRequested()
+    readonly property var themeModes: ["system", "light", "dark"]
+    readonly property var themeLabels: [qsTr("System default"), qsTr("Light"), qsTr("Dark")]
     signal bugReportRequested()
     signal appSettingsRequested()
     signal addAccountRequested()
@@ -901,21 +902,38 @@ ColumnLayout {
                 Layout.fillWidth: true
                 visible: root.openSection === "chats"
                 spacing: 0
+                // One Theme row, as in WhatsApp: it names the choice and opens
+                // the three of them, applied only on OK. A second row for the
+                // same setting had the two undoing each other.
                 SettingsRow {
                     objectName: "settingsRow_theme"
                     Layout.fillWidth: true
                     text: qsTr("Theme")
-                    trailingText: Theme.dark ? qsTr("Dark") : qsTr("Light")
+                    trailingText: root.themeLabels[Math.max(0, root.themeModes.indexOf(Theme.preferredMode))]
                     iconSource: Qt.resolvedUrl(Theme.dark ? "icons/moon.svg" : "icons/sun.svg")
-                    onClicked: root.appearanceRequested()
+                    onClicked: themeDialog.open()
                 }
-                SettingsChoiceRow {
-                    Layout.fillWidth: true
-                    text: qsTr("Appearance")
-                    value: Theme.preferredMode
-                    choices: ["system", "light", "dark"]
-                    choiceLabels: [qsTr("System default"), qsTr("Light"), qsTr("Dark")]
-                    onChoiceSelected: value => Theme.preferredMode = value
+                WhatsAppDialog {
+                    id: themeDialog
+                    objectName: "themeDialog"
+                    title: qsTr("Theme")
+                    property string pending: Theme.preferredMode
+                    onAboutToShow: pending = Theme.preferredMode
+                    onAccepted: Theme.preferredMode = pending
+                    Repeater {
+                        model: root.themeModes
+                        TimerChoiceRow {
+                            required property string modelData
+                            required property int index
+                            objectName: "themeChoice_" + modelData
+                            Layout.fillWidth: true
+                            ringCentre: 22
+                            textLeft: 52
+                            label: root.themeLabels[index]
+                            chosen: themeDialog.pending === modelData
+                            onClicked: themeDialog.pending = modelData
+                        }
+                    }
                 }
                 SettingsToggleRow {
                     Layout.fillWidth: true
