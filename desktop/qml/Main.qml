@@ -881,10 +881,16 @@ ApplicationWindow {
 
     // Each is a message, or a selection record carrying one.
     function requestDelete(messages) {
-        deleteDialog.messages = messages.map(m => ({
-            id: String(m.id), sender_jid: String(m.sender_jid || ""), from_me: Boolean(m.from_me),
-            revoked: Boolean(m.revoked || (m.message && m.message.revoked))
-        }))
+        // WhatsApp allows "Delete for everyone" for two days after sending.
+        const now = Date.now()
+        deleteDialog.messages = messages.map(m => {
+            const sent = Number(m.timestamp || (m.message && m.message.timestamp) || 0)
+            return {
+                id: String(m.id), sender_jid: String(m.sender_jid || ""), from_me: Boolean(m.from_me),
+                revoked: Boolean(m.revoked || (m.message && m.message.revoked)),
+                fresh: !(sent > 0) || now - sent < 2 * 24 * 3600 * 1000
+            }
+        })
         deleteDialog.open()
     }
 
@@ -6432,9 +6438,9 @@ ApplicationWindow {
         id: deleteDialog
         chatScoped: true
         objectName: "deleteMessageDialog"
-        // Each is { id, sender_jid, from_me, revoked }, from the menu or the selection.
+        // Each is { id, sender_jid, from_me, revoked, fresh }, from the menu or the selection.
         property var messages: []
-        readonly property bool everyoneAllowed: messages.length > 0 && messages.every(m => m.from_me && !m.revoked)
+        readonly property bool everyoneAllowed: messages.length > 0 && messages.every(m => m.from_me && !m.revoked && m.fresh)
         title: messages.length > 1 ? qsTr("Delete %1 messages?").arg(messages.length) : qsTr("Delete message?")
         showAccept: false
         showCancel: false

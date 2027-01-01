@@ -6940,13 +6940,15 @@ QtObject {
         scrollPreview.fill(QColor(QStringLiteral("#25D366")));
         require(scrollPreview.save(scrollPreviewPath),
                 QStringLiteral("the mixed-height scroll fixture could not be written"));
-        const auto makeMessage = [&scrollPreviewPath](int index) {
+        // Today's, one day for all, and recent enough to delete for everyone.
+        const qint64 today = QDateTime(QDate::currentDate(), QTime(0, 0)).toMSecsSinceEpoch();
+        const auto makeMessage = [&scrollPreviewPath, today](int index) {
             QVariantMap result{
                 {QStringLiteral("id"), QStringLiteral("scroll-%1").arg(index)},
                 {QStringLiteral("kind"), QStringLiteral("text")},
                 {QStringLiteral("body"), QStringLiteral("Message %1 with enough text to exercise row layout").arg(index)},
                 {QStringLiteral("from_me"), index % 2 == 0},
-                {QStringLiteral("timestamp"), index * 1000},
+                {QStringLiteral("timestamp"), today + index * 1000},
                 {QStringLiteral("status"), QStringLiteral("read")},
             };
             if (index > 0 && index % 9 == 0) {
@@ -7486,6 +7488,28 @@ QtObject {
                             QStringLiteral("deleting someone else's message: only for me offered %1, deleted for me %2, for everyone %3")
                                 .arg(onlyForMe).arg(messageDeletesForMe - forMeBefore).arg(messageDeletes - everyoneBefore));
                     closed();
+                }
+                // "Delete for everyone" only for two days after sending, as
+                // WhatsApp's help says; an older message is deleted for oneself.
+                {
+                    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+                    QStringList offered;
+                    for (const qint64 hours : {qint64(47), qint64(49)}) {
+                        const QVariantList one{QVariantMap{{QStringLiteral("id"), QStringLiteral("age-test")},
+                                                           {QStringLiteral("from_me"), true},
+                                                           {QStringLiteral("timestamp"), now - hours * 3600 * 1000}}};
+                        const bool called = QMetaObject::invokeMethod(mainRoot, "requestDelete", Q_ARG(QVariant, QVariant(one)));
+                        pump(100);
+                        offered << QStringLiteral("%1h %2%3").arg(hours).arg(called ? QString() : QStringLiteral("not called "))
+                                       .arg(question && question->property("visible").toBool() && shown("deleteForMeButton")
+                                                ? (shown("deleteForEveryoneButton") ? QStringLiteral("both") : QStringLiteral("for me"))
+                                                : QStringLiteral("not asked"));
+                        if (question)
+                            QMetaObject::invokeMethod(question, "close");
+                        closed();
+                    }
+                    require(offered.join(QStringLiteral(", ")) == QStringLiteral("47h both, 49h for me"),
+                            QStringLiteral("delete choices by the message's age: %1").arg(offered.join(QStringLiteral(", "))));
                 }
                 // A reaction from above the message sends and ends the selection.
                 if (own && holdOwn()) {
