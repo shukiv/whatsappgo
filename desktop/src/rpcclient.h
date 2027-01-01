@@ -357,7 +357,10 @@ public:
     // For tests: how long to wait for the phone's older messages.
     Q_INVOKABLE void setRemoteHistoryWait(int milliseconds) { m_remoteHistoryWaitMs = qMax(0, milliseconds); }
     bool historyStartReached() const { return m_historyStartReached; }
-    Q_INVOKABLE void sendMessage(const QString &text, const QString &replyTo = {}, const QString &mentionText = {}, const QVariantList &mentions = {});
+    // replyChatJid names the chat the quoted message is in when it is not
+    // this one: a private reply to a group's message.
+    Q_INVOKABLE void sendMessage(const QString &text, const QString &replyTo = {}, const QString &mentionText = {}, const QVariantList &mentions = {},
+                                 const QString &replyChatJid = {});
     Q_INVOKABLE void sendStatusReply(const QString &recipientJid, const QString &statusMessageId, const QString &text);
     Q_INVOKABLE void requestLinkPreview(const QString &text);
     Q_INVOKABLE void clearComposerLinkPreview();

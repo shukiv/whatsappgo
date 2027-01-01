@@ -449,7 +449,25 @@ func (c *Client) SendText(ctx context.Context, req gateway.TextRequest) (model.M
 	// received one does; without this the reader's own reply is the one bubble
 	// with nothing above it.
 	result = c.withReplyPreview(ctx, result)
+	if quote != nil && quoteChatJID != req.ChatJID && result.ReplyPreview == "" {
+		// The quoted message is in another chat: the reply shows the copy
+		// it carries, as a received one does.
+		withQuotedCopy(&result, quote)
+	}
 	return c.withCachedOutgoingLinkPreview(result, req.Preview), nil
+}
+
+// withQuotedCopy fills a reply's preview from the copy of the quoted message
+// its context carries.
+func withQuotedCopy(m *model.Message, quote *waE2E.ContextInfo) {
+	m.ReplyPreview = quotedPreview(quote.GetQuotedMessage())
+	m.ReplyViewOnce = isViewOnce(quote.GetQuotedMessage())
+	if participant := quote.GetParticipant(); participant != "" {
+		m.ReplySender = displayJID(participant)
+		if jid, err := types.ParseJID(participant); err == nil {
+			m.ReplySenderJID = jid.ToNonAD().String()
+		}
+	}
 }
 
 // historyRequestWindow is how long one page request suppresses an identical

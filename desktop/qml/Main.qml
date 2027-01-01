@@ -64,6 +64,13 @@ ApplicationWindow {
     // never be run anywhere.
     property bool savingAccountForMove: true
     property string replyTargetId: ""
+    // The group the quoted message is in, for a private reply to it; empty
+    // for a reply in the same chat.
+    property string replyChatJid: ""
+    onReplyTargetIdChanged: if (replyTargetId === "") replyChatJid = ""
+    // Only text carries a private reply; a file, voice note or sticker sent
+    // meanwhile goes without the quote.
+    readonly property string localReplyId: replyChatJid ? "" : replyTargetId
     property string replyPreview: ""
     // Who wrote the message being answered, and their colour, for the strip
     // above the box.
@@ -112,7 +119,7 @@ ApplicationWindow {
             delete window.chatDrafts[key]
         else
             window.chatDrafts[key] = {
-                text: text, replyTargetId: window.replyTargetId, replyPreview: window.replyPreview,
+                text: text, replyTargetId: window.replyTargetId, replyChatJid: window.replyChatJid, replyPreview: window.replyPreview,
                 replySender: window.replySender, replySenderColor: String(window.replySenderColor),
                 // Copy Qt's reference sequence; a draft must not continue
                 // reading the live document after another chat replaces it.
@@ -129,6 +136,7 @@ ApplicationWindow {
         composer.text = String(draft.text || "")
         composerMentions.ranges = draft.mentions || []
         window.replyTargetId = String(draft.replyTargetId || "")
+        window.replyChatJid = String(draft.replyChatJid || "")
         window.replyPreview = String(draft.replyPreview || "")
         window.replySender = String(draft.replySender || "")
         window.replySenderColor = draft.replySenderColor || Theme.primary
@@ -345,7 +353,7 @@ ApplicationWindow {
     // sendAttachment sends a file as a reply when the composer is showing one,
     // which is what WhatsApp Web does with an attachment picked while replying.
     function sendAttachment(fileUrl, caption, document) {
-        const replyTo = window.replyTargetId
+        const replyTo = window.localReplyId
         window.rememberDraft()
         backend.sendFile(fileUrl, caption || "", replyTo, document === true, settingsPane.photoQuality)
         // After the dialog that chose the file, not during it: the focus is
@@ -358,7 +366,7 @@ ApplicationWindow {
         const jid = String(backend.selectedChat.jid || "")
         if (!jid || window.voiceRecordingContext)
             return
-        const context = { chatJid: jid, profile: backend.profile, replyTo: window.replyTargetId }
+        const context = { chatJid: jid, profile: backend.profile, replyTo: window.localReplyId }
         window.voiceRecordingContext = context
         voiceRecorderLoader.active = true
         Qt.callLater(function() {
@@ -846,6 +854,25 @@ ApplicationWindow {
             return
         const author = replyAuthorOf(messageId, message)
         replyTargetId = messageId
+        replyChatJid = ""
+        replyPreview = body
+        replySender = author.name
+        replySenderColor = author.color
+        composer.forceActiveFocus()
+    }
+
+    // Reply privately, as on Web and in the app: the writer's own chat
+    // opens with their group message quoted.
+    function requestPrivateReply(message, body) {
+        const group = String(backend.selectedChat.jid || "")
+        const writer = String(message && message.sender_jid || "")
+        if (!group.endsWith("@g.us") || !writer || message.from_me || writer === group)
+            return
+        const author = replyAuthorOf(String(message.id || ""), message)
+        backend.openChat(writer, author.name)
+        // The switch above put the writer's own draft in the box.
+        replyTargetId = String(message.id || "")
+        replyChatJid = group
         replyPreview = body
         replySender = author.name
         replySenderColor = author.color
@@ -3416,6 +3443,7 @@ ApplicationWindow {
                             onEditRequested: (messageId, body) => window.requestEdit(messageId, body)
                             onDeleteRequested: (messageId, senderJid) => window.requestDelete([modelData])
                             onReplyRequested: (messageId, body) => window.requestReply(messageId, body)
+                            onPrivateReplyRequested: (message, body) => window.requestPrivateReply(message, body)
                             onQuotedMessageRequested: messageId => window.jumpToMessage(messageId)
                             onMentionRequested: (jid, name) => backend.openChat(jid, name)
                             onSenderDetailsRequested: details => senderSheet.show(details)
@@ -4034,7 +4062,7 @@ ApplicationWindow {
                                         onPhotosVideosRequested: photosVideosFileDialog.open()
                                         onAudioRequested: audioFileDialog.open()
                                         onStickerRequested: emojiPicker.openStickerCreator()
-                                        onContactRequested: contactShareDialog.showFor(window.replyTargetId)
+                                        onContactRequested: contactShareDialog.showFor(window.localReplyId)
                                         onPollRequested: pollCreationDialog.open()
                                         onUnavailableRequested: feature => {
                                             window.transientNotice = qsTr("%1 is not supported yet").arg(feature)
@@ -4309,7 +4337,7 @@ ApplicationWindow {
                                             window.pendingTextMentions[window.draftHeldKey] = JSON.stringify(composerMentions.ranges)
                                             messageList.returnToTail()
                                             const outgoing = composerMentions.outgoing()
-                                            backend.sendMessage(body, replyTo, outgoing.text, outgoing.mentions)
+                                            backend.sendMessage(body, replyTo, outgoing.text, outgoing.mentions, window.replyChatJid)
                                             backend.setTyping(false)
                                             window.clearSentComposer()
                                         } else if (window.recordingVoice) {
@@ -4434,7 +4462,7 @@ ApplicationWindow {
                 anchors.topMargin: 64
                 z: 20
                 onSendRequested: (imageUrl, caption, rotation) => {
-                    const replyTo = window.replyTargetId
+                    const replyTo = window.localReplyId
                     window.rememberDraft()
                     pendingUrl = backend.rotatedImage(imageUrl, rotation)
                     // A picked photo left as it was is the reader's own file:
@@ -5013,7 +5041,7 @@ ApplicationWindow {
         anchorItem: emojiButton
         allowMedia: true
         client: backend
-        replyTo: window.replyTargetId
+        replyTo: window.localReplyId
         touchFirst: window.touchFirst
         onEmojiChosen: emoji => window.insertComposerEmoji(emoji)
         onSettingsRequested: appSettings.open()
@@ -5325,6 +5353,13 @@ ApplicationWindow {
         autoRepeat: false
         enabled: window.conversationShortcutReady
         onActivated: window.messageShortcut("reply")
+    }
+    Shortcut {
+        objectName: "replyPrivatelyShortcut"
+        sequence: "Ctrl+Alt+R"
+        autoRepeat: false
+        enabled: window.conversationShortcutReady
+        onActivated: window.messageShortcut("replyPrivately")
     }
     Shortcut {
         objectName: "forwardMessageShortcut"
@@ -5799,6 +5834,7 @@ ApplicationWindow {
                         { keys: "Alt+I", label: qsTr("Open chat info") },
                         { keys: "Alt+A", label: qsTr("Attachments") },
                         { keys: "Alt+R", label: qsTr("Reply to focused or hovered message") },
+                        { keys: "Ctrl+Alt+R", label: qsTr("Reply privately to focused or hovered group message") },
                         { keys: "Ctrl+Alt+D", label: qsTr("Forward focused or hovered message") },
                         { keys: "Alt+8", label: qsTr("Star / unstar focused or hovered message") },
                         { keys: "Ctrl+Up", label: qsTr("Edit last message (empty composer)") },

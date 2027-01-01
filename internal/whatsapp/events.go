@@ -2138,14 +2138,7 @@ func applyContext(m *model.Message, ctx *waE2E.ContextInfo) {
 		// A reply carries its own copy of what it answers, which is what the
 		// preview shows until - and unless - the quoted message itself is
 		// found in this device's history.
-		m.ReplyPreview = quotedPreview(ctx.GetQuotedMessage())
-		m.ReplyViewOnce = isViewOnce(ctx.GetQuotedMessage())
-		if participant := ctx.GetParticipant(); participant != "" {
-			m.ReplySender = displayJID(participant)
-			if jid, err := types.ParseJID(participant); err == nil {
-				m.ReplySenderJID = jid.ToNonAD().String()
-			}
-		}
+		withQuotedCopy(m, ctx)
 		// A forward chain carries its length in the context. WhatsApp marks
 		// the message as forwarded without a score for the first hop, so the
 		// flag alone still has to count as one.

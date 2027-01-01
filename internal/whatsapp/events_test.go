@@ -2190,3 +2190,17 @@ func TestAnotherWriterCannotReuseAMessageID(t *testing.T) {
 		}
 	}
 }
+
+// A private reply to a group's message shows the copy its context carries,
+// the writer named without their device.
+func TestWithQuotedCopyReadsTheQuoteItCarries(t *testing.T) {
+	var m model.Message
+	withQuotedCopy(&m, &waE2E.ContextInfo{
+		StanzaID:      proto.String("3EB0AAAA"),
+		Participant:   proto.String("15550000001:3@s.whatsapp.net"),
+		QuotedMessage: &waE2E.Message{Conversation: proto.String("Group plan")},
+	})
+	if m.ReplyPreview != "Group plan" || m.ReplySenderJID != "15550000001@s.whatsapp.net" || m.ReplySender == "" {
+		t.Fatalf("preview %q, sender %q (%q)", m.ReplyPreview, m.ReplySender, m.ReplySenderJID)
+	}
+}

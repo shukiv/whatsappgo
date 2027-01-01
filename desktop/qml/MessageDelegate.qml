@@ -31,6 +31,10 @@ Item {
     // On a phone, a tap on a group writer's picture or name: who they are.
     signal senderDetailsRequested(var details)
     signal replyRequested(string messageId, string body)
+    // Reply privately: the writer of a group's message, in their own chat.
+    signal privateReplyRequested(var message, string body)
+    readonly property bool privateReplyOffered: String(modelData.chat_jid || "").endsWith("@g.us")
+        && !modelData.from_me && Boolean(modelData.sender_jid) && !noticeRow && !viewOnceKind
     signal pinRequested(string messageId, string senderJid, string body)
     signal starRequested(string messageId, string senderJid, bool fromMe, bool starred)
     signal forwardRequested(string messageId)
@@ -94,6 +98,8 @@ Item {
             return false
         if (action === "reply") {
             replyRequested(modelData.id, viewOnceKind ? mediaLabel : modelData.body || mediaLabel)
+        } else if (action === "replyPrivately" && privateReplyOffered) {
+            privateReplyRequested(modelData, modelData.body || mediaLabel)
         } else if (action === "forward" && !viewOnceKind) {
             forwardRequested(modelData.id)
         } else if (action === "star" && !viewOnceKind) {
@@ -2940,6 +2946,17 @@ Item {
                     onClicked: {
                         root.closeActionPopups()
                         root.replyRequested(root.modelData.id, root.modelData.body || root.mediaLabel)
+                    }
+                }
+                WhatsAppMenuItem {
+                    objectName: "replyPrivatelyAction"
+                    visible: root.privateReplyOffered
+                    height: visible ? 36 : 0
+                    text: qsTr("Reply privately")
+                    iconSource: Qt.resolvedUrl("icons/reply.svg")
+                    onClicked: {
+                        root.closeActionPopups()
+                        root.privateReplyRequested(root.modelData, root.modelData.body || root.mediaLabel)
                     }
                 }
                 WhatsAppMenuItem {

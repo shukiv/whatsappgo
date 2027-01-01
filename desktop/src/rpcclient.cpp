@@ -3383,7 +3383,8 @@ void RpcClient::refreshOpenMessages()
 		});
 }
 
-void RpcClient::sendMessage(const QString &text, const QString &replyTo, const QString &mentionText, const QVariantList &mentions)
+void RpcClient::sendMessage(const QString &text, const QString &replyTo, const QString &mentionText, const QVariantList &mentions,
+                            const QString &replyChatJid)
 {
     if (text.trimmed().isEmpty() || m_selectedChat.isEmpty())
         return;
@@ -3409,6 +3410,8 @@ void RpcClient::sendMessage(const QString &text, const QString &replyTo, const Q
         {QStringLiteral("reply_to"), replyTo},
     };
     if (!mentions.isEmpty()) params.insert(QStringLiteral("mentions"), QJsonArray::fromVariantList(mentions));
+    if (!replyTo.isEmpty() && replyChatJid.endsWith(QStringLiteral("@g.us")) && replyChatJid != chatJid)
+        params.insert(QStringLiteral("reply_chat_jid"), replyChatJid);
     const auto previewURL = m_composerLinkPreview.value(QStringLiteral("url")).toString();
     if (!previewURL.isEmpty() && text.contains(previewURL)) {
         auto wirePreview = m_composerLinkPreview;

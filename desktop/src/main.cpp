@@ -1174,6 +1174,8 @@ int main(int argc, char *argv[])
     // it - and whether anything tried to send a message to a channel instead.
     const auto ownedChannel = QStringLiteral("120363000000000002@newsletter");
     QJsonObject lastChannelPost;
+    // The last message.send of any chat, for the private-reply check.
+    QJsonObject lastTextSend;
     int channelMessageSends = 0;
     int channelTypingReports = 0;
     // The narrow run's last chat.mute, how many came, and what it left Alice muted until.
@@ -1207,9 +1209,9 @@ int main(int argc, char *argv[])
                                         .arg(stubPath, stubDaemon.errorString());
             return WHATSAPPGO_TEST_FAILURE();
         }
-        QObject::connect(&stubDaemon, &QLocalServer::newConnection, &app, [&stubDaemon, composerDraftTest, messageScrollTest, channelPostsTest, channelRowTest, archivedListTest, narrowLayoutTest, fixtureChannel, ownedChannel, &channelPostRequests, &rejectedDraftSends, &lastChannelPost, &channelMessageSends, &channelTypingReports, &lastChatMute, &chatMuteRequests, &aliceMutedUntil, &messageDeletes, &messageDeletesForMe, &messageEdits, searchResultsTest, &starredUnstars] {
+        QObject::connect(&stubDaemon, &QLocalServer::newConnection, &app, [&stubDaemon, composerDraftTest, messageScrollTest, channelPostsTest, channelRowTest, archivedListTest, narrowLayoutTest, fixtureChannel, ownedChannel, &channelPostRequests, &rejectedDraftSends, &lastChannelPost, &lastTextSend, &channelMessageSends, &channelTypingReports, &lastChatMute, &chatMuteRequests, &aliceMutedUntil, &messageDeletes, &messageDeletesForMe, &messageEdits, searchResultsTest, &starredUnstars] {
             auto *socket = stubDaemon.nextPendingConnection();
-            QObject::connect(socket, &QLocalSocket::readyRead, socket, [socket, composerDraftTest, messageScrollTest, channelPostsTest, channelRowTest, archivedListTest, narrowLayoutTest, fixtureChannel, ownedChannel, &channelPostRequests, &rejectedDraftSends, &lastChannelPost, &channelMessageSends, &channelTypingReports, &lastChatMute, &chatMuteRequests, &aliceMutedUntil, &messageDeletes, &messageDeletesForMe, &messageEdits, searchResultsTest, &starredUnstars] {
+            QObject::connect(socket, &QLocalSocket::readyRead, socket, [socket, composerDraftTest, messageScrollTest, channelPostsTest, channelRowTest, archivedListTest, narrowLayoutTest, fixtureChannel, ownedChannel, &channelPostRequests, &rejectedDraftSends, &lastChannelPost, &lastTextSend, &channelMessageSends, &channelTypingReports, &lastChatMute, &chatMuteRequests, &aliceMutedUntil, &messageDeletes, &messageDeletesForMe, &messageEdits, searchResultsTest, &starredUnstars] {
                 while (socket->canReadLine()) {
                     const auto request = QJsonDocument::fromJson(socket->readLine()).object();
                     const auto method = request.value(QStringLiteral("method")).toString();
@@ -1533,6 +1535,8 @@ int main(int argc, char *argv[])
                                                                                      option(QStringList(12, QStringLiteral("Perhaps")).join(QLatin1Char(' ')), 0)}}};
                         }
                     }
+                    if (method == QStringLiteral("message.send"))
+                        lastTextSend = request.value(QStringLiteral("params")).toObject();
                     QJsonObject response{{QStringLiteral("version"), 1},
                                                {QStringLiteral("id"), request.value(QStringLiteral("id"))},
                                                {QStringLiteral("result"), result}};
@@ -10766,6 +10770,65 @@ QtObject {
                         && afterOwnRun && tapOpened,
                     QStringLiteral("the timer notices read \"%1\" and \"%2\", the next bubble starts its own run %3, a tap opened the timer %4")
                         .arg(on, off).arg(afterOwnRun).arg(tapOpened));
+        }
+        // Reply privately: a group message's writer, in their own chat, with
+        // the message quoted; the send names the group the quote is from.
+        {
+            const QString group = QStringLiteral("120363000000000001@g.us");
+            const QString writer = QStringLiteral("100000000000001@lid");
+            const bool wasTouch = mainRoot->property("touchFirst").toBool();
+            mainRoot->setProperty("touchFirst", false);
+            backend.openChat(group, QStringLiteral("Test group"));
+            settle(600);
+            const qint64 at = QDateTime::currentMSecsSinceEpoch();
+            for (const auto &message : {
+                     QJsonObject{{QStringLiteral("id"), QStringLiteral("group-plan")}, {QStringLiteral("chat_jid"), group},
+                                 {QStringLiteral("sender_jid"), writer}, {QStringLiteral("sender_name"), QStringLiteral("Zoe Adams")},
+                                 {QStringLiteral("kind"), QStringLiteral("text")}, {QStringLiteral("body"), QStringLiteral("Group plan")},
+                                 {QStringLiteral("timestamp"), at}, {QStringLiteral("status"), QStringLiteral("received")}},
+                     QJsonObject{{QStringLiteral("id"), QStringLiteral("own-plan")}, {QStringLiteral("chat_jid"), group},
+                                 {QStringLiteral("from_me"), true}, {QStringLiteral("kind"), QStringLiteral("text")},
+                                 {QStringLiteral("body"), QStringLiteral("Mine")}, {QStringLiteral("timestamp"), at + 1},
+                                 {QStringLiteral("status"), QStringLiteral("sent")}}}) {
+                if (narrowStubSocket)
+                    narrowStubSocket->write(QJsonDocument(QJsonObject{{QStringLiteral("event"), QStringLiteral("message.upsert")},
+                                                                      {QStringLiteral("data"), message}}).toJson(QJsonDocument::Compact) + '\n');
+                settle(300);
+            }
+            QMetaObject::invokeMethod(messageList, "forceLayout");
+            settle(100);
+            QHash<QString, QQuickItem *> groupRows;
+            for (int index = 0; index < messageList->property("count").toInt(); ++index) {
+                QQuickItem *row = nullptr;
+                QMetaObject::invokeMethod(messageList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, index));
+                if (row)
+                    groupRows.insert(row->property("modelData").toMap().value(QStringLiteral("id")).toString(), row);
+            }
+            auto *theirs = groupRows.value(QStringLiteral("group-plan"));
+            auto *mine = groupRows.value(QStringLiteral("own-plan"));
+            const bool offered = theirs && theirs->property("privateReplyOffered").toBool()
+                && mine && !mine->property("privateReplyOffered").toBool();
+            QVariant ran;
+            if (theirs)
+                QMetaObject::invokeMethod(theirs, "triggerKeyboardAction", Q_RETURN_ARG(QVariant, ran), Q_ARG(QVariant, QStringLiteral("replyPrivately")));
+            settle(400);
+            const QString opened = backend.property("selectedChat").toMap().value(QStringLiteral("jid")).toString();
+            const QString strip = QStringLiteral("%1|%2|%3").arg(mainRoot->property("replyTargetId").toString(),
+                                                                mainRoot->property("replyChatJid").toString(),
+                                                                mainRoot->property("replyPreview").toString());
+            if (auto *box = item("messageComposer"))
+                box->setProperty("text", QStringLiteral("Privately yes"));
+            if (auto *send = item("messageSendButton"))
+                QMetaObject::invokeMethod(send, "clicked");
+            settle(400);
+            const QString sent = QStringLiteral("%1|%2|%3").arg(lastTextSend.value(QStringLiteral("chat_jid")).toString(),
+                                                               lastTextSend.value(QStringLiteral("reply_to")).toString(),
+                                                               lastTextSend.value(QStringLiteral("reply_chat_jid")).toString());
+            mainRoot->setProperty("touchFirst", wasTouch);
+            require(offered && ran.toBool() && opened == writer && strip == QStringLiteral("group-plan|") + group + QStringLiteral("|Group plan")
+                        && sent == writer + QStringLiteral("|group-plan|") + group,
+                    QStringLiteral("reply privately: offered %1, ran %2, opened %3, strip %4, sent %5")
+                        .arg(offered).arg(ran.toBool()).arg(opened, strip, sent));
         }
         // A poll is drawn in its bubble, as in WhatsApp's app: the question,
         // how many may be chosen, each option with its count and a bar
