@@ -224,7 +224,9 @@ Item {
                             spellChecking: root.spellChecking && root.visible
                             spellLanguage: root.spellLanguage
                         }
-                        ComposerEditMenu { id: captionEditMenu; editor: caption; formatter: captionText }
+                        // Built on first use: a menu per text box added hundreds of objects to the start.
+                        Loader { id: captionEditMenu; active: false; function showAt(position, x, y) { active = true; item.showAt(position, x, y) }
+                            sourceComponent: ComposerEditMenu { editor: caption; formatter: captionText } }
                         MouseArea {
                             anchors.fill: parent
                             acceptedButtons: Qt.RightButton

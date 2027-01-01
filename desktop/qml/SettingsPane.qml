@@ -222,9 +222,16 @@ ColumnLayout {
         if (openSection === "profile") backend.refreshOwnProfile()
         if (openSection === "status_audience") backend.refreshStatusAudience()
     }
-    onVisibleChanged: refreshSettings()
+    // The pages are built the first time Settings is shown, not with the
+    // window: they are about 3,000 objects the start would otherwise wait for.
+    // The settings themselves are the properties above and exist from the start.
+    property bool pagesWanted: visible
+    onVisibleChanged: {
+        if (visible) pagesWanted = true
+        refreshSettings()
+    }
     onOpenSectionChanged: {
-        if (settingsScroll) settingsScroll.contentY = 0
+        if (settingsPages.item) settingsPages.item.contentY = 0
         pendingTimer = ""
         if (openSection !== "default_timer")
             defaultTimerLeaves = false
@@ -233,15 +240,8 @@ ColumnLayout {
     Connections {
         target: backend
         function onDaemonConnectedChanged() { root.refreshSettings() }
-        function onProfileChanged() { root.aboutEdited = false; root.appliedTimer = -1; aboutField.clear(); root.refreshSettings() }
+        function onProfileChanged() { root.aboutEdited = false; root.appliedTimer = -1; root.refreshSettings() }
         function onStatusChanged() { root.refreshSettings() }
-        function onOwnProfileChanged() {
-            const saved = String(backend.ownProfile.about || "")
-            if (!root.aboutEdited || aboutField.text.trim() === saved) {
-                aboutField.text = saved
-                root.aboutEdited = false
-            }
-        }
         function onDefaultTimerSaved() {
             if (root.pendingTimer !== "")
                 root.appliedTimer = Number(root.pendingTimer)
@@ -345,10 +345,25 @@ ColumnLayout {
         }
     }
 
-    Flickable {
-        id: settingsScroll
+    Loader {
+        id: settingsPages
         Layout.fillWidth: true
         Layout.fillHeight: true
+        active: root.pagesWanted
+        sourceComponent: Flickable {
+        id: settingsScroll
+        // The About text follows the account's, unless the reader is editing it.
+        Connections {
+            target: backend
+            function onProfileChanged() { aboutField.clear() }
+            function onOwnProfileChanged() {
+                const saved = String(backend.ownProfile.about || "")
+                if (!root.aboutEdited || aboutField.text.trim() === saved) {
+                    aboutField.text = saved
+                    root.aboutEdited = false
+                }
+            }
+        }
         clip: true
         contentWidth: width
         contentHeight: pages.implicitHeight
@@ -531,6 +546,8 @@ ColumnLayout {
                     DialogTextField {
                         id: aboutField
                         objectName: "settingsAboutField"
+                        // Made after the account's About may have arrived.
+                        Component.onCompleted: text = String(backend.ownProfile.about || "")
                         Layout.fillWidth: true
                         maximumLength: 139
                         placeholderText: qsTr("Tell people about yourself")
@@ -1303,5 +1320,6 @@ ColumnLayout {
                 }
             }
         }
+    }
     }
 }
