@@ -4656,9 +4656,10 @@ ApplicationWindow {
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         height: visible ? 64 : 0
-        // Hidden in an open chat and in New chat, as in the phone app.
+        // Hidden in an open chat, in New chat and on a page of Settings, as
+        // in the phone app.
         visible: backend.loggedIn && window.narrow && !window.narrowConversation && !window.newChatOpen
-            && !window.phoneSearch
+            && !window.phoneSearch && !(window.activeSection === "profile" && settingsPane.openSection !== "")
         color: Theme.navigation
 
         Rectangle {

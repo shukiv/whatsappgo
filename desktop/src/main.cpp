@@ -9579,6 +9579,24 @@ QtObject {
         }
         nothingCutOff(QStringLiteral("chat list"));
         snap(QStringLiteral("list"));
+        // The You tab's top page keeps the tabs; a page of Settings opened
+        // from it covers them, as in the phone app.
+        {
+            auto *settings = item("settingsPane");
+            QMetaObject::invokeMethod(mainRoot, "showSection", Q_ARG(QVariant, QStringLiteral("profile")));
+            settle(200);
+            const bool onTop = tabs && tabs->isVisible();
+            if (settings)
+                settings->setProperty("openSection", QStringLiteral("privacy"));
+            settle(200);
+            const bool onPage = tabs && tabs->isVisible();
+            if (settings)
+                settings->setProperty("openSection", QString());
+            QMetaObject::invokeMethod(mainRoot, "showSection", Q_ARG(QVariant, QStringLiteral("chats")));
+            settle(200);
+            require(settings && onTop && !onPage && tabs->isVisible(),
+                    QStringLiteral("the tabs under Settings: top page %1, a page of it %2").arg(onTop).arg(onPage));
+        }
 
         // Holding a row opens its menu and leaves the chat closed; a tap opens it.
         QMetaObject::invokeMethod(chatList, "forceLayout");
