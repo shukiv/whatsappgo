@@ -213,6 +213,11 @@ CREATE TABLE IF NOT EXISTS metadata (
 	if err := s.ensureColumn(ctx, "chats", "disappearing_seconds", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
+	// When the timer was set, in Unix seconds as WhatsApp stamps it; 0 when
+	// unknown. A setting older than the kept one does not replace it.
+	if err := s.ensureColumn(ctx, "chats", "disappearing_set_at", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
 	if err := s.ensureColumn(ctx, "chats", "favorite", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
@@ -2095,6 +2100,49 @@ func (s *Store) SetChatDisappearing(ctx context.Context, chatJID string, seconds
 	 ON CONFLICT(jid) DO UPDATE SET disappearing_seconds=excluded.disappearing_seconds`,
 		chatJID, displayJID(chatJID), seconds)
 	return err
+}
+
+// ChatDisappearing returns a conversation's disappearing-message timer in
+// seconds and when it was set (Unix seconds, 0 when unknown). A chat not
+// stored yet has none.
+func (s *Store) ChatDisappearing(ctx context.Context, chatJID string) (seconds, setAt int64, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT disappearing_seconds,disappearing_set_at FROM chats WHERE jid=?`, chatJID).Scan(&seconds, &setAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, 0, nil
+	}
+	return seconds, setAt, err
+}
+
+// SetChatDisappearingAt records a timer set at setAt (Unix seconds) unless
+// the kept one was set later, as WhatsApp's apps settle two changes that
+// cross. A setting with no time (0) is taken as it comes. It reports
+// whether the timer now differs from before.
+func (s *Store) SetChatDisappearingAt(ctx context.Context, chatJID string, seconds, setAt int64) (bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	var oldSeconds, oldSetAt int64
+	err = tx.QueryRowContext(ctx, `SELECT disappearing_seconds,disappearing_set_at FROM chats WHERE jid=?`, chatJID).Scan(&oldSeconds, &oldSetAt)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return false, err
+	}
+	if setAt != 0 && setAt < oldSetAt {
+		return false, nil
+	}
+	if setAt == 0 {
+		setAt = oldSetAt
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO chats(jid,title,disappearing_seconds,disappearing_set_at) VALUES(?,?,?,?)
+	 ON CONFLICT(jid) DO UPDATE SET disappearing_seconds=excluded.disappearing_seconds,disappearing_set_at=excluded.disappearing_set_at`,
+		chatJID, displayJID(chatJID), seconds, setAt); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return seconds != oldSeconds, nil
 }
 
 // FavoriteChatJIDs lists the chats currently marked favourite. WhatsApp carries

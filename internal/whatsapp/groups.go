@@ -29,6 +29,12 @@ func (c *Client) readGroup(ctx context.Context, value string) (*types.GroupInfo,
 	if info == nil {
 		return nil, errors.New("WhatsApp returned no group information")
 	}
+	// The server's own word on the group's timer, taken whatever is kept.
+	seconds := int64(0)
+	if info.IsEphemeral {
+		seconds = int64(info.DisappearingTimer)
+	}
+	c.adoptTimer(ctx, jid, seconds, 0)
 	return info, nil
 }
 

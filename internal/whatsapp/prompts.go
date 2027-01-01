@@ -345,6 +345,7 @@ func (c *Client) SendPromptAnswer(ctx context.Context, req gateway.PromptAnswerR
 			},
 		},
 	}}
+	c.stampExpiration(ctx, chat, payload)
 	resp, err := c.wa.SendMessage(ctx, chat, payload)
 	if stanzaRefused(err) {
 		// WhatsApp refused the stanza, not the account: see stanzaRefused. The

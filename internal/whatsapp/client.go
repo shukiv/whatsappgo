@@ -435,6 +435,7 @@ func (c *Client) SendText(ctx context.Context, req gateway.TextRequest) (model.M
 		quote.RemoteJID = proto.String(quoteChatJID)
 	}
 	payload := textMessagePayload(req, quote)
+	c.stampExpiration(ctx, chat, payload)
 	resp, err := c.wa.SendMessage(ctx, chat, payload)
 	if err != nil {
 		return model.Message{}, err
@@ -929,6 +930,7 @@ func (c *Client) SendMedia(ctx context.Context, req gateway.MediaRequest) (model
 		payload.StickerMessage.Height = &stickerHeight
 		payload.StickerMessage.IsAnimated = &animatedSticker
 	}
+	c.stampExpiration(ctx, chat, payload)
 	resp, err := c.wa.SendMessage(ctx, chat, payload)
 	if err != nil {
 		return model.Message{}, err

@@ -130,10 +130,13 @@ func (c *Client) SetChatDisappearing(ctx context.Context, chatJID string, second
 	if seconds < 0 {
 		return errors.New("a disappearing-message timer cannot be negative")
 	}
-	if err := c.wa.SetDisappearingTimer(ctx, target, time.Duration(seconds)*time.Second, time.Now()); err != nil {
+	// One moment for the change and its record, so a later report of an
+	// older setting cannot undo it here.
+	settingTS := time.Now()
+	if err := c.wa.SetDisappearingTimer(ctx, target, time.Duration(seconds)*time.Second, settingTS); err != nil {
 		return err
 	}
-	if err := c.store.SetChatDisappearing(ctx, chatJID, seconds); err != nil {
+	if _, err := c.store.SetChatDisappearingAt(ctx, c.store.CanonicalChatJID(ctx, chatJID), seconds, settingTS.Unix()); err != nil {
 		return err
 	}
 	c.emit(gateway.Event{Name: "chat.updated", Data: map[string]any{"jid": chatJID, "disappearing_seconds": seconds}})
@@ -622,6 +625,7 @@ func (c *Client) ForwardMessage(ctx context.Context, fromChatJID, messageID, toC
 			ForwardingScore: proto.Uint32(uint32(original.ForwardingScore) + 1),
 		},
 	}}
+	c.stampExpiration(ctx, chat, payload)
 	resp, err := c.wa.SendMessage(ctx, chat, payload)
 	if err != nil {
 		return model.Message{}, err

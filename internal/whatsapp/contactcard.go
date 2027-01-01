@@ -88,6 +88,7 @@ func (c *Client) SendContactCard(ctx context.Context, req gateway.ContactCardReq
 		waid = contactWAID(results, strings.TrimPrefix(card.Phone, "+"))
 	}
 	payload := contactCardPayload(card, waid, c.replyContext(ctx, req.ChatJID, req.ReplyTo))
+	c.stampExpiration(ctx, chat, payload)
 	resp, err := c.wa.SendMessage(ctx, chat, payload)
 	if err != nil {
 		return model.Message{}, err
