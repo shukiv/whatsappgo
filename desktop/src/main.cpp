@@ -11245,6 +11245,12 @@ QtObject {
             // Beside Settings, Web's start page: a 352 px card, and round
             // buttons for what can be started; New chat opens the chat list's.
             auto *startPage = shownItem("settingsStartPage");
+            // The row lays the page out on a later frame; CI's slower machines
+            // measured it before it had a width.
+            QElapsedTimer startWait;
+            startWait.start();
+            while (startPage && startPage->width() <= 0 && startWait.elapsed() < 3000)
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
             auto *startCard = startPage ? walk(startPage, QStringLiteral("startCard")) : nullptr;
             auto *startNewChat = startPage ? walk(startPage, QStringLiteral("startAction_newChat")) : nullptr;
             const QString start = QStringLiteral("%1 %2 %3 %4")
