@@ -2645,6 +2645,29 @@ func (s *Store) MarkRevoked(ctx context.Context, chatJID, messageID string) erro
 	return tx.Commit()
 }
 
+// QuoteCopyWriters names who wrote a message of this chat that is not
+// stored here, as the replies' copies of it record: every distinct writer
+// they name, none when no reply carries one. It reads the copies
+// MarkRevoked would change.
+func (s *Store) QuoteCopyWriters(ctx context.Context, chatJID, messageID string) ([]string, error) {
+	chatJID = s.canonicalChatJID(ctx, chatJID)
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT reply_copy_sender FROM messages
+ WHERE reply_to=? AND reply_copy<>'' AND reply_copy_chat IN (?,'')`, messageID, chatJID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var writers []string
+	for rows.Next() {
+		var writer string
+		if err := rows.Scan(&writer); err != nil {
+			return nil, err
+		}
+		writers = append(writers, writer)
+	}
+	return writers, rows.Err()
+}
+
 // EditMessage replaces the body, keeping the version it replaces.
 func (s *Store) EditMessage(ctx context.Context, chatJID, messageID, body string) error {
 	chatJID = s.canonicalChatJID(ctx, chatJID)

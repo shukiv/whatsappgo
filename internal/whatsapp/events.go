@@ -787,6 +787,61 @@ func (c *Client) sameWriter(ctx context.Context, info types.MessageInfo, previou
 	return false
 }
 
+// mayRevoke reports whether whoever sent a deletion for everyone may take
+// down the message it names: its writer, or in a group an admin. WhatsApp's
+// apps ignore anything else; taking it let anyone in a group blank another
+// member's message here.
+func (c *Client) mayRevoke(ctx context.Context, info types.MessageInfo, target string) bool {
+	previous, err := c.store.GetMessage(ctx, info.Chat.String(), target)
+	if err == nil && c.sameWriter(ctx, info, previous) {
+		return true
+	}
+	if err != nil {
+		// Not stored here: only replies' copies of it would change, and they
+		// record who wrote it. Every copy must name the sender, since a reply
+		// can claim to quote anyone. This account's own devices are trusted.
+		if info.IsFromMe {
+			return true
+		}
+		writers, copyErr := c.store.QuoteCopyWriters(ctx, info.Chat.String(), target)
+		if copyErr != nil || len(writers) == 0 {
+			return false
+		}
+		all := true
+		for _, writer := range writers {
+			all = all && writer != "" && c.sameWriter(ctx, info, model.Message{SenderJID: writer})
+		}
+		if all {
+			return true
+		}
+	}
+	return info.Chat.Server == types.GroupServer && c.groupAdmin(ctx, info.Chat, info.Sender, info.SenderAlt)
+}
+
+// groupAdmin reports whether any of the addresses is an admin of the group,
+// as WhatsApp lists its members now.
+func (c *Client) groupAdmin(ctx context.Context, group types.JID, addresses ...types.JID) bool {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	info := c.lookUpGroup(ctx, group)
+	if info == nil {
+		return false
+	}
+	for _, p := range info.Participants {
+		if !p.IsAdmin && !p.IsSuperAdmin {
+			continue
+		}
+		for _, member := range []types.JID{p.JID, p.PhoneNumber, p.LID} {
+			for _, address := range addresses {
+				if !member.IsEmpty() && !address.IsEmpty() && member.ToNonAD() == address.ToNonAD() {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 // oneWriter reports whether only one other party writes to this account in a
 // chat: a one-to-one chat, or a channel, whose posts are all in its own name.
 // Groups and status updates have many writers.
@@ -957,6 +1012,9 @@ func (c *Client) handleMessage(evt *waEvents.Message) {
 	}
 	if protocol := evt.Message.GetProtocolMessage(); protocol != nil && protocol.GetType() == waE2E.ProtocolMessage_REVOKE {
 		target := protocol.GetKey().GetID()
+		if !c.mayRevoke(context.Background(), evt.Info, target) {
+			return
+		}
 		_ = c.store.MarkRevoked(context.Background(), evt.Info.Chat.String(), target)
 		c.emit(gateway.Event{Name: "message.revoked", Data: map[string]string{"chat_jid": evt.Info.Chat.String(), "message_id": target}})
 		return
