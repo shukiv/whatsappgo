@@ -257,8 +257,28 @@ phones with Android 9 or newer, signed with the project's release key (see
   the release key, checks its certificate against the published one and
   uploads it to the release.
 
+What a linked device cannot do, on a phone or a computer:
+
+- Settings > Account: changing the number, deleting the account, asking for
+  the account's information, two-step verification, passkeys and the email
+  address belong to the phone WhatsApp was registered on.
+- Linked devices: WhatsAppGo is one itself, and cannot link or list others.
+- Subscriptions, Parental controls, Accounts Center and live location, which
+  WhatsApp Web does not offer either.
+- The default message timer chosen on another device: WhatsAppGo can set the
+  account's default, but nothing tells it the current one.
+
 Not done yet:
 
+- Broadcast lists, events and "Invite a friend".
+- Calls. WhatsAppGo places and answers no calls on any system. The Calls
+  tab lists the call records WhatsApp synchronises, and an incoming call can
+  raise an alert; answer it on the phone that has WhatsApp.
+- A notification that stays. WhatsApp's own app wakes on a push from Google
+  or WhatsApp's servers; WhatsAppGo has no such push, so it holds its
+  connection open in a foreground service, and Android shows a notification
+  for every foreground service. Its "Connection" channel can be hidden in
+  Android's settings for the app.
 - Staying connected after the app is swiped away from the recent apps. Qt
   6.9's activity ends the process when it is destroyed (`System.exit` in
   `QtActivityBase.onDestroy`), daemon and service with it, so notifications
