@@ -23,6 +23,7 @@
 #include <QQuickStyle>
 #include <QLocalServer>
 #include <QLocalSocket>
+#include <QPointer>
 #include <QRegularExpression>
 #include <QSettings>
 #include <QStandardPaths>
@@ -33,6 +34,9 @@
 #include <QPointingDevice>
 #include <QtGui/qtestsupport_gui.h>
 #include <QImage>
+#include <QVideoFrame>
+#include <QVideoFrameFormat>
+#include <QVideoSink>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -50,6 +54,11 @@
 #include <QMenu>
 #include <QQmlProperty>
 #include <QQuickItem>
+#include <QQuickTextDocument>
+#include <QTextBlock>
+#include <QTextDocument>
+#include <QTextLayout>
+#include <QTextOption>
 #include <QScopeGuard>
 #include <QQuickView>
 #include <QStyleHints>
@@ -58,11 +67,13 @@
 #include <QTemporaryDir>
 #include <QtMath>
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <functional>
+#include <tuple>
 #include <vector>
 
 #ifdef Q_OS_UNIX
@@ -73,6 +84,7 @@
 #include <QInputMethod>
 #include <QJniObject>
 #include <sys/system_properties.h>
+#include <android/log.h>
 #include <QtCore/qcoreapplication_platform.h>
 #endif
 
@@ -90,6 +102,11 @@ Q_GUI_EXPORT void qt_handleWheelEvent(QWindow *window, const QPointF &local,
 Q_GUI_EXPORT void qt_handleMouseEvent(QWindow *window, const QPointF &local, const QPointF &global,
                                       Qt::MouseButtons state, Qt::MouseButton button,
                                       QEvent::Type type, Qt::KeyboardModifiers mods, int timestamp);
+
+// And for a key that a shortcut takes, as QtTest delivers one.
+Q_GUI_EXPORT bool qt_sendShortcutOverrideEvent(QObject *o, ulong timestamp, int k, Qt::KeyboardModifiers mods,
+                                               const QString &text = QString(), bool autorep = false,
+                                               ushort count = 1);
 
 namespace {
 
@@ -243,7 +260,10 @@ void reshowAndroidKeyboard()
 
 // Android draws the status and navigation bar icons white unless told the
 // bars are light. With the app's light theme behind them they were white on
-// white. The icons follow the app's theme, not the phone's.
+// white. The icons follow the app's theme, not the phone's, and so does the
+// status bar, which stayed dark in the light theme: it takes the header's
+// colour, as in WhatsApp's app. The navigation bar turns white in the light
+// theme and keeps the phone's colour in the dark one.
 void followThemeWithSystemBars(QQuickWindow *window)
 {
     // shortcut: WindowInsetsController is API 30+; Android 9 and 10 keep the phone's icons.
@@ -251,15 +271,21 @@ void followThemeWithSystemBars(QQuickWindow *window)
         return;
     auto *dark = new QQmlExpression(qmlContext(window), window, QStringLiteral("Theme.dark"), window);
     dark->setNotifyOnValueChanged(true);
-    const auto apply = [dark] {
+    auto *header = new QQmlExpression(qmlContext(window), window, QStringLiteral("Theme.surface"), window);
+    const auto apply = [dark, header] {
         const bool light = !dark->evaluate().toBool();
-        QNativeInterface::QAndroidApplication::runOnAndroidMainThread([light] {
+        const jint headerColour = jint(header->evaluate().value<QColor>().rgba());
+        QNativeInterface::QAndroidApplication::runOnAndroidMainThread([light, headerColour] {
             constexpr jint lightStatusBars = 8;      // APPEARANCE_LIGHT_STATUS_BARS
             constexpr jint lightNavigationBars = 16; // APPEARANCE_LIGHT_NAVIGATION_BARS
             constexpr jint both = lightStatusBars | lightNavigationBars;
             QJniObject activity = QNativeInterface::QAndroidApplication::context();
-            QJniObject controller = activity.callObjectMethod("getWindow", "()Landroid/view/Window;")
-                .callObjectMethod("getInsetsController", "()Landroid/view/WindowInsetsController;");
+            QJniObject androidWindow = activity.callObjectMethod("getWindow", "()Landroid/view/Window;");
+            // Android 15 draws the app behind the bars and ignores these two.
+            static const jint phoneNavigation = androidWindow.callMethod<jint>("getNavigationBarColor", "()I");
+            androidWindow.callMethod<void>("setStatusBarColor", "(I)V", headerColour);
+            androidWindow.callMethod<void>("setNavigationBarColor", "(I)V", light ? headerColour : phoneNavigation);
+            QJniObject controller = androidWindow.callObjectMethod("getInsetsController", "()Landroid/view/WindowInsetsController;");
             if (controller.isValid())
                 controller.callMethod<void>("setSystemBarsAppearance", "(II)V", light ? both : 0, both);
             return QVariant();
@@ -276,17 +302,14 @@ extern "C" void WhatsAppGoSetNotificationHandler(void *handler);
 // The daemon's notifications, posted as Android's (Notifications.java). It is
 // called on one of the daemon's threads, mostly while the app is in the
 // background and Qt's event loop is stopped, so it goes straight to Java.
-static void postAndroidNotification(const char *chat, const char *title, const char *body, const char *icon,
-                                    int silent)
+// The notification is one JSON object (androidNotification in
+// cmd/whatsappd/android.go), which Java reads.
+static void postAndroidNotification(const char *notification)
 {
     const QJniObject context = QNativeInterface::QAndroidApplication::context();
     QJniObject::callStaticMethod<void>(
-        "org/whatsappgo/app/Notifications", "post",
-        "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Z)V",
-        context.object(), QJniObject::fromString(QString::fromUtf8(chat)).object<jstring>(),
-        QJniObject::fromString(QString::fromUtf8(title)).object<jstring>(),
-        QJniObject::fromString(QString::fromUtf8(body)).object<jstring>(),
-        QJniObject::fromString(QString::fromUtf8(icon)).object<jstring>(), jboolean(silent != 0));
+        "org/whatsappgo/app/Notifications", "post", "(Landroid/content/Context;Ljava/lang/String;)V",
+        context.object(), QJniObject::fromString(QString::fromUtf8(notification)).object<jstring>());
 }
 
 // The chat a tapped notification opened the app for, once; otherwise empty.
@@ -348,6 +371,17 @@ bool styleModuleInstalled(const QString &module, const QStringList &roots)
             return true;
     }
     return false;
+}
+
+// Whether a style named in QT_QUICK_CONTROLS_STYLE can load: a module such as
+// org.kde.breeze, one of Qt's own (Fusion is QtQuick.Controls.Fusion), or a
+// path, which is left to Qt.
+bool quickStyleAvailable(const QString &style, const QStringList &roots)
+{
+    if (style.contains(QLatin1Char('/')) || style.contains(QLatin1Char('\\')))
+        return true;
+    return styleModuleInstalled(style, roots)
+        || styleModuleInstalled(QStringLiteral("QtQuick.Controls.") + style, roots);
 }
 
 // Which platform theme to force on Linux, or an empty value to leave Qt's own
@@ -453,6 +487,10 @@ static int runTerminalClient(int argc, char *argv[])
 int main(int argc, char *argv[])
 {
 #ifdef Q_OS_ANDROID
+    // Start-up checkpoints for the emulator smoke test, which now and then
+    // sees nothing after "qt started". Written straight to logcat, as Qt's
+    // own logging may not be up yet.
+    __android_log_write(ANDROID_LOG_INFO, "whatsappgo", "main entered");
     // Qt passes the "applicationArguments" extra of the intent that started
     // the app as arguments, and any other app can start it with one. None of
     // the options below is for a phone, and some remove an account or run a
@@ -520,6 +558,9 @@ int main(int argc, char *argv[])
 #endif
 
     QApplication app(argc, argv);
+#ifdef Q_OS_ANDROID
+    __android_log_write(ANDROID_LOG_INFO, "whatsappgo", "application made");
+#endif
     QApplication::setOrganizationName(QStringLiteral("WhatsAppGo"));
     QApplication::setOrganizationDomain(QStringLiteral("whatsappgo.org"));
     QApplication::setApplicationName(QStringLiteral("WhatsAppGo"));
@@ -638,7 +679,14 @@ int main(int argc, char *argv[])
     // qqc2-desktop-style, which is not installed everywhere and does not exist
     // on Windows or macOS, so it is chosen only when it is actually available
     // and Qt's own default is left alone otherwise. QT_QUICK_CONTROLS_STYLE
-    // still overrides both.
+    // still overrides both, when it can load: Plasma Mobile sets
+    // org.kde.breeze, which an AppImage does not carry, and naming a style
+    // that is missing stops Main.qml from loading at all.
+    if (const auto named = qEnvironmentVariable("QT_QUICK_CONTROLS_STYLE");
+        !named.isEmpty() && !quickStyleAvailable(named, qmlImportRoots())) {
+        qWarning().noquote() << QStringLiteral("The Qt Quick Controls style %1 is not installed; using the default style.").arg(named);
+        qunsetenv("QT_QUICK_CONTROLS_STYLE");
+    }
     if (qEnvironmentVariableIsEmpty("QT_QUICK_CONTROLS_STYLE")) {
 #ifdef Q_OS_LINUX
         // Fusion is named as the fallback so a Linux desktop without
@@ -691,6 +739,10 @@ int main(int argc, char *argv[])
     parser.addOption(scheduleSendTestOption);
     QCommandLineOption channelPostsTestOption(QStringLiteral("channel-posts-test"), QStringLiteral("Verify a followed channel opens onto its posts and offers no composer, nor does a group where only admins send"));
     parser.addOption(channelPostsTestOption);
+    QCommandLineOption touchMenuTestOption(QStringLiteral("touch-menu-test"), QStringLiteral("Verify a tap outside a menu on a phone only closes it, and a tap on a row still runs it"));
+    parser.addOption(touchMenuTestOption);
+    QCommandLineOption voiceGestureTestOption(QStringLiteral("voice-gesture-test"), QStringLiteral("Verify the phone's record button: hold sends, slide left cancels, slide up or a tap locks"));
+    parser.addOption(voiceGestureTestOption);
     QCommandLineOption voiceSeekTestOption(QStringLiteral("voice-seek-test"), QStringLiteral("Verify moving through a recording that is not playing survives the decoder"));
     parser.addOption(voiceSeekTestOption);
     QCommandLineOption desktopEntryTestOption(QStringLiteral("desktop-entry-test"), QStringLiteral("Verify the launcher entry and icon this program writes for itself"));
@@ -1017,6 +1069,8 @@ int main(int argc, char *argv[])
     const bool statusStoriesTest = parser.isSet(statusStoriesTestOption);
     const bool channelPostsTest = parser.isSet(channelPostsTestOption);
     const bool voiceSeekTest = parser.isSet(voiceSeekTestOption);
+    const bool touchMenuTest = parser.isSet(touchMenuTestOption);
+    const bool voiceGestureTest = parser.isSet(voiceGestureTestOption);
     const bool stickerAnimationTest = parser.isSet(stickerAnimationTestOption);
     const bool stickerGridTest = parser.isSet(stickerGridTestOption);
     const bool gifGridTest = parser.isSet(gifGridTestOption);
@@ -1031,7 +1085,7 @@ int main(int argc, char *argv[])
         || layoutRegressionTest || mediaPreviewTest || chatFilterTest || chatRowMenuTest || searchResultsTest || archivedListTest || videoDownloadTest || profileRemovalTest
         || backendLifecycleTest || resizeRenderingTest || channelRowTest
         || messageLayoutTest || messageScrollTest || desktopIntegrationTest || contactInfoTest || statusStoriesTest
-        || channelPostsTest || voiceSeekTest || stickerAnimationTest
+        || channelPostsTest || voiceSeekTest || touchMenuTest || voiceGestureTest || stickerAnimationTest
         || presenceDisplayTest || bundledFontTest || fileDropTest || bugReportTest || updateSettingsTest
         || styleDetectionTest || fileUrlTest || menuPlacementTest || composerDraftTest || narrowLayoutTest
         || !screenshotPath.isEmpty();
@@ -1120,8 +1174,28 @@ int main(int argc, char *argv[])
     // it - and whether anything tried to send a message to a channel instead.
     const auto ownedChannel = QStringLiteral("120363000000000002@newsletter");
     QJsonObject lastChannelPost;
+    // The last message.send of any chat, for the private-reply check.
+    QJsonObject lastTextSend;
     int channelMessageSends = 0;
     int channelTypingReports = 0;
+    // The narrow run's last chat.mute, how many came, and what it left Alice muted until.
+    QJsonObject lastChatMute;
+    int chatMuteRequests = 0;
+    // How many message.delete requests the scroll run's stub received.
+    int messageDeletes = 0;
+    int messageDeletesForMe = 0;
+    int messageEdits = 0;
+    // How many message.star requests to unstar the search run's stub received.
+    int starredUnstars = 0;
+    qint64 aliceMutedUntil = 0;
+    // The narrow run's poll: votes from others for Pizza, and the stub's
+    // connection, so the test can push the daemon's poll.updated event.
+    static int lunchOthers = 1;
+    // The disappearing-timer requests the narrow run's stub received.
+    static QStringList narrowDisappearing;
+    // Alice's disappearing timer, as the stub last set it.
+    static int aliceTimer = 0;
+    static QPointer<QLocalSocket> narrowStubSocket;
     if (searchResultsTest || composerDraftTest || messageScrollTest || bugReportTest
             || channelPostsTest || channelRowTest || archivedListTest || videoDownloadTest || narrowLayoutTest
             || menuPlacementTest) {
@@ -1135,9 +1209,9 @@ int main(int argc, char *argv[])
                                         .arg(stubPath, stubDaemon.errorString());
             return WHATSAPPGO_TEST_FAILURE();
         }
-        QObject::connect(&stubDaemon, &QLocalServer::newConnection, &app, [&stubDaemon, composerDraftTest, messageScrollTest, channelPostsTest, channelRowTest, archivedListTest, narrowLayoutTest, fixtureChannel, ownedChannel, &channelPostRequests, &rejectedDraftSends, &lastChannelPost, &channelMessageSends, &channelTypingReports] {
+        QObject::connect(&stubDaemon, &QLocalServer::newConnection, &app, [&stubDaemon, composerDraftTest, messageScrollTest, channelPostsTest, channelRowTest, archivedListTest, narrowLayoutTest, fixtureChannel, ownedChannel, &channelPostRequests, &rejectedDraftSends, &lastChannelPost, &lastTextSend, &channelMessageSends, &channelTypingReports, &lastChatMute, &chatMuteRequests, &aliceMutedUntil, &messageDeletes, &messageDeletesForMe, &messageEdits, searchResultsTest, &starredUnstars] {
             auto *socket = stubDaemon.nextPendingConnection();
-            QObject::connect(socket, &QLocalSocket::readyRead, socket, [socket, composerDraftTest, messageScrollTest, channelPostsTest, channelRowTest, archivedListTest, narrowLayoutTest, fixtureChannel, ownedChannel, &channelPostRequests, &rejectedDraftSends, &lastChannelPost, &channelMessageSends, &channelTypingReports] {
+            QObject::connect(socket, &QLocalSocket::readyRead, socket, [socket, composerDraftTest, messageScrollTest, channelPostsTest, channelRowTest, archivedListTest, narrowLayoutTest, fixtureChannel, ownedChannel, &channelPostRequests, &rejectedDraftSends, &lastChannelPost, &lastTextSend, &channelMessageSends, &channelTypingReports, &lastChatMute, &chatMuteRequests, &aliceMutedUntil, &messageDeletes, &messageDeletesForMe, &messageEdits, searchResultsTest, &starredUnstars] {
                 while (socket->canReadLine()) {
                     const auto request = QJsonDocument::fromJson(socket->readLine()).object();
                     const auto method = request.value(QStringLiteral("method")).toString();
@@ -1146,7 +1220,39 @@ int main(int argc, char *argv[])
                     // not erase its fixture or involve a real account.
                     if (messageScrollTest && method == QStringLiteral("messages.list"))
                         continue;
+                    if (messageScrollTest && method == QStringLiteral("message.delete"))
+                        ++messageDeletes;
+                    if (messageScrollTest && method == QStringLiteral("message.delete_for_me"))
+                        ++messageDeletesForMe;
+                    if (messageScrollTest && method == QStringLiteral("message.edit"))
+                        ++messageEdits;
                     QJsonValue result = QJsonObject{};
+                    // Three starred messages, newest first: one's own in a
+                    // one-to-one chat, a saved contact's in a group, and one from
+                    // a saved contact whose name is Hebrew and push name is not.
+                    if (searchResultsTest && method == QStringLiteral("messages.starred")) {
+                        const auto now = QDateTime::currentMSecsSinceEpoch();
+                        result = QJsonObject{{QStringLiteral("items"), QJsonArray{
+                            QJsonObject{{QStringLiteral("id"), QStringLiteral("s1")}, {QStringLiteral("chat_jid"), QStringLiteral("573001234567@s.whatsapp.net")},
+                                        {QStringLiteral("chat_title"), QStringLiteral("Karen Gomez")}, {QStringLiteral("from_me"), true},
+                                        {QStringLiteral("kind"), QStringLiteral("text")}, {QStringLiteral("body"), QStringLiteral("See you at noon")},
+                                        {QStringLiteral("status"), QStringLiteral("read")}, {QStringLiteral("timestamp"), now - 60000},
+                                        {QStringLiteral("starred"), true}},
+                            QJsonObject{{QStringLiteral("id"), QStringLiteral("s2")}, {QStringLiteral("chat_jid"), QStringLiteral("120363000000000001@g.us")},
+                                        {QStringLiteral("chat_title"), QStringLiteral("Family")}, {QStringLiteral("from_me"), false},
+                                        {QStringLiteral("sender_jid"), QStringLiteral("573001234568@s.whatsapp.net")}, {QStringLiteral("sender_name"), QStringLiteral("Ana")},
+                                        {QStringLiteral("sender_contact"), QStringLiteral("Ana Maria")},
+                                        {QStringLiteral("kind"), QStringLiteral("text")}, {QStringLiteral("body"), QStringLiteral("Dinner on Friday, ") + QStringLiteral("and then a long walk by the river ").repeated(20)},
+                                        {QStringLiteral("timestamp"), now - 120000}, {QStringLiteral("starred"), true}},
+                            QJsonObject{{QStringLiteral("id"), QStringLiteral("s3")}, {QStringLiteral("chat_jid"), QStringLiteral("573001110001@s.whatsapp.net")},
+                                        {QStringLiteral("chat_title"), QStringLiteral("\u05D3\u05E0\u05D4")}, {QStringLiteral("from_me"), false},
+                                        {QStringLiteral("sender_jid"), QStringLiteral("573001110001@s.whatsapp.net")}, {QStringLiteral("sender_name"), QStringLiteral("Sam")},
+                                        {QStringLiteral("kind"), QStringLiteral("text")}, {QStringLiteral("body"), QStringLiteral("Lunch?")},
+                                        {QStringLiteral("timestamp"), now - 180000}, {QStringLiteral("starred"), true}}}}};
+                    }
+                    if (searchResultsTest && method == QStringLiteral("message.star")
+                            && !request.value(QStringLiteral("params")).toObject().value(QStringLiteral("starred")).toBool(true))
+                        ++starredUnstars;
                     // One followed channel whose name and description are both
                     // far wider than the panel, and written right to left.
                     if (channelRowTest && method == QStringLiteral("channels.list")) {
@@ -1170,6 +1276,17 @@ int main(int argc, char *argv[])
                     if (request.value(QStringLiteral("method")).toString() == QStringLiteral("status.get")) {
                         result = QJsonObject{{QStringLiteral("logged_in"), true},
                                              {QStringLiteral("state"), QStringLiteral("connected")}};
+                        if (searchResultsTest)
+                            result = QJsonObject{{QStringLiteral("logged_in"), true}, {QStringLiteral("state"), QStringLiteral("connected")},
+                                                 {QStringLiteral("user_name"), QStringLiteral("Dana Test")}};
+                    }
+                    if (narrowLayoutTest && method == QStringLiteral("chat.mute")) {
+                        lastChatMute = request.value(QStringLiteral("params")).toObject();
+                        ++chatMuteRequests;
+                        const auto seconds = lastChatMute.value(QStringLiteral("duration_seconds")).toInteger();
+                        aliceMutedUntil = !lastChatMute.value(QStringLiteral("value")).toBool() ? 0
+                            : seconds > 0 ? QDateTime::currentMSecsSinceEpoch() + seconds * 1000
+                                          : 4102444800000LL; // "Always": far ahead, as the daemon reports it
                     }
                     if (narrowLayoutTest && method == QStringLiteral("contact.about"))
                         result = QJsonObject{{QStringLiteral("about"), QStringLiteral("Out walking the dog")}};
@@ -1179,10 +1296,12 @@ int main(int argc, char *argv[])
                         result = QJsonObject{{QStringLiteral("phone"), QStringLiteral("15550000001")},
                                              {QStringLiteral("chat"), QJsonObject{{QStringLiteral("jid"), QStringLiteral("15550000001@s.whatsapp.net")},
                                                                                   {QStringLiteral("title"), QStringLiteral("Alice")},
+                                                                                  {QStringLiteral("muted_until"), aliceMutedUntil},
                                                                                   {QStringLiteral("display_phone"), QStringLiteral("+1 555-000-0001")}}}};
                     if (narrowLayoutTest && method == QStringLiteral("status.get"))
                         result = QJsonObject{{QStringLiteral("logged_in"), true},
                                              {QStringLiteral("state"), QStringLiteral("connected")},
+                                             {QStringLiteral("connected"), true},
                                              {QStringLiteral("user_jid"), QStringLiteral("15550000099:3@s.whatsapp.net")},
                                              {QStringLiteral("user_phone"), QStringLiteral("+1 555-000-0099")}};
                     // The address book, A to Z as the daemon sends it.
@@ -1204,6 +1323,8 @@ int main(int argc, char *argv[])
                         if (!params.value(QStringLiteral("archived")).toBool() && params.value(QStringLiteral("offset")).toInt() == 0) {
                             chats.append(QJsonObject{{QStringLiteral("jid"), QStringLiteral("15550000001@s.whatsapp.net")},
                                                      {QStringLiteral("title"), QStringLiteral("Alice")},
+                                                     {QStringLiteral("muted_until"), aliceMutedUntil},
+                                                     {QStringLiteral("disappearing_seconds"), aliceTimer},
                                                      {QStringLiteral("last_message_preview"), QStringLiteral("See you at the station at eight, the one by the river")},
                                                      {QStringLiteral("last_message_at"), 1790000000000LL},
                                                      {QStringLiteral("unread_count"), 2}});
@@ -1214,15 +1335,20 @@ int main(int argc, char *argv[])
                                                      {QStringLiteral("last_message_at"), 1789999990000LL}});
                             // Someone the phone has not saved, as the daemon
                             // describes them.
-                            chats.append(QJsonObject{{QStringLiteral("jid"), QStringLiteral("201850896818405@lid")},
-                                                     {QStringLiteral("title"), QStringLiteral("MADASEAL")},
-                                                     {QStringLiteral("unsaved_number"), QStringLiteral("+57 310 8863302")},
-                                                     {QStringLiteral("push_name"), QStringLiteral("MADASEAL")},
+                            chats.append(QJsonObject{{QStringLiteral("jid"), QStringLiteral("100000000000099@lid")},
+                                                     {QStringLiteral("title"), QStringLiteral("NIGHTOWL")},
+                                                     {QStringLiteral("unsaved_number"), QStringLiteral("+57 300 7654321")},
+                                                     {QStringLiteral("push_name"), QStringLiteral("NIGHTOWL")},
                                                      {QStringLiteral("last_message_preview"), QStringLiteral("Buenos días")},
                                                      {QStringLiteral("last_message_at"), 1789999980000LL}});
                         }
                         result = chats;
                     }
+                    // Two matches in Alice's chat, newest first, for any words.
+                    if (narrowLayoutTest && method == QStringLiteral("messages.search")
+                            && request.value(QStringLiteral("params")).toObject().value(QStringLiteral("chat_jid")).toString() == QStringLiteral("15550000001@s.whatsapp.net"))
+                        result = QJsonArray{QJsonObject{{QStringLiteral("id"), QStringLiteral("narrow-long")}, {QStringLiteral("chat_jid"), QStringLiteral("15550000001@s.whatsapp.net")}},
+                                            QJsonObject{{QStringLiteral("id"), QStringLiteral("narrow-1")}, {QStringLiteral("chat_jid"), QStringLiteral("15550000001@s.whatsapp.net")}}};
                     if (narrowLayoutTest && method == QStringLiteral("messages.list")) {
                         const auto params = request.value(QStringLiteral("params")).toObject();
                         QJsonArray messages;
@@ -1241,7 +1367,35 @@ int main(int argc, char *argv[])
                             messages.append(message(QStringLiteral("narrow-2"), true, QStringLiteral("Yes, see you at the station at eight"), 1789999950000LL));
                             messages.append(message(QStringLiteral("narrow-long"), false, QStringList(120, QStringLiteral("chorizo")).join(QLatin1Char(' ')), 1790000000000LL));
                         }
-                        result = QJsonObject{{QStringLiteral("messages"), messages}, {QStringLiteral("has_more"), false}};
+                        // A chat with older messages still to load.
+                        const bool partial = params.value(QStringLiteral("chat_jid")).toString() == QStringLiteral("15550000003@s.whatsapp.net");
+                        if (partial)
+                            for (const auto &id : {QStringLiteral("partial-1"), QStringLiteral("partial-2")})
+                                messages.append(QJsonObject{{QStringLiteral("id"), id}, {QStringLiteral("chat_jid"), QStringLiteral("15550000003@s.whatsapp.net")},
+                                                            {QStringLiteral("from_me"), true}, {QStringLiteral("kind"), QStringLiteral("text")},
+                                                            {QStringLiteral("body"), QStringLiteral("Later")}, {QStringLiteral("timestamp"), 1790000000000LL},
+                                                            {QStringLiteral("status"), QStringLiteral("read")}});
+                        // Two polls: anyone may pick several in the first, one
+                        // in the second, which is this account's own.
+                        if (params.value(QStringLiteral("chat_jid")).toString() == QStringLiteral("15550000005@s.whatsapp.net"))
+                            // MSVC cannot take structured bindings into the
+                            // lambdas QStringLiteral expands to, so no tuple.
+                            for (int poll = 0; poll < 2; ++poll) {
+                                const bool fromMe = poll == 1;
+                                messages.append(QJsonObject{{QStringLiteral("id"), fromMe ? QStringLiteral("poll-2") : QStringLiteral("poll-1")},
+                                                            {QStringLiteral("chat_jid"), QStringLiteral("15550000005@s.whatsapp.net")},
+                                                            {QStringLiteral("sender_jid"), fromMe ? QString() : QStringLiteral("15550000005@s.whatsapp.net")},
+                                                            {QStringLiteral("from_me"), fromMe}, {QStringLiteral("kind"), QStringLiteral("poll")},
+                                                            {QStringLiteral("body"), fromMe ? QStringLiteral("Coming?") : QStringLiteral("Lunch?")}, {QStringLiteral("timestamp"), 1790000000000LL},
+                                                            {QStringLiteral("status"), fromMe ? QStringLiteral("read") : QStringLiteral("received")}});
+                            }
+                        // A chat nobody has asked the phone about yet.
+                        if (params.value(QStringLiteral("chat_jid")).toString() == QStringLiteral("15550000004@s.whatsapp.net"))
+                            messages.append(QJsonObject{{QStringLiteral("id"), QStringLiteral("fresh-1")}, {QStringLiteral("chat_jid"), QStringLiteral("15550000004@s.whatsapp.net")},
+                                                        {QStringLiteral("from_me"), true}, {QStringLiteral("kind"), QStringLiteral("text")},
+                                                        {QStringLiteral("body"), QStringLiteral("Hi")}, {QStringLiteral("timestamp"), 1790000000000LL},
+                                                        {QStringLiteral("status"), QStringLiteral("read")}});
+                        result = QJsonObject{{QStringLiteral("messages"), messages}, {QStringLiteral("has_more"), partial}};
                     }
                     // Sixty chats, enough to scroll, and two archived ones.
                     // Each answer moves one more chat from the bottom to the
@@ -1311,7 +1465,24 @@ int main(int argc, char *argv[])
                             // account is not one of them; every other lets it.
                             const auto asked = params.value(QStringLiteral("chat_jid")).toString();
                             result = QJsonObject{{QStringLiteral("jid"), asked},
-                                                 {QStringLiteral("can_send"), asked != QStringLiteral("120363000000000003@g.us")}};
+                                                 {QStringLiteral("can_send"), asked != QStringLiteral("120363000000000003@g.us")},
+                                                 {QStringLiteral("participants"), QJsonArray{
+                                                     QJsonObject{{QStringLiteral("jid"), QStringLiteral("100000000000001@lid")},
+                                                                 {QStringLiteral("name"), QStringLiteral("Zoe Adams")},
+                                                                 {QStringLiteral("contact_name"), QStringLiteral("Zoe Adams")},
+                                                                 {QStringLiteral("contact_first_name"), QStringLiteral("Zoe")}},
+                                                     QJsonObject{{QStringLiteral("jid"), QStringLiteral("100000000000002@lid")},
+                                                                 {QStringLiteral("name"), QStringLiteral("Me myself")},
+                                                                 {QStringLiteral("is_self"), true}},
+                                                     QJsonObject{{QStringLiteral("jid"), QStringLiteral("100000000000004@lid")},
+                                                                 {QStringLiteral("name"), QStringLiteral("Carl")},
+                                                                 {QStringLiteral("push_name"), QStringLiteral("Carl")}},
+                                                     QJsonObject{{QStringLiteral("jid"), QStringLiteral("573001234567@s.whatsapp.net")},
+                                                                 {QStringLiteral("name"), QStringLiteral("+573001234567")}},
+                                                     QJsonObject{{QStringLiteral("jid"), QStringLiteral("100000000000003@lid")},
+                                                                 {QStringLiteral("name"), QStringLiteral("Ana Bell")},
+                                                                 {QStringLiteral("contact_name"), QStringLiteral("Ana Bell")},
+                                                                 {QStringLiteral("contact_first_name"), QStringLiteral("Ana")}}}}};
                         } else if (method == QStringLiteral("channel.messages")) {
                             if (params.value(QStringLiteral("jid")).toString() == fixtureChannel)
                                 ++channelPostRequests;
@@ -1324,6 +1495,48 @@ int main(int argc, char *argv[])
                                 {QStringLiteral("has_more"), false}};
                         }
                     }
+                    if (narrowLayoutTest && method == QStringLiteral("privacy.default_timer.set"))
+                        narrowDisappearing << QStringLiteral("default=")
+                                + QString::number(request.value(QStringLiteral("params")).toObject().value(QStringLiteral("seconds")).toInt());
+                    if (narrowLayoutTest && method == QStringLiteral("chat.disappearing")) {
+                        const auto params = request.value(QStringLiteral("params")).toObject();
+                        narrowDisappearing << params.value(QStringLiteral("chat_jid")).toString() + QLatin1Char('=')
+                                + QString::number(params.value(QStringLiteral("duration_seconds")).toInt());
+                        if (params.value(QStringLiteral("chat_jid")).toString() == QStringLiteral("15550000001@s.whatsapp.net"))
+                            aliceTimer = params.value(QStringLiteral("duration_seconds")).toInt();
+                    }
+                    // This account's choices in the polls.
+                    static QHash<QString, QStringList> pollChoices{{QStringLiteral("poll-1"), {QStringLiteral("Sushi")}},
+                                                                   {QStringLiteral("poll-2"), {QStringLiteral("Yes")}}};
+                    if (narrowLayoutTest)
+                        narrowStubSocket = socket;
+                    if (narrowLayoutTest && (method == QStringLiteral("poll.info") || method == QStringLiteral("poll.vote"))) {
+                        const auto params = request.value(QStringLiteral("params")).toObject();
+                        const auto id = params.value(QStringLiteral("message_id")).toString();
+                        if (method == QStringLiteral("poll.vote")) {
+                            QStringList chosen;
+                            for (const auto &value : params.value(QStringLiteral("options")).toArray())
+                                chosen << value.toString();
+                            pollChoices[id] = chosen;
+                            result = QJsonObject{{QStringLiteral("ok"), true}};
+                        } else {
+                            const bool lunch = id == QStringLiteral("poll-1");
+                            const auto chosen = pollChoices.value(id);
+                            const auto option = [&chosen](const QString &name, int others) {
+                                return QJsonObject{{QStringLiteral("name"), name}, {QStringLiteral("count"), others + int(chosen.contains(name))},
+                                                   {QStringLiteral("selected"), chosen.contains(name)}};
+                            };
+                            result = lunch
+                                ? QJsonObject{{QStringLiteral("question"), QStringLiteral("Lunch?")}, {QStringLiteral("limit"), 0},
+                                              {QStringLiteral("options"), QJsonArray{option(QStringLiteral("Pizza"), lunchOthers),
+                                                                                     option(QStringLiteral("Sushi"), 1)}}}
+                                : QJsonObject{{QStringLiteral("question"), QStringLiteral("Coming?")}, {QStringLiteral("limit"), 1},
+                                              {QStringLiteral("options"), QJsonArray{option(QStringLiteral("Yes"), 0), option(QStringLiteral("No"), 0),
+                                                                                     option(QStringList(12, QStringLiteral("Perhaps")).join(QLatin1Char(' ')), 0)}}};
+                        }
+                    }
+                    if (method == QStringLiteral("message.send"))
+                        lastTextSend = request.value(QStringLiteral("params")).toObject();
                     QJsonObject response{{QStringLiteral("version"), 1},
                                                {QStringLiteral("id"), request.value(QStringLiteral("id"))},
                                                {QStringLiteral("result"), result}};
@@ -1398,6 +1611,7 @@ int main(int argc, char *argv[])
     if (applicationWindow != nullptr)
         installResizeRepaintGuard(applicationWindow);
 #ifdef Q_OS_ANDROID
+    qInfo("whatsappgo: window loaded %d", applicationWindow != nullptr);
     if (applicationWindow != nullptr) {
         applicationWindow->installEventFilter(new AndroidCloseToBackground(applicationWindow));
         followThemeWithSystemBars(applicationWindow);
@@ -1792,7 +2006,843 @@ int main(int argc, char *argv[])
             ? EXIT_SUCCESS
             : EXIT_FAILURE;
     }
+    if (voiceGestureTest) {
+        // WhatsApp's phone app records while the green button is held and
+        // sends on release; a slide left throws it away, a slide up or a tap
+        // locks it. Nothing may be sent except by a release after a hold.
+        struct Finger : QTest::QTouchEventSequence {
+            Finger(QWindow *window, QPointingDevice *device) : QTest::QTouchEventSequence(window, device, false) {}
+        };
+        QPointingDevice *finger = QTest::createTouchDevice();
+        const auto wait = [](int milliseconds) {
+            QEventLoop pause;
+            QTimer::singleShot(milliseconds, &pause, &QEventLoop::quit);
+            pause.exec();
+        };
+        QQmlComponent harnessComponent(&engine);
+        harnessComponent.setData(R"QML(
+import QtQuick
+import QtQuick.Controls
+import org.whatsappgo
+ApplicationWindow {
+    id: harness
+    width: 400; height: 600; visible: true
+    property string log: ""
+    function note(what) { log += what + "," }
+    VoiceHoldButton {
+        objectName: "holdButton"
+        x: 330; y: 520; width: 52; height: 52
+        cancelDistance: 130; lockDistance: 90
+        onSendTextRequested: harness.note("text")
+        onRecordStarted: harness.note("start")
+        onRecordLocked: harness.note("lock")
+        onRecordCanceled: harness.note("cancel")
+        onRecordReleased: harness.note("send")
+    }
+    QtObject {
+        id: fakeRecorder
+        objectName: "fakeRecorder"
+        property bool paused: false
+        property bool canPause: true
+        property real elapsed: 15000
+        property var levels: [0.2, 0.8, 0.5]
+    }
+    VoiceRecordingPanel {
+        objectName: "panel"
+        y: 100; width: 400
+        recorder: fakeRecorder
+        onDiscardRequested: harness.note("discard")
+        onPauseRequested: { harness.note("pause"); fakeRecorder.paused = true }
+        onResumeRequested: { harness.note("resume"); fakeRecorder.paused = false }
+        onSendRequested: harness.note("panelsend")
+    }
+}
+)QML", QUrl(QStringLiteral("qrc:/voice-gesture-test.qml")));
+        std::unique_ptr<QObject> harness(harnessComponent.create());
+        auto *window = qobject_cast<QQuickWindow *>(harness.get());
+        auto *button = harness ? harness->findChild<QObject *>(QStringLiteral("holdButton")) : nullptr;
+        auto *panel = harness ? harness->findChild<QObject *>(QStringLiteral("panel")) : nullptr;
+        if (!window || !button || !panel) {
+            qWarning() << "the voice gesture test window did not load" << harnessComponent.errorString();
+            return WHATSAPPGO_TEST_FAILURE();
+        }
+        QCoreApplication::processEvents();
+        const QPoint centre(356, 546);
+        // Presses, holds, slides by the given steps and releases where the
+        // finger ended; returns what the button reported.
+        const auto gesture = [&](int holdMilliseconds, QPoint slide) {
+            harness->setProperty("log", QString());
+            Finger(window, finger).press(0, centre, window).commit();
+            QCoreApplication::processEvents();
+            QPoint at = centre;
+            for (int step = 1; step <= 10; ++step) {
+                at = centre + slide * step / 10;
+                Finger(window, finger).move(0, at, window).commit();
+                QCoreApplication::processEvents();
+            }
+            if (holdMilliseconds > 0)
+                wait(holdMilliseconds);
+            Finger(window, finger).release(0, at, window).commit();
+            QCoreApplication::processEvents();
+            return harness->property("log").toString();
+        };
+        const QString tapped = gesture(0, QPoint());
+        const QString held = gesture(600, QPoint());
+        const QString slidLeft = gesture(600, QPoint(-160, 0));
+        const QString slidUp = gesture(600, QPoint(0, -120));
+        const QString wobbled = gesture(600, QPoint(-40, -30));
+        button->setProperty("hasText", true);
+        const QString textTap = gesture(0, QPoint());
+        const QString textSlidOff = gesture(0, QPoint(-200, 0));
+        button->setProperty("hasText", false);
+        if (tapped != QStringLiteral("start,lock,") || held != QStringLiteral("start,send,")
+                || slidLeft != QStringLiteral("start,cancel,") || slidUp != QStringLiteral("start,lock,")
+                || wobbled != QStringLiteral("start,send,") || textTap != QStringLiteral("text,")
+                || !textSlidOff.isEmpty() || button->property("holding").toBool()) {
+            qWarning() << "the record button reported: tap" << tapped << "hold" << held << "slide left" << slidLeft
+                       << "slide up" << slidUp << "small wobble" << wobbled << "tap with text" << textTap
+                       << "text press slid off" << textSlidOff;
+            return WHATSAPPGO_TEST_FAILURE();
+        }
+        // The locked panel: Pause turns into Continue and shows the length;
+        // the bin and Send report themselves.
+        const auto tapItem = [&](const char *name) {
+            auto *item = qobject_cast<QQuickItem *>(panel->findChild<QObject *>(QLatin1String(name)));
+            if (!item || !item->isVisible())
+                return false;
+            const QPoint at = item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint();
+            Finger(window, finger).press(0, at, window).commit();
+            QCoreApplication::processEvents();
+            Finger(window, finger).release(0, at, window).commit();
+            QCoreApplication::processEvents();
+            return true;
+        };
+        harness->setProperty("log", QString());
+        auto *length = qobject_cast<QQuickItem *>(panel->findChild<QObject *>(QStringLiteral("voiceRecordingLength")));
+        auto *time = qobject_cast<QQuickItem *>(panel->findChild<QObject *>(QStringLiteral("voiceRecordingTime")));
+        const bool runningShown = time && time->isVisible() && length && !length->isVisible()
+            && time->property("text").toString() == QStringLiteral("0:15");
+        const bool paused = tapItem("voicePauseButton") && length->isVisible() && !time->isVisible();
+        const bool resumed = tapItem("voicePauseButton") && !length->isVisible();
+        tapItem("voiceDiscardButton");
+        tapItem("voiceSendButton");
+        const QString panelLog = harness->property("log").toString();
+        if (!runningShown || !paused || !resumed || panelLog != QStringLiteral("pause,resume,discard,panelsend,")) {
+            qWarning() << "the recording panel: running shown" << runningShown << "paused" << paused
+                       << "resumed" << resumed << "reported" << panelLog;
+            return WHATSAPPGO_TEST_FAILURE();
+        }
+        // Without a recorder that can pause there is no Pause to offer.
+        harness->findChild<QObject *>(QStringLiteral("fakeRecorder"))->setProperty("canPause", false);
+        QCoreApplication::processEvents();
+        if (tapItem("voicePauseButton")) {
+            qWarning() << "the recording panel offered Pause to a recorder that cannot pause";
+            return WHATSAPPGO_TEST_FAILURE();
+        }
+        return EXIT_SUCCESS;
+    }
+
+    if (touchMenuTest) {
+        // On a phone a tap outside a menu only closes it. Let through, it
+        // also reached what lay under the menu: closing the chat menu by
+        // tapping the chat opened a photo. A desktop click still goes through.
+        {
+            struct Finger : QTest::QTouchEventSequence {
+                Finger(QWindow *window, QPointingDevice *device) : QTest::QTouchEventSequence(window, device, false) {}
+            };
+            QPointingDevice *finger = QTest::createTouchDevice();
+            for (const bool touchFirst : {true, false}) {
+                QQmlComponent menuComponent(&engine);
+                menuComponent.setData(R"QML(
+import QtQuick
+import QtQuick.Window
+import org.whatsappgo
+Window {
+    id: top
+    width: 400; height: 400; visible: true
+    property alias menu: menu
+    property int taps: 0
+    MouseArea { anchors.fill: parent; onClicked: top.taps++ }
+    WhatsAppMenuPopup { id: menu; x: 10; y: 10; Item { width: 100; height: 40 } }
+}
+)QML", QUrl(QStringLiteral("qrc:/menu-outside-tap-test.qml")));
+                std::unique_ptr<QObject> menuWindow(menuComponent.create());
+                auto *window = qobject_cast<QQuickWindow *>(menuWindow.get());
+                auto *menu = window ? window->property("menu").value<QObject *>() : nullptr;
+                if (!menu) {
+                    qWarning() << "the menu test window did not load" << menuComponent.errorString();
+                    return WHATSAPPGO_TEST_FAILURE();
+                }
+                menu->setProperty("touchFirst", touchFirst);
+                QMetaObject::invokeMethod(menu, "open");
+                for (int waited = 0; waited < 40 && !menu->property("opened").toBool(); ++waited) {
+                    QEventLoop pause;
+                    QTimer::singleShot(25, &pause, &QEventLoop::quit);
+                    pause.exec();
+                }
+                Finger(window, finger).press(0, QPoint(300, 300), window).commit();
+                QCoreApplication::processEvents();
+                Finger(window, finger).release(0, QPoint(300, 300), window).commit();
+                QCoreApplication::processEvents();
+                const int taps = window->property("taps").toInt();
+                if (menu->property("opened").toBool() || taps != (touchFirst ? 0 : 1)) {
+                    qWarning() << "a tap outside a menu, touch-first" << touchFirst << "left it open"
+                               << menu->property("opened").toBool() << "and reached the window" << taps << "times";
+                    return WHATSAPPGO_TEST_FAILURE();
+                }
+            }
+        }
+        // A message's menu and its reaction row open together. On a phone
+        // both swallow a tap outside them, but a tap on a menu row must still
+        // run it: a modal row on top took that tap as one outside itself and
+        // closed both.
+        {
+            struct Finger : QTest::QTouchEventSequence {
+                Finger(QWindow *window, QPointingDevice *device) : QTest::QTouchEventSequence(window, device, false) {}
+            };
+            QPointingDevice *finger = QTest::createTouchDevice();
+            const auto waitFor = [](const std::function<bool()> &done) {
+                for (int waited = 0; waited < 40 && !done(); ++waited) {
+                    QEventLoop pause;
+                    QTimer::singleShot(25, &pause, &QEventLoop::quit);
+                    pause.exec();
+                }
+                return done();
+            };
+            QQmlComponent harnessComponent(&engine);
+            harnessComponent.setData(R"QML(
+import QtQuick
+import QtQuick.Controls
+import org.whatsappgo
+ApplicationWindow {
+    id: harness
+    width: 500; height: 700; visible: true
+    property string infoMessageId: ""
+    property int behindTaps: 0
+    MouseArea { anchors.fill: parent; onClicked: harness.behindTaps++ }
+    MessageDelegate {
+        objectName: "touchDelegate"
+        y: 40; width: 500
+        touchFirst: true
+        modelData: ({ id: "touch-menu-test", kind: "text", body: "Hello", from_me: true, timestamp: 0, status: "read" })
+        onInfoRequested: message => harness.infoMessageId = String(message.id || "")
+    }
+}
+)QML", QUrl(QStringLiteral("qrc:/touch-menu-test.qml")));
+            std::unique_ptr<QObject> harness(harnessComponent.create());
+            auto *window = qobject_cast<QQuickWindow *>(harness.get());
+            auto *delegate = harness ? harness->findChild<QObject *>(QStringLiteral("touchDelegate")) : nullptr;
+            if (!window || !delegate) {
+                qWarning() << "the message menu test window did not load" << harnessComponent.errorString();
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+            QCoreApplication::processEvents();
+            const auto tap = [&](QPoint at) {
+                Finger(window, finger).press(0, at, window).commit();
+                QCoreApplication::processEvents();
+                Finger(window, finger).release(0, at, window).commit();
+                QCoreApplication::processEvents();
+            };
+            QObject *menu = nullptr;
+            QObject *tray = nullptr;
+            const auto openPair = [&] {
+                QMetaObject::invokeMethod(delegate, "openMessageMenuAt", Q_ARG(QVariant, 150), Q_ARG(QVariant, 250));
+                return waitFor([&] {
+                    menu = delegate->findChild<QObject *>(QStringLiteral("messageContextMenu"));
+                    tray = delegate->findChild<QObject *>(QStringLiteral("quickReactionPopup"));
+                    return menu && tray && menu->property("opened").toBool() && tray->property("opened").toBool();
+                });
+            };
+            const auto pairClosed = [&] {
+                return waitFor([&] { return !menu->property("visible").toBool() && !tray->property("visible").toBool(); });
+            };
+            // A tap on a menu row runs it and closes both.
+            if (!openPair()) {
+                qWarning() << "the message menu and its reaction row did not open";
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+            auto *info = qobject_cast<QQuickItem *>(delegate->findChild<QObject *>(QStringLiteral("messageInfoAction")));
+            if (!info || !info->isVisible()) {
+                qWarning() << "the message menu has no Info row";
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+            tap(info->mapToScene(QPointF(info->width() / 2, info->height() / 2)).toPoint());
+            const bool rowRan = waitFor([&] { return harness->property("infoMessageId").toString() == QStringLiteral("touch-menu-test"); });
+            if (!rowRan || !pairClosed()) {
+                qWarning() << "a tap on the menu's Info row ran it" << rowRan << "menu open" << menu->property("visible").toBool()
+                           << "reaction row open" << tray->property("visible").toBool();
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+            // A tap on a reaction sends it and closes both: the tray closes
+            // only through the reaction, so a closed pair means it ran.
+            if (!openPair()) {
+                qWarning() << "the message menu did not open for the reaction";
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+            // The tray's buttons are items in the window's overlay, not
+            // children of the popup object.
+            QQuickItem *reaction = nullptr;
+            const std::function<void(QQuickItem *)> find = [&](QQuickItem *item) {
+                for (auto *child : item->childItems()) {
+                    if (!reaction && child->objectName() == QStringLiteral("quickReactionButton") && child->isVisible())
+                        reaction = child;
+                    find(child);
+                }
+            };
+            find(window->contentItem()->parentItem() ? window->contentItem()->parentItem() : window->contentItem());
+            if (!reaction) {
+                qWarning() << "the reaction row has no reaction to tap";
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+            tap(reaction->mapToScene(QPointF(reaction->width() / 2, reaction->height() / 2)).toPoint());
+            if (!pairClosed()) {
+                qWarning() << "a tap on a reaction left the menu open" << menu->property("visible").toBool()
+                           << "and the reaction row open" << tray->property("visible").toBool();
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+            // A tap outside both closes both and reaches nothing under them.
+            if (!openPair()) {
+                qWarning() << "the message menu did not open a second time";
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+            const int behindBefore = harness->property("behindTaps").toInt();
+            tap(QPoint(480, 680));
+            if (!pairClosed() || harness->property("behindTaps").toInt() != behindBefore) {
+                qWarning() << "a tap outside the message menu: menu open" << menu->property("visible").toBool()
+                           << "reaction row open" << tray->property("visible").toBool()
+                           << "reached the window" << harness->property("behindTaps").toInt() - behindBefore << "times";
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+            // A mouse click on a row runs it too, on the desktop.
+            delegate->setProperty("touchFirst", false);
+            harness->setProperty("infoMessageId", QString());
+            if (!openPair()) {
+                qWarning() << "the message menu did not open for the mouse";
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+            ulong clickTime = 1000000;
+            const QPointF infoAt = info->mapToScene(QPointF(info->width() / 2, info->height() / 2));
+            qt_handleMouseEvent(window, infoAt, window->mapToGlobal(infoAt.toPoint()), Qt::LeftButton, Qt::LeftButton,
+                                QEvent::MouseButtonPress, Qt::NoModifier, clickTime += 16);
+            QCoreApplication::processEvents();
+            qt_handleMouseEvent(window, infoAt, window->mapToGlobal(infoAt.toPoint()), Qt::NoButton, Qt::LeftButton,
+                                QEvent::MouseButtonRelease, Qt::NoModifier, clickTime += 16);
+            QCoreApplication::processEvents();
+            const bool clickRan = waitFor([&] { return harness->property("infoMessageId").toString() == QStringLiteral("touch-menu-test"); });
+            if (!clickRan || !pairClosed()) {
+                qWarning() << "a mouse click on the menu's Info row ran it" << clickRan << "menu open" << menu->property("visible").toBool()
+                           << "reaction row open" << tray->property("visible").toBool();
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+            // In Web's dark theme a sent bubble's time and ticks take the
+            // bubble's green-grey and a read mark is light blue; a phone and
+            // the light theme keep the muted grey and blue.
+            {
+                auto *theme = engine.singletonInstance<QObject *>(QStringLiteral("org.whatsappgo"), QStringLiteral("Theme"));
+                auto *time = delegate->findChild<QObject *>(QStringLiteral("messageTime"));
+                auto *ticks = delegate->findChild<QObject *>(QStringLiteral("readReceipt"));
+                if (!theme || !time || !ticks)
+                    return WHATSAPPGO_TEST_FAILURE();
+                const QString previousMode = theme->property("preferredMode").toString();
+                const bool previousPalette = theme->property("androidPalette").toBool();
+                const auto meta = [&] {
+                    QCoreApplication::processEvents();
+                    const QString read = ticks->property("markColor").value<QColor>().name();
+                    ticks->setProperty("status", QStringLiteral("delivered"));
+                    const QString delivered = ticks->property("markColor").value<QColor>().name();
+                    ticks->setProperty("status", QStringLiteral("read"));
+                    return time->property("color").value<QColor>().name() + QLatin1Char(' ') + read + QLatin1Char(' ') + delivered;
+                };
+                theme->setProperty("preferredMode", QStringLiteral("dark"));
+                theme->setProperty("androidPalette", false);
+                const QString webDark = meta();
+                theme->setProperty("androidPalette", true);
+                const QString androidDark = meta();
+                theme->setProperty("preferredMode", QStringLiteral("light"));
+                theme->setProperty("androidPalette", false);
+                const QString webLight = meta();
+                theme->setProperty("preferredMode", previousMode);
+                theme->setProperty("androidPalette", previousPalette);
+                if (webDark != QStringLiteral("#a1b8af #53bdeb #a1b8af") || androidDark != QStringLiteral("#8d9599 #007bfc #8d9599")
+                        || webLight != QStringLiteral("#54545a #007bfc #54545a")) {
+                    qWarning() << "a sent bubble's time, read mark and unread ticks: Web dark" << webDark << "Android dark" << androidDark
+                               << "light" << webLight;
+                    return WHATSAPPGO_TEST_FAILURE();
+                }
+            }
+        }
+        // A phone draws a message's link, number, address and date as
+        // WhatsApp's app does, and holding one of them opens what can be done
+        // with it instead of the message's menu.
+        {
+            auto *theme = engine.singletonInstance<QObject *>(QStringLiteral("org.whatsappgo"), QStringLiteral("Theme"));
+            if (!theme)
+                return WHATSAPPGO_TEST_FAILURE();
+            // Android's dark theme is its own, measured off a phone; the
+            // desktop keeps Web's, and the light theme is unchanged.
+            {
+                const QString previousMode = theme->property("preferredMode").toString();
+                const auto colours = [&] {
+                    QStringList found;
+                    for (const char *name : {"chatBackground", "surface", "incomingBubble", "composer", "outgoingBubble", "primary",
+                                             "daySeparator", "textMuted", "unreadSeparator", "unreadSeparatorText"})
+                        found << theme->property(name).value<QColor>().name();
+                    return found.join(QLatin1Char(' '));
+                };
+                // Quotes: box in and out, quoted words in and out, "You" name
+                // and bar, the other person's name and bar.
+                const auto quotes = [&] {
+                    QStringList found;
+                    for (const char *name : {"replyBackgroundIncoming", "replyBackgroundOutgoing", "replyTextIncoming", "replyTextOutgoing",
+                                             "replyOwnName", "replyOwnBar", "replyOtherName", "replyOtherBar"})
+                        found << theme->property(name).value<QColor>().name();
+                    return found.join(QLatin1Char(' '));
+                };
+                theme->setProperty("preferredMode", QStringLiteral("dark"));
+                theme->setProperty("androidPalette", true);
+                const QString androidDark = colours();
+                const QString androidDarkQuotes = quotes();
+                theme->setProperty("androidPalette", false);
+                const QString webDark = colours();
+                const QString webDarkQuotes = quotes();
+                theme->setProperty("preferredMode", QStringLiteral("light"));
+                theme->setProperty("androidPalette", true);
+                const QString androidLight = colours();
+                const QString androidLightQuotes = quotes();
+                theme->setProperty("androidPalette", false);
+                const QString webLight = colours();
+                const QString webLightQuotes = quotes();
+                theme->setProperty("preferredMode", previousMode);
+                if (androidDark != QStringLiteral("#0a1014 #0a1014 #20272b #20272b #144d37 #21c063 #12181c #8d9599 #12181c #f7f8fa")
+                        || webDark != QStringLiteral("#161717 #161717 #242626 #242626 #144d37 #21c063 #1d1f1f #abacac #1d1f1f #fafafa")
+                        || androidLight != webLight
+                        || androidDarkQuotes != QStringLiteral("#1d2429 #134333 #8d9599 #a1b4ad #a6e5c0 #21c063 #dbd3ff #a791ff")
+                        || webDarkQuotes != QStringLiteral("#1d1e1e #103e2c #a5a5a5 #9fb2ab #fc9775 #fc9775 #53bdeb #53bdeb")
+                        || androidLightQuotes != QStringLiteral("#f6f5f4 #d6f3cf #5b6368 #4d5c56 #144634 #1daa61 #28285a #5e47de")
+                        || webLightQuotes != QStringLiteral("#f6f5f4 #f0efed #626262 #54545a #c4532d #c4532d #027eb5 #027eb5")) {
+                    qWarning() << "palettes: Android dark" << androidDark << "Web dark" << webDark
+                               << "Android light" << androidLight << "Web light" << webLight
+                               << "quotes" << androidDarkQuotes << "|" << webDarkQuotes << "|" << androidLightQuotes << "|" << webLightQuotes;
+                    return WHATSAPPGO_TEST_FAILURE();
+                }
+            }
+            // Names in tooltips are never read as markup, whatever the style.
+            for (const QString &name : {QStringLiteral("<img src=\"http://example.invalid/a.png\">"),
+                                        QStringLiteral("&lt;b&gt;bold&lt;/b&gt;"), QStringLiteral("Ana <b>Bell</b>")}) {
+                QVariant shown;
+                QMetaObject::invokeMethod(theme, "toolTipText", Q_RETURN_ARG(QVariant, shown), Q_ARG(QVariant, name));
+                if (Qt::mightBeRichText(shown.toString()) || shown.toString().remove(QChar(0x2060)) != name) {
+                    qWarning() << "tooltip text" << name << "became" << shown;
+                    return WHATSAPPGO_TEST_FAILURE();
+                }
+            }
+            theme->setProperty("touchLinks", true);
+            const auto rich = [&](const QString &text) {
+                QVariant answer;
+                QMetaObject::invokeMethod(theme, "messageRichText", Q_RETURN_ARG(QVariant, answer), Q_ARG(QVariant, text),
+                                          Q_ARG(QVariant, QVariant()), Q_ARG(QVariant, false), Q_ARG(QVariant, false));
+                return answer.toString();
+            };
+            const QString sample = QStringLiteral("[TEST links] https://example.com/test?a=1 phone +57 300 1234567 mail test@example.com date 31/12/2026");
+            const QString shown = rich(sample);
+            const bool allFound = shown.contains(QStringLiteral("href=\"https://example.com/test?a=1\""))
+                && shown.contains(QStringLiteral("href=\"tel:+573001234567\""))
+                && shown.contains(QStringLiteral("href=\"mailto:test@example.com\""))
+                && shown.contains(QStringLiteral("href=\"whatsappgo-date:\""))
+                && shown.contains(QStringLiteral("text-decoration:underline"));
+            const bool noneWrong = !rich(QStringLiteral("server 192.168.1.1 at 20:14, code 12345, year 2026, v1.2.3"))
+                                        .contains(QStringLiteral("href="));
+            // A sender writes this text: long hostile runs are answered at once.
+            QElapsedTimer hostile;
+            hostile.start();
+            rich(QStringLiteral("1 ").repeated(50000));
+            rich(QString(100000, QLatin1Char('a')) + QLatin1Char('@'));
+            rich(QStringLiteral("1-").repeated(50000));
+            rich(QStringLiteral("a.").repeated(50000) + QLatin1Char('@'));
+            rich(QStringLiteral("1/").repeated(50000));
+            const qint64 hostileTook = hostile.elapsed();
+            if (!allFound || !noneWrong || hostileTook > 2000) {
+                qWarning() << "a message's links on a phone: all found" << allFound << "none wrong" << noneWrong
+                           << "long texts took" << hostileTook << "ms" << shown;
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+            // WhatsApp's formatting: the markers go, the styles stay, and text
+            // that only looks like it is left as written.
+            {
+                const QString formatted = rich(QStringLiteral("[TEST fmt] *bold* _italic_ ~strike~ `mono`"));
+                const bool styled = formatted.contains(QStringLiteral("<b>bold</b>"))
+                    && formatted.contains(QStringLiteral("<i>italic</i>")) && formatted.contains(QStringLiteral("<s>strike</s>"))
+                    && formatted.contains(QStringLiteral("background-color:")) && formatted.contains(QStringLiteral("\">mono</code>"))
+                    // A phone has none of the families Qt's <code> asks for.
+                    && formatted.contains(QStringLiteral("'Droid Sans Mono'"))
+                    && !formatted.contains(QLatin1Char('*')) && !formatted.contains(QLatin1Char('`'));
+                const bool nested = rich(QStringLiteral("*_both_* and _*both*_")).contains(QStringLiteral("<b><i>both</i></b> and <i><b>both</b></i>"));
+                // WhatsApp Web's code is smaller and muted on a faint box; the
+                // phone keeps the body's size.
+                const QString codeMode = theme->property("preferredMode").toString();
+                const bool codePalette = theme->property("androidPalette").toBool();
+                theme->setProperty("preferredMode", QStringLiteral("light"));
+                theme->setProperty("androidPalette", false);
+                const QString webCode = rich(QStringLiteral("`mono`"));
+                theme->setProperty("androidPalette", true);
+                const QString phoneCode = rich(QStringLiteral("`mono`"));
+                theme->setProperty("androidPalette", codePalette);
+                theme->setProperty("preferredMode", codeMode);
+                const bool codeLook = webCode.contains(QStringLiteral("background-color:#0a0b141a;color:#a60b141a;font-size:13px;\">mono</code>"))
+                    && phoneCode.contains(QStringLiteral("background-color:#eceff1;\">mono</code>"));
+                const QString block = rich(QStringLiteral("before\n```\nline *one*\n_two_\n```\nafter *x*"));
+                const bool blockKept = block.contains(QStringLiteral("line *one*<br>_two_</code>"))
+                    && block.contains(QStringLiteral("after <b>x</b>"));
+                const bool listed = rich(QStringLiteral("* first\n- second")).startsWith(QStringLiteral("•&nbsp;first<br>•&nbsp;second"));
+                // Text after a mention or a block runs on in its line: a dash
+                // there is not a list.
+                QVariantMap ana;
+                ana.insert(QStringLiteral("jid"), QStringLiteral("15550000001@s.whatsapp.net"));
+                ana.insert(QStringLiteral("name"), QStringLiteral("Ana"));
+                const QVariant mentioned = QVariantList{ana};
+                QVariant afterMention;
+                QMetaObject::invokeMethod(theme, "mentionRichText", Q_RETURN_ARG(QVariant, afterMention),
+                                          Q_ARG(QVariant, QStringLiteral("Thanks @15550000001 - see you * soon, and `x` - y")),
+                                          Q_ARG(QVariant, mentioned), Q_ARG(QVariant, -1));
+                const bool runsOn = afterMention.toString().contains(QStringLiteral("@Ana"))
+                    && !afterMention.toString().contains(QStringLiteral("•"))
+                    && !rich(QStringLiteral("a ```b``` - c")).contains(QStringLiteral("•"));
+                bool untouched = true;
+                for (const auto &plain : {QStringLiteral("snake_case_name"), QStringLiteral("2*3*4"), QStringLiteral("a * b * c"),
+                                          QStringLiteral("*not bold *"), QStringLiteral("** __ ~~"), QStringLiteral("``` alone")})
+                    untouched = untouched && !rich(plain).contains(QLatin1Char('<'));
+                const bool linkWhole = rich(QStringLiteral("see https://example.com/a_b_c/*x*/~y~ now"))
+                    .contains(QStringLiteral("href=\"https://example.com/a_b_c/*x*/~y~\""));
+                QElapsedTimer formatting;
+                formatting.start();
+                rich(QStringLiteral("*a ").repeated(40000));
+                rich(QString(100000, QLatin1Char('_')));
+                rich(QStringLiteral("*a_b~c`").repeated(15000));
+                rich(QStringLiteral(" *x").repeated(30000) + QStringLiteral("x* ").repeated(30000));
+                rich(QStringLiteral("```").repeated(30001));
+                const qint64 formattingTook = formatting.elapsed();
+                if (!styled || !nested || !codeLook || !blockKept || !listed || !runsOn || !untouched || !linkWhole || formattingTook > 2000) {
+                    qWarning() << "WhatsApp formatting: styled" << styled << "nested" << nested << "code" << webCode << phoneCode << "block" << blockKept
+                               << "list" << listed << "no list after a mention" << runsOn << afterMention.toString()
+                               << "plain text untouched" << untouched << "link whole" << linkWhole
+                               << "long texts took" << formattingTook << "ms" << formatted << block;
+                    return WHATSAPPGO_TEST_FAILURE();
+                }
+            }
+
+            struct Finger : QTest::QTouchEventSequence {
+                Finger(QWindow *window, QPointingDevice *device) : QTest::QTouchEventSequence(window, device, false) {}
+            };
+            QPointingDevice *finger = QTest::createTouchDevice();
+            const auto wait = [](int milliseconds) {
+                QEventLoop pause;
+                QTimer::singleShot(milliseconds, &pause, &QEventLoop::quit);
+                pause.exec();
+            };
+            QQmlComponent harnessComponent(&engine);
+            harnessComponent.setData(R"QML(
+import QtQuick
+import QtQuick.Controls
+import org.whatsappgo
+ApplicationWindow {
+    id: linksWindow
+    width: 500; height: 700; visible: true
+    property string replied: ""
+    property string selected: ""
+    MessageDelegate {
+        objectName: "linksDelegate"
+        y: 40; width: 500
+        touchFirst: true
+        onReplyRequested: (messageId, body) => linksWindow.replied += messageId + ","
+        onSelectionStarted: message => linksWindow.selected += message.id + ","
+        modelData: ({ id: "touch-links-test", kind: "text", from_me: false, timestamp: 0, status: "read",
+                      body: "[TEST links] https://example.com/test?a=1 phone +57 300 1234567 mail test@example.com date 31/12/2026" })
+    }
+}
+)QML", QUrl(QStringLiteral("qrc:/touch-links-test.qml")));
+            std::unique_ptr<QObject> harness(harnessComponent.create());
+            auto *window = qobject_cast<QQuickWindow *>(harness.get());
+            auto *delegate = harness ? harness->findChild<QObject *>(QStringLiteral("linksDelegate")) : nullptr;
+            auto *body = delegate ? delegate->findChild<QQuickItem *>(QStringLiteral("messageBodyText")) : nullptr;
+            auto *editor = body ? body->findChild<QQuickItem *>(QStringLiteral("messageBody")) : nullptr;
+            if (!window || !body || !editor) {
+                qWarning() << "the message links test window did not load" << harnessComponent.errorString();
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+            wait(100);
+            const int dottedLines = body->property("dottedRuns").toList().size();
+            // The middle of a word of the message, as a point in the window.
+            const auto pointAt = [&](const QString &word) {
+                QString plain;
+                QMetaObject::invokeMethod(editor, "getText", Q_RETURN_ARG(QString, plain), Q_ARG(int, 0), Q_ARG(int, 1000));
+                const int index = plain.indexOf(word) + word.size() / 2;
+                QRectF at;
+                QMetaObject::invokeMethod(editor, "positionToRectangle", Q_RETURN_ARG(QRectF, at), Q_ARG(int, index));
+                return editor->mapToScene(at.center()).toPoint();
+            };
+            const auto hold = [&](QPoint where) {
+                Finger(window, finger).press(0, where, window).commit();
+                QCoreApplication::processEvents();
+                wait(int(QGuiApplication::styleHints()->mousePressAndHoldInterval()) + 400);
+                Finger(window, finger).release(0, where, window).commit();
+                QCoreApplication::processEvents();
+                wait(50);
+            };
+            const auto opened = [&](const char *name) {
+                auto *popup = delegate->findChild<QObject *>(QLatin1String(name));
+                return popup && popup->property("visible").toBool();
+            };
+            const auto closeAll = [&] {
+                if (auto *sheet = delegate->findChild<QObject *>(QStringLiteral("detectedItemSheet")))
+                    QMetaObject::invokeMethod(sheet, "close");
+                QMetaObject::invokeMethod(delegate, "closeActionPopups");
+                wait(400);
+            };
+            hold(pointAt(QStringLiteral("1234567")));
+            auto *sheet = delegate->findChild<QObject *>(QStringLiteral("detectedItemSheet"));
+            const bool numberSheet = sheet && sheet->property("visible").toBool()
+                && sheet->property("kind").toString() == QStringLiteral("phone")
+                && sheet->property("value").toString() == QStringLiteral("+57 300 1234567")
+                && !opened("messageContextMenu");
+            closeAll();
+            hold(pointAt(QStringLiteral("test@example")));
+            const bool emailSheet = sheet && sheet->property("visible").toBool()
+                && sheet->property("kind").toString() == QStringLiteral("email") && !opened("messageContextMenu");
+            closeAll();
+            hold(pointAt(QStringLiteral("example.com/test")));
+            const bool linkSheet = sheet && sheet->property("visible").toBool()
+                && sheet->property("kind").toString() == QStringLiteral("link") && !opened("messageContextMenu");
+            closeAll();
+            hold(pointAt(QStringLiteral("phone")));
+            // No text is selected in a bubble on a phone: the hold selects
+            // the message, with its reactions and no menu.
+            const bool wordMenu = harness->property("selected").toString() == QStringLiteral("touch-links-test,")
+                && opened("quickReactionPopup") && !opened("messageContextMenu")
+                && !(sheet && sheet->property("visible").toBool())
+                && !editor->property("selectByMouse").toBool() && editor->property("selectedText").toString().isEmpty();
+            closeAll();
+            hold(pointAt(QStringLiteral("31/12")));
+            const bool dateMenu = harness->property("selected").toString() == QStringLiteral("touch-links-test,touch-links-test,")
+                && !opened("messageContextMenu") && !(sheet && sheet->property("visible").toBool());
+            closeAll();
+            // Pulled to the right past the arrow, a bubble starts a reply; a
+            // short pull springs back and does nothing.
+            const auto pull = [&](QPoint from, int dx, int dy) {
+                Finger(window, finger).press(0, from, window).commit();
+                QCoreApplication::processEvents();
+                for (int step = 1; step <= 10; ++step) {
+                    Finger(window, finger).move(0, from + QPoint(dx * step / 10, dy * step / 10), window).commit();
+                    QCoreApplication::processEvents();
+                    wait(16);
+                }
+                Finger(window, finger).release(0, from + QPoint(dx, dy), window).commit();
+                QCoreApplication::processEvents();
+                wait(250);
+            };
+            harness->setProperty("replied", QString());
+            pull(pointAt(QStringLiteral("phone")), 30, 0);
+            const bool shortPullIgnored = harness->property("replied").toString().isEmpty()
+                && qFuzzyIsNull(delegate->property("swipeOffset").toReal());
+            pull(pointAt(QStringLiteral("phone")), 110, 0);
+            const bool swipeReplied = harness->property("replied").toString() == QStringLiteral("touch-links-test,")
+                && qFuzzyIsNull(delegate->property("swipeOffset").toReal());
+            closeAll();
+            if (!shortPullIgnored || !swipeReplied) {
+                theme->setProperty("touchLinks", false);
+                qWarning() << "swipe to reply: a short pull ignored" << shortPullIgnored << "a long one replied" << swipeReplied
+                           << harness->property("replied").toString() << "offset" << delegate->property("swipeOffset");
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+            // In a list the same bubbles still scroll up and down.
+            {
+                QQmlComponent listComponent(&engine);
+                listComponent.setData(R"QML(
+import QtQuick
+import QtQuick.Controls
+import org.whatsappgo
+ApplicationWindow {
+    id: listWindow
+    width: 400; height: 400; visible: true
+    property string replied: ""
+    ListView {
+        objectName: "swipeList"
+        anchors.fill: parent
+        model: 30
+        delegate: MessageDelegate {
+            required property int index
+            width: 400
+            touchFirst: true
+            modelData: ({ id: "row-" + index, kind: "text", from_me: index % 2 === 0, timestamp: 0, status: "read",
+                          body: "A row of text to scroll past, number " + index })
+            onReplyRequested: (messageId, body) => listWindow.replied += messageId + ","
+        }
+    }
+}
+)QML", QUrl(QStringLiteral("qrc:/swipe-list-test.qml")));
+                std::unique_ptr<QObject> listHarness(listComponent.create());
+                auto *listWindow = qobject_cast<QQuickWindow *>(listHarness.get());
+                auto *list = listHarness ? listHarness->findChild<QQuickItem *>(QStringLiteral("swipeList")) : nullptr;
+                if (!listWindow || !list) {
+                    qWarning() << "the swipe list test window did not load" << listComponent.errorString();
+                    return WHATSAPPGO_TEST_FAILURE();
+                }
+                wait(100);
+                const QPoint start(200, 300);
+                Finger(listWindow, finger).press(0, start, listWindow).commit();
+                QCoreApplication::processEvents();
+                for (int step = 1; step <= 12; ++step) {
+                    Finger(listWindow, finger).move(0, start + QPoint(step, -20 * step), listWindow).commit();
+                    QCoreApplication::processEvents();
+                    wait(16);
+                }
+                Finger(listWindow, finger).release(0, start + QPoint(12, -240), listWindow).commit();
+                QCoreApplication::processEvents();
+                wait(300);
+                const qreal scrolled = list->property("contentY").toReal();
+                const QString listReplies = listHarness->property("replied").toString();
+                if (scrolled < 100 || !listReplies.isEmpty()) {
+                    qWarning() << "a vertical drag over bubbles scrolled" << scrolled << "and replied to" << listReplies;
+                    return WHATSAPPGO_TEST_FAILURE();
+                }
+            }
+            theme->setProperty("touchLinks", false);
+            if (dottedLines < 3 || !numberSheet || !emailSheet || !linkSheet || !wordMenu || !dateMenu) {
+                qWarning() << "holding a message's link, number or address: dotted lines" << dottedLines
+                           << "number" << numberSheet << "address" << emailSheet << "link" << linkSheet
+                           << "a word selects the message" << wordMenu << "a date too" << dateMenu;
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+        }
+        return EXIT_SUCCESS;
+    }
     if (voiceSeekTest) {
+        // A file chosen on a desktop is already a path the daemon can read;
+        // only Android's content:// addresses are copied.
+        {
+            QString picked;
+            const auto chosen = QUrl::fromLocalFile(QDir::tempPath() + QStringLiteral("/chosen.png")).toString();
+            if (!QMetaObject::invokeMethod(&backend, "pickedFile", Q_RETURN_ARG(QString, picked), Q_ARG(QString, chosen))
+                    || picked != chosen)
+                return WHATSAPPGO_TEST_FAILURE();
+        }
+        // A video's picture is painted on the CPU on the desktop and drawn by
+        // the GPU on Android, where a decoder's frame is a GPU texture. Either
+        // way the player's frames reach it, and the thumbnail over a GIF
+        // gives way once the first one does.
+        for (const bool gpu : {false, true}) {
+            QQmlComponent pictureComponent(&engine, QUrl(QStringLiteral("qrc:/qt/qml/org/whatsappgo/qml/VideoPicture.qml")));
+            std::unique_ptr<QObject> picture(pictureComponent.createWithInitialProperties({{QStringLiteral("gpu"), gpu}}));
+            auto *output = picture ? picture->property("output").value<QObject *>() : nullptr;
+            auto *sink = output ? output->property("videoSink").value<QVideoSink *>() : nullptr;
+            if (!sink || QByteArray(output->metaObject()->className()).contains("VideoSurface") == gpu
+                    || picture->property("hasFrame").toBool()) {
+                qWarning() << "VideoPicture gave no sink, or the wrong one, for gpu" << gpu << pictureComponent.errorString();
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+            QVideoFrame frame(QVideoFrameFormat(QSize(16, 8), QVideoFrameFormat::Format_RGBX8888));
+            if (frame.map(QVideoFrame::WriteOnly)) {
+                memset(frame.bits(0), 0x80, frame.mappedBytes(0));
+                frame.unmap();
+            }
+            sink->setVideoFrame(frame);
+            if (!picture->property("hasFrame").toBool()) {
+                qWarning() << "VideoPicture did not see its first frame, gpu" << gpu;
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+        }
+        // A number keeps its order when the keyboard writes right to left. A
+        // text field takes the keyboard's direction for text without letters,
+        // and with a Hebrew keyboard "+57 300 1234567" read "1234567 300 57+".
+        {
+            QQmlComponent infoComponent(&engine);
+            infoComponent.setData(R"QML(
+import QtQuick
+import org.whatsappgo
+CopyableInfoText { objectName: "number"; width: 300; height: 40; text: "+57 300 1234567" }
+)QML", QUrl(QStringLiteral("qrc:/number-direction-test.qml")));
+            std::unique_ptr<QObject> info(infoComponent.create());
+            auto *editor = info ? info->findChild<QQuickItem *>(QStringLiteral("numberText")) : nullptr;
+            auto *document = editor ? editor->property("textDocument").value<QQuickTextDocument *>() : nullptr;
+            if (!document || !document->textDocument()) {
+                qWarning() << "the number test field did not load" << infoComponent.errorString();
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+            QTextOption rightToLeft = document->textDocument()->defaultTextOption();
+            rightToLeft.setTextDirection(Qt::RightToLeft);
+            document->textDocument()->setDefaultTextOption(rightToLeft);
+            const QString shown = editor->property("text").toString();
+            const auto xAt = [&](int position) {
+                QRectF at;
+                QMetaObject::invokeMethod(editor, "positionToRectangle", Q_RETURN_ARG(QRectF, at), Q_ARG(int, position));
+                return at.x();
+            };
+            // Carets inside the digit runs, between 5|7 and 6|7: the ends of
+            // a run sit on a direction boundary, where the caret may go either way.
+            const qreal countryAt = xAt(shown.indexOf(QStringLiteral("57")) + 1);
+            const qreal lastDigitsAt = xAt(shown.lastIndexOf(QLatin1Char('7')));
+            if (countryAt >= lastDigitsAt) {
+                qWarning() << "a number in a right-to-left field is drawn backwards: 5|7 at" << countryAt << "6|7 at" << lastDigitsAt;
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+            // Which texts count as a number, and a sender's long text is
+            // answered at once rather than by backtracking through it.
+            auto *theme = engine.singletonInstance<QObject *>(QStringLiteral("org.whatsappgo"), QStringLiteral("Theme"));
+            const auto numberOnly = [&](const QString &text) {
+                QVariant answer;
+                QMetaObject::invokeMethod(theme, "numberOnly", Q_RETURN_ARG(QVariant, answer), Q_ARG(QVariant, text));
+                return answer.toBool();
+            };
+            QElapsedTimer hostile;
+            hostile.start();
+            const bool longTextRefused = !numberOnly(QString(200000, QLatin1Char('1')) + QLatin1Char('a'));
+            if (!theme || !numberOnly(QStringLiteral("+57 300 1234567")) || !numberOnly(QStringLiteral("(03) 555-0100"))
+                    || numberOnly(QStringLiteral("call 555 0100")) || numberOnly(QStringLiteral("+ - ( )"))
+                    || numberOnly(QString()) || !longTextRefused || hostile.elapsed() > 500) {
+                qWarning() << "Theme.numberOnly answers wrongly, or took" << hostile.elapsed() << "ms on a long text";
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+            // The same number sent as a message.
+            QQmlComponent bodyComponent(&engine);
+            bodyComponent.setData(R"QML(
+import QtQuick
+import org.whatsappgo
+SelectableMessageText { width: 300; height: 40; plainText: "+57 300 1234567" }
+)QML", QUrl(QStringLiteral("qrc:/message-number-direction-test.qml")));
+            std::unique_ptr<QObject> body(bodyComponent.create());
+            auto *bodyEditor = body ? body->findChild<QQuickItem *>(QStringLiteral("messageBody")) : nullptr;
+            auto *bodyDocument = bodyEditor ? bodyEditor->property("textDocument").value<QQuickTextDocument *>() : nullptr;
+            if (!bodyDocument || !bodyDocument->textDocument()) {
+                qWarning() << "the message number test did not load" << bodyComponent.errorString();
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+            bodyDocument->textDocument()->setDefaultTextOption(rightToLeft);
+            const QString bodyShown = bodyDocument->textDocument()->toPlainText();
+            const auto bodyXAt = [&](int position) {
+                QRectF at;
+                QMetaObject::invokeMethod(bodyEditor, "positionToRectangle", Q_RETURN_ARG(QRectF, at), Q_ARG(int, position));
+                return at.x();
+            };
+            const qreal bodyCountryAt = bodyXAt(bodyShown.indexOf(QStringLiteral("57")) + 1);
+            const qreal bodyLastDigitsAt = bodyXAt(bodyShown.lastIndexOf(QLatin1Char('7')));
+            if (bodyShown.contains(QChar(0x2066)) || bodyCountryAt >= bodyLastDigitsAt) {
+                qWarning() << "a number sent as a message is drawn backwards: 5|7 at" << bodyCountryAt << "6|7 at" << bodyLastDigitsAt << bodyShown;
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+        }
+        // The recorder makes its microphone at the first recording, not when
+        // it is created: on Android it is created just before the permission
+        // is asked, and an input made then never records.
+        {
+            QQmlComponent recorderComponent(&engine, QUrl(QStringLiteral("qrc:/qt/qml/org/whatsappgo/qml/VoiceRecorder.qml")));
+            std::unique_ptr<QObject> recorder(recorderComponent.create());
+            if (!recorder || recorder->property("microphone").value<QObject *>() != nullptr)
+                return WHATSAPPGO_TEST_FAILURE();
+            if (!QMetaObject::invokeMethod(recorder.get(), "begin")
+                    || recorder->property("microphone").value<QObject *>() == nullptr)
+                return WHATSAPPGO_TEST_FAILURE();
+            QMetaObject::invokeMethod(recorder.get(), "cancel");
+            QCoreApplication::processEvents();
+        }
         // Dragging the handle of a recording that is not playing asks for a
         // position before the player has a length to measure it against. The
         // position is kept and placed once it does, and placing it makes the
@@ -1864,6 +2914,21 @@ int main(int argc, char *argv[])
             qWarning().noquote() << QStringLiteral("dragged to six tenths, started at %1 of %2")
                                         .arg(landed).arg(measured);
             return WHATSAPPGO_TEST_FAILURE();
+        }
+        // The voice speed reaches the player while it plays.
+        {
+            QObject *player = nullptr;
+            for (auto *child : playback->findChildren<QObject *>())
+                if (QByteArray(child->metaObject()->className()).contains("MediaPlayer"))
+                    player = child;
+            playback->setProperty("voiceRate", 1.5);
+            QCoreApplication::processEvents();
+            const qreal applied = player ? player->property("playbackRate").toReal() : 0;
+            playback->setProperty("voiceRate", 1.0);
+            if (!qFuzzyCompare(applied, 1.5)) {
+                qWarning() << "a voice note at 1.5x plays at" << applied << (player ? "" : "(no player found)");
+                return WHATSAPPGO_TEST_FAILURE();
+            }
         }
         // And keep moving through it, which is what a second drag does.
         for (const double fraction : {0.2, 0.9, 0.45, 0.05}) {
@@ -2461,6 +3526,33 @@ int main(int argc, char *argv[])
         if (!composerBar->property("visible").toBool() || readOnlyBar->property("visible").toBool()
                 || !dropArea->property("enabled").toBool())
             return WHATSAPPGO_TEST_FAILURE();
+        // Under a group's name WhatsApp's app lists who is in it: the people
+        // this phone saved by first name, then "~" and the others' own names,
+        // then numbers, with this account last.
+        {
+            auto *subtitle = applicationWindow->findChild<QObject *>(QStringLiteral("contactPresenceLabel"));
+            const QString line = subtitle ? subtitle->property("text").toString() : QString();
+            if (line != QStringLiteral("\u2068Ana\u2069, \u2068Zoe\u2069, \u2068~\u00a0Carl\u2069, \u2068+573001234567\u2069, You")
+                    || subtitle->property("elide").toInt() != Qt::ElideRight) {
+                qWarning() << "group subtitle:" << line;
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+            // With no picture, WhatsApp's app and Web both draw a group as
+            // the outline of people on grey, not as its letter.
+            auto *avatar = applicationWindow->findChild<QObject *>(QStringLiteral("conversationAvatar"));
+            auto *theme = engine.singletonInstance<QObject *>(QStringLiteral("org.whatsappgo"), QStringLiteral("Theme"));
+            const bool desktopIcon = avatar && avatar->property("groupIcon").toBool() && avatar->property("personIcon").toBool()
+                && !avatar->property("paletted").toBool();
+            theme->setProperty("androidPalette", true);
+            settle(50);
+            const bool phoneIcon = avatar && avatar->property("groupIcon").toBool() && avatar->property("personIcon").toBool()
+                && !avatar->property("paletted").toBool();
+            theme->setProperty("androidPalette", false);
+            if (!desktopIcon || !phoneIcon) {
+                qWarning() << "group placeholder: desktop icon" << desktopIcon << "phone icon" << phoneIcon;
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+        }
 
         // And an ordinary conversation still has one.
         QMetaObject::invokeMethod(&backend, "openChat", Q_ARG(QString, QStringLiteral("972500000000@s.whatsapp.net")),
@@ -2870,6 +3962,23 @@ QtObject {
         // A module directory without a qmldir is not an importable module.
         if (styleModuleInstalled(QStringLiteral("org.kde.plasma"), roots))
             return WHATSAPPGO_TEST_FAILURE();
+        // A style named in the environment: Plasma Mobile names
+        // org.kde.breeze, which an AppImage does not carry. Qt's own styles
+        // are modules under QtQuick.Controls; a path is left to Qt.
+        if (quickStyleAvailable(QStringLiteral("org.kde.breeze"), roots)
+                || !quickStyleAvailable(QStringLiteral("org.kde.desktop"), roots)
+                || quickStyleAvailable(QStringLiteral("Fusion"), roots)
+                || !quickStyleAvailable(QStringLiteral("/opt/styles/Custom"), roots))
+            return WHATSAPPGO_TEST_FAILURE();
+        if (!QDir(importRoot.path()).mkpath(QStringLiteral("QtQuick/Controls/Fusion")))
+            return WHATSAPPGO_TEST_FAILURE();
+        QFile fusion(QDir(importRoot.path()).filePath(QStringLiteral("QtQuick/Controls/Fusion/qmldir")));
+        if (!fusion.open(QIODevice::WriteOnly))
+            return WHATSAPPGO_TEST_FAILURE();
+        fusion.write("module QtQuick.Controls.Fusion\n");
+        fusion.close();
+        if (!quickStyleAvailable(QStringLiteral("Fusion"), roots))
+            return WHATSAPPGO_TEST_FAILURE();
         return EXIT_SUCCESS;
     }
 
@@ -3238,6 +4347,58 @@ QtObject {
         auto *plainDelegate = harness->findChild<QObject *>(QStringLiteral("plainHistoryDelegate"));
         if (editedDelegate == nullptr || deletedDelegate == nullptr || plainDelegate == nullptr)
             return WHATSAPPGO_TEST_FAILURE();
+        // WhatsApp's app and Web both write "Edited" before the time.
+        {
+            auto *mark = editedDelegate->findChild<QQuickItem *>(QStringLiteral("editedMark"));
+            const QString desktopWord = mark ? mark->property("text").toString() : QString();
+            editedDelegate->setProperty("touchFirst", true);
+            QCoreApplication::processEvents();
+            const QString phoneWord = mark ? mark->property("text").toString() : QString();
+            editedDelegate->setProperty("touchFirst", false);
+            QCoreApplication::processEvents();
+            if (!mark || !mark->isVisible() || desktopWord != QStringLiteral("Edited") || phoneWord != QStringLiteral("Edited")) {
+                qWarning() << "the edited mark reads" << desktopWord << "on a desktop and" << phoneWord << "on a phone";
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+        }
+        // A deleted message says so, as in WhatsApp's apps, in the sender's
+        // words or the reader's; it showed "Unsupported message".
+        {
+            auto *deletedBody = deletedDelegate->findChild<QQuickItem *>(QStringLiteral("messageBodyText"));
+            const auto deletedText = [&] { return deletedBody ? deletedBody->property("plainText").toString() : QString(); };
+            const bool readerWords = deletedBody && deletedBody->isVisible()
+                && deletedText() == QStringLiteral("This message was deleted");
+            auto ownDeleted = deletedMessage;
+            ownDeleted.insert(QStringLiteral("from_me"), true);
+            deletedDelegate->setProperty("modelData", ownDeleted);
+            QCoreApplication::processEvents();
+            const bool senderWords = deletedBody && deletedBody->isVisible()
+                && deletedText() == QStringLiteral("You deleted this message");
+            // Without the ticks it had before it was deleted.
+            auto *deletedTicks = deletedDelegate->findChild<QQuickItem *>(QStringLiteral("readReceipt"));
+            const bool tickless = deletedTicks && !deletedTicks->isVisible();
+            deletedDelegate->setProperty("modelData", deletedMessage);
+            QCoreApplication::processEvents();
+            bool unsupportedShown = false;
+            for (auto *label : deletedDelegate->findChildren<QQuickItem *>()) {
+                if (label->property("text").toString() == QStringLiteral("Unsupported message") && label->isVisible())
+                    unsupportedShown = true;
+            }
+            // WhatsApp's no-entry mark sits before the words, not over them.
+            auto *icon = deletedDelegate->findChild<QQuickItem *>(QStringLiteral("deletedMessageIcon"));
+            auto *deletedEditor = deletedBody ? deletedBody->findChild<QQuickItem *>(QStringLiteral("messageBody")) : nullptr;
+            const bool marked = icon && icon->isVisible() && deletedEditor
+                && deletedEditor->property("leftPadding").toReal() >= icon->x() + icon->width();
+            auto *plainIcon = plainDelegate->findChild<QQuickItem *>(QStringLiteral("deletedMessageIcon"));
+            const bool plainUnmarked = !plainIcon || !plainIcon->isVisible();
+            if (!readerWords || !senderWords || !tickless || unsupportedShown || !marked || !plainUnmarked) {
+                qWarning() << "a deleted message: reader's words" << readerWords << "sender's words" << senderWords
+                           << "ticks hidden" << tickless
+                           << "shown as unsupported" << unsupportedShown << "marked" << marked
+                           << "an ordinary message unmarked" << plainUnmarked << deletedText();
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+        }
         auto *editedAction = historyActionOf(editedDelegate);
         const bool offeredOnEdited = editedAction != nullptr && editedAction->property("visible").toBool();
         const bool editedAsked = editedAction != nullptr && QMetaObject::invokeMethod(editedAction, "click");
@@ -3852,6 +5013,7 @@ QtObject {
                 property string previewedMediaPath: ""
                 property string quotedMessageId: ""
                 property string openedChatJid: ""
+                property var senderDetails: null
                 property string openedChatName: ""
                 property var groupMessage
                 property var directMessage
@@ -3896,6 +5058,7 @@ QtObject {
                         harness.openedChatJid = jid
                         harness.openedChatName = name
                     }
+                    onSenderDetailsRequested: details => harness.senderDetails = details
                 }
                 MessageDelegate {
                     objectName: "directSenderDelegate"
@@ -4083,6 +5246,125 @@ QtObject {
         if (harness->property("openedChatJid").toString() != QStringLiteral("123456789012345@lid")
                 || harness->property("openedChatName").toString() != QStringLiteral("Daniel Shtrasman"))
             return WHATSAPPGO_TEST_FAILURE();
+        // The name the phone saved them under wins over their own; someone
+        // not saved reads, on a phone, "~ name" with the number after it.
+        {
+            const QVariantMap original = groupDelegate->property("modelData").toMap();
+            auto *phoneLabel = groupDelegate->findChild<QQuickItem *>(QStringLiteral("senderPhoneLabel"));
+            const auto shows = [&](const QVariantMap &extra, bool phone) {
+                QVariantMap data = original;
+                data.insert(extra);
+                groupDelegate->setProperty("touchFirst", phone);
+                groupDelegate->setProperty("modelData", data);
+                QCoreApplication::processEvents();
+                return std::make_pair(senderName->property("text").toString(),
+                                      phoneLabel && phoneLabel->isVisible() ? phoneLabel->property("text").toString() : QString());
+            };
+            const auto saved = shows({{QStringLiteral("sender_contact"), QStringLiteral("Dani from work")},
+                                      {QStringLiteral("sender_phone"), QStringLiteral("+57 300 1234567")}}, true);
+            const auto unsavedPhone = shows({{QStringLiteral("sender_phone"), QStringLiteral("+57 300 1234567")}}, true);
+            // The grey number is a target too, as wide as the number.
+            auto *phoneButton = phoneLabel ? phoneLabel->findChild<QQuickItem *>(QStringLiteral("senderPhoneButton")) : nullptr;
+            const bool phoneTappable = phoneButton && phoneButton->isEnabled() && phoneButton->width() > 0
+                && qAbs(phoneButton->width() - phoneLabel->width()) < 0.5;
+            const auto unsavedDesktop = shows({{QStringLiteral("sender_phone"), QStringLiteral("+57 300 1234567")}}, false);
+            groupDelegate->setProperty("modelData", original);
+            QCoreApplication::processEvents();
+            if (saved != std::make_pair(QStringLiteral("Dani from work"), QString())
+                    || unsavedPhone != std::make_pair(QStringLiteral("~\u00a0Daniel Shtrasman"), QStringLiteral("+57 300 1234567"))
+                    || unsavedDesktop != std::make_pair(QStringLiteral("Daniel Shtrasman"), QString())
+                    || !phoneTappable
+                    // A name is typed by its owner and is never markup.
+                    || senderName->property("textFormat").toInt() != 0 /* Text.PlainText */) {
+                qWarning() << "group sender names: saved" << saved << "unsaved on a phone" << unsavedPhone << "on a desktop" << unsavedDesktop
+                           << "number tappable" << phoneTappable;
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+        }
+
+        // On a phone the writer's picture sits beside the first bubble of
+        // their run, 28 across and 6 from the edge, and each of their bubbles
+        // starts 48 in; the rest of a run has no picture and no name. A
+        // desktop draws no picture.
+        {
+            const QVariantMap original = groupDelegate->property("modelData").toMap();
+            auto *picture = groupDelegate->findChild<QQuickItem *>(QStringLiteral("senderAvatar"));
+            auto *bubble = groupDelegate->findChild<QQuickItem *>(QStringLiteral("messageBubble"));
+            const QString path = QStringLiteral("/nonexistent/avatars/daniel.jpg");
+            const auto layout = [&](bool phone, bool continues) {
+                QVariantMap data = original;
+                data.insert(QStringLiteral("continues_run"), continues);
+                data.insert(QStringLiteral("sender_avatar_path"), path);
+                groupDelegate->setProperty("touchFirst", phone);
+                groupDelegate->setProperty("modelData", data);
+                QCoreApplication::processEvents();
+                const bool shown = picture && picture->isVisible();
+                return QStringLiteral("%1 %2 %3 %4 %5 %6")
+                    .arg(shown ? QStringLiteral("picture") : QStringLiteral("none"))
+                    .arg(shown ? picture->x() : -1).arg(shown ? picture->width() : -1)
+                    .arg(shown && picture->property("source").toUrl().toLocalFile() == path)
+                    .arg(bubble ? bubble->x() : -1)
+                    .arg(senderName->property("visible").toBool() ? QStringLiteral("named") : QStringLiteral("unnamed"));
+            };
+            const QString first = layout(true, false);
+            const QString rest = layout(true, true);
+            const QString desktop = layout(false, false);
+            groupDelegate->setProperty("modelData", original);
+            QCoreApplication::processEvents();
+            if (first != QStringLiteral("picture 6 28 1 48 named") || rest != QStringLiteral("none -1 -1 0 48 unnamed")
+                    || desktop != QStringLiteral("none -1 -1 0 40 named")) {
+                qWarning() << "group sender pictures: first" << first << "rest" << rest << "desktop" << desktop;
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+        }
+
+        // On a phone the name, like the picture, opens a sheet about the
+        // writer rather than their chat, as WhatsApp's app does.
+        {
+            const QVariant openedBefore = harness->property("openedChatJid");
+            harness->setProperty("openedChatJid", QString());
+            groupDelegate->setProperty("touchFirst", true);
+            QCoreApplication::processEvents();
+            QVariant opened;
+            QMetaObject::invokeMethod(groupDelegate, "openSenderChat", Q_RETURN_ARG(QVariant, opened));
+            groupDelegate->setProperty("touchFirst", false);
+            QCoreApplication::processEvents();
+            const QVariantMap details = harness->property("senderDetails").toMap();
+            if (!opened.toBool() || details.value(QStringLiteral("jid")).toString() != QStringLiteral("123456789012345@lid")
+                    || details.value(QStringLiteral("ownName")).toString() != QStringLiteral("Daniel Shtrasman")
+                    || !harness->property("openedChatJid").toString().isEmpty()) {
+                qWarning() << "a phone's tap on a group writer:" << opened << details << harness->property("openedChatJid");
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+            harness->setProperty("openedChatJid", openedBefore);
+        }
+
+        // The message a search or a quote led to: on a phone a green band
+        // across the whole row, as in WhatsApp's app; a desktop rings the
+        // bubble instead.
+        {
+            auto *band = groupDelegate->findChild<QQuickItem *>(QStringLiteral("messageJumpBand"));
+            auto *bubble = groupDelegate->findChild<QQuickItem *>(QStringLiteral("messageBubble"));
+            auto *row = qobject_cast<QQuickItem *>(groupDelegate);
+            const auto flash = [&](bool phone) {
+                groupDelegate->setProperty("touchFirst", phone);
+                groupDelegate->setProperty("navigationHighlighted", true);
+                QElapsedTimer waited;
+                waited.start();
+                while (waited.elapsed() < 450)
+                    QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+                const QString seen = QStringLiteral("%1 %2").arg(band && band->isVisible() && qFuzzyCompare(band->width(), row->width()) ? QStringLiteral("band") : QStringLiteral("none"))
+                    .arg(bubble ? bubble->property("border").value<QObject *>()->property("width").toInt() : -1);
+                groupDelegate->setProperty("navigationHighlighted", false);
+                return seen;
+            };
+            const QString phone = flash(true);
+            const QString desktop = flash(false);
+            if (phone != QStringLiteral("band 1") || desktop != QStringLiteral("none 2")) {
+                qWarning() << "the message a jump led to: phone" << phone << "desktop" << desktop;
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+        }
 
         // One-to-one bubbles carry no name at all, so there is nothing to
         // click and nothing to open: the conversation is already this person.
@@ -4224,14 +5506,28 @@ QtObject {
 			&& quickReactions->property("y").toReal() + quickReactions->property("height").toReal()
 				<= reactionParent->property("height").toReal() - 7.5;
 		// Both popups are on screen at this point and the clicks below dismiss
-		// them: choosing an action closes the menu, and a press inside the menu
-		// is a press outside the reaction row, which closes under
-		// CloseOnPressOutside. Record what is on screen now rather than
-		// asserting on it after the popups have done their job. Qt 6.8 happened
-		// to leave the reaction row up, which is the only reason the assertion
-		// at the end used to hold.
+		// them: choosing an action closes the menu and the reaction row with
+		// it. Record what is on screen now rather than asserting on it after
+		// the popups have done their job.
 		const bool menuShown = menu && menu->property("visible").toBool();
 		const bool reactionsShown = quickReactions && quickReactions->property("visible").toBool();
+        // WhatsApp Web's order: Reply, Copy, React, Forward, Pin, Star, then
+        // Delete under a line, in the menu's ordinary colour.
+        QStringList menuOrder;
+        if (auto *column = starAction ? starAction->parentItem() : nullptr) {
+            auto rows = column->childItems();
+            std::sort(rows.begin(), rows.end(), [](QQuickItem *a, QQuickItem *b) { return a->y() < b->y(); });
+            for (auto *row : std::as_const(rows))
+                if (row->isVisible() && row->height() > 0)
+                    menuOrder << (row->property("text").toString().isEmpty() ? QStringLiteral("|") : row->property("text").toString());
+        }
+        auto *deleteAction = delegate->findChild<QObject *>(QStringLiteral("messageDeleteAction"));
+        const QString shownOrder = menuOrder.join(QLatin1Char(','));
+        const bool webOrder = shownOrder.contains(QRegularExpression(
+                QStringLiteral("^(Message info,)?Reply,Copy( selected text)?,React,Forward,Pin,(Star|Unstar),(Edit,)?\\|,Delete$")))
+            && deleteAction && !deleteAction->property("destructive").toBool();
+        if (!webOrder)
+            qWarning().noquote() << "the message menu reads" << shownOrder;
 		const bool infoClicked = infoAction && QMetaObject::invokeMethod(infoAction, "click");
 		QCoreApplication::processEvents();
 		auto *infoPreview = infoDrawer ? infoDrawer->findChild<QObject *>(QStringLiteral("messageInfoPreview")) : nullptr;
@@ -4329,7 +5625,7 @@ QtObject {
                 // shrunken face inside it.
                 && qAbs(reactionBadge->height() - 24.0) < 0.01
                 && reactionSummary->property("font").value<QFont>().pixelSize() == 16
-                && menuOpened && menuShown
+                && menuOpened && menuShown && webOrder
 				&& qAbs(menu->property("width").toReal() - 196.0) < 0.01
 				&& menuFitsWindow && reactionsFitWindow
 				&& infoClicked && harness->property("infoMessageId").toString() == QStringLiteral("message-test")
@@ -4561,8 +5857,55 @@ QtObject {
             || waitingGreen == QColor(QStringLiteral("#00A884"));
         const bool playedVoiceUnmarked = micTint(voiceChat(false, QStringLiteral("played"))) != waitingGreen;
         const bool ownVoiceUnmarked = micTint(voiceChat(true, QStringLiteral("delivered"))) != waitingGreen;
+        // A deleted last message carries the conversation's no-entry mark.
+        bool deletedMarked = false;
+        {
+            QVariantMap row = chat;
+            row[QStringLiteral("last_message_kind")] = QStringLiteral("revoked");
+            row[QStringLiteral("last_message_preview")] = QStringLiteral("This message was deleted");
+            std::unique_ptr<QObject> delegate(chatComponent.createWithInitialProperties({
+                {QStringLiteral("width"), 436}, {QStringLiteral("modelData"), row}, {QStringLiteral("current"), false}}));
+            QCoreApplication::processEvents();
+            auto *icon = delegate ? qobject_cast<QQuickItem *>(delegate->findChild<QObject *>(QStringLiteral("chatPreviewKindIcon"))) : nullptr;
+            deletedMarked = icon && icon->isVisible() && icon->property("source").toUrl().toString().endsWith(QStringLiteral("icons/block.svg"));
+        }
+        // A timer notice as a group's last message names who changed it in
+        // its own words: no "You:" in front and no ticks after.
+        bool noticePlain = false;
+        {
+            QVariantMap row = chat;
+            row[QStringLiteral("jid")] = QStringLiteral("120363000000000001@g.us");
+            row[QStringLiteral("is_group")] = true;
+            row[QStringLiteral("last_message_kind")] = QStringLiteral("timer");
+            row[QStringLiteral("last_message_preview")] = QStringLiteral("You turned off disappearing messages");
+            row[QStringLiteral("last_message_from_me")] = true;
+            row[QStringLiteral("last_message_status")] = QStringLiteral("sent");
+            std::unique_ptr<QObject> delegate(chatComponent.createWithInitialProperties({
+                {QStringLiteral("width"), 436}, {QStringLiteral("modelData"), row}, {QStringLiteral("current"), false}}));
+            QCoreApplication::processEvents();
+            auto *ticks = delegate ? qobject_cast<QQuickItem *>(delegate->findChild<QObject *>(QStringLiteral("chatPreviewReceipt"))) : nullptr;
+            noticePlain = delegate && ticks && !ticks->isVisible() && delegate->property("previewSender").toString().isEmpty();
+        }
 
         QQmlComponent messageComponent(&engine, QUrl(QStringLiteral("qrc:/qt/qml/org/whatsappgo/qml/MessageDelegate.qml")));
+        // A group's timer notice names someone by their number when this
+        // phone has not saved them, even when their address hides it.
+        QString groupNotice;
+        {
+            std::unique_ptr<QObject> notice(messageComponent.createWithInitialProperties({
+                {QStringLiteral("width"), 800},
+                {QStringLiteral("modelData"), QVariantMap{
+                    {QStringLiteral("id"), QStringLiteral("timer-3000000-604800")},
+                    {QStringLiteral("chat_jid"), QStringLiteral("120363000000000001@g.us")},
+                    {QStringLiteral("sender_jid"), QStringLiteral("100000000000099@lid")},
+                    {QStringLiteral("sender_phone"), QStringLiteral("+1 555-000-0003")},
+                    {QStringLiteral("kind"), QStringLiteral("timer")},
+                    {QStringLiteral("timer_seconds"), 604800},
+                    {QStringLiteral("timestamp"), 0},
+                    {QStringLiteral("status"), QStringLiteral("received")}}}}));
+            QCoreApplication::processEvents();
+            groupNotice = notice ? notice->property("timerNoticeWords").toString() : QString();
+        }
         const auto shortLine = QStringLiteral("This is one short quoted line.");
         const auto multiline = QStringList(10, shortLine).join(QLatin1Char('\n'));
         const QVariantMap message{
@@ -4582,6 +5925,19 @@ QtObject {
         QCoreApplication::processEvents();
         auto *bubble = qobject_cast<QQuickItem *>(messageDelegate->findChild<QObject *>(QStringLiteral("messageBubble")));
         auto *tail = qobject_cast<QQuickItem *>(messageDelegate->findChild<QObject *>(QStringLiteral("messageTail")));
+        // Only the first bubble of a run from one writer has a tail, and its
+        // corner is round again without one.
+        bool runTailHidden = false;
+        if (tail && bubble) {
+            const bool tailFirst = tail->isVisible();
+            QVariantMap continuing = message;
+            continuing.insert(QStringLiteral("continues_run"), true);
+            messageDelegate->setProperty("modelData", continuing);
+            QCoreApplication::processEvents();
+            runTailHidden = tailFirst && !tail->isVisible() && bubble->property("topRightRadius").toReal() > 0;
+            messageDelegate->setProperty("modelData", message);
+            QCoreApplication::processEvents();
+        }
         // Name and preview sit on consecutive lines, so the gap between them is
         // small; the row is no taller than WhatsApp Web's.
         const auto titleBottom = timestamp->mapToItem(chatItem, QPointF(0, timestamp->height())).y();
@@ -4641,8 +5997,13 @@ QtObject {
                 && note(unplayedVoiceMarked, "unplayed voice note marked in the list")
                 && note(playedVoiceUnmarked, "played voice note no longer marked in the list")
                 && note(ownVoiceUnmarked, "our own recording not marked as waiting")
+                && note(deletedMarked, "a deleted last message has no no-entry mark in the list")
+                && note(noticePlain, "a timer notice in the list has a \"You:\" or ticks")
+                && note(groupNotice.startsWith(QStringLiteral("+1 555-000-0003 turned on disappearing messages. New messages will disappear from this chat 7 days")),
+                        "a group's timer notice does not name an unsaved member by number")
                 && note(bubble && bubble->width() < 360.0, "bubble width")
                 && note(tail && qFuzzyIsNull(tail->rotation()) && tail->z() >= 0.0, "bubble tail")
+                && note(runTailHidden, "a bubble that continues a run has a tail or a square corner")
                 // WhatsApp Web's tail is 8 device pixels wide and 14 tall, and
                 // it starts exactly where the bubble ends: a rounded corner
                 // behind it left a notch between the two.
@@ -5280,9 +6641,9 @@ QtObject {
         const QVariantMap sharedContact{
             {QStringLiteral("id"), QStringLiteral("contact-1")},
             {QStringLiteral("kind"), QStringLiteral("contact")},
-            {QStringLiteral("body"), QStringLiteral("Adony Robles")},
-            {QStringLiteral("contact_name"), QStringLiteral("Adony Robles")},
-            {QStringLiteral("contact_phone"), QStringLiteral("+57 311 2522689")},
+            {QStringLiteral("body"), QStringLiteral("Jamie Doe")},
+            {QStringLiteral("contact_name"), QStringLiteral("Jamie Doe")},
+            {QStringLiteral("contact_phone"), QStringLiteral("+57 300 1234567")},
             {QStringLiteral("contact_count"), 1},
             {QStringLiteral("from_me"), false},
             {QStringLiteral("timestamp"), 0},
@@ -5529,6 +6890,32 @@ QtObject {
         require(voiceProgress != nullptr && voiceProgress->isVisible(), QStringLiteral("voice note has no waveform"));
         require(voiceAvatar != nullptr && voiceAvatar->isVisible() && voiceAvatar->width() >= 40.0,
                 QStringLiteral("voice note has no sender avatar"));
+        // While it plays, the picture's place is the speed button's: 1x,
+        // 1.5x, 2x and round again, as in WhatsApp.
+        {
+            auto *playback = engine.singletonInstance<QObject *>(QStringLiteral("org.whatsappgo"), QStringLiteral("Playback"));
+            auto *speed = qobject_cast<QQuickItem *>(voiceDelegate->findChild<QObject *>(QStringLiteral("voiceSpeedButton")));
+            const bool hiddenIdle = speed && !speed->isVisible();
+            QStringList seen;
+            bool avatarGone = false;
+            if (playback && speed) {
+                playback->setProperty("currentId", QStringLiteral("voice-1"));
+                QCoreApplication::processEvents();
+                avatarGone = speed->isVisible() && voiceAvatar && !voiceAvatar->isVisible();
+                for (int tap = 0; tap < 4; ++tap) {
+                    seen << speed->property("text").toString();
+                    QMetaObject::invokeMethod(speed, "clicked");
+                    QCoreApplication::processEvents();
+                }
+                playback->setProperty("currentId", QString());
+                playback->setProperty("voiceRate", 1.0);
+                QCoreApplication::processEvents();
+            }
+            require(hiddenIdle && avatarGone && seen.join(QLatin1Char('|')) == QString::fromUtf8("1\u00d7|1.5\u00d7|2\u00d7|1\u00d7")
+                        && voiceAvatar && voiceAvatar->isVisible(),
+                    QStringLiteral("voice speed button: hidden while idle %1, in the picture's place while playing %2, steps %3")
+                        .arg(hiddenIdle).arg(avatarGone).arg(seen.join(QLatin1Char('|'))));
+        }
         auto *waveformRow = qobject_cast<QQuickItem *>(voiceDelegate->findChild<QObject *>(QStringLiteral("voiceWaveform")));
         if (waveformRow != nullptr) {
             // One rounded bar per amplitude the sender recorded.
@@ -5691,13 +7078,15 @@ QtObject {
         scrollPreview.fill(QColor(QStringLiteral("#25D366")));
         require(scrollPreview.save(scrollPreviewPath),
                 QStringLiteral("the mixed-height scroll fixture could not be written"));
-        const auto makeMessage = [&scrollPreviewPath](int index) {
+        // Today's, one day for all, and recent enough to delete for everyone.
+        const qint64 today = QDateTime(QDate::currentDate(), QTime(0, 0)).toMSecsSinceEpoch();
+        const auto makeMessage = [&scrollPreviewPath, today](int index) {
             QVariantMap result{
                 {QStringLiteral("id"), QStringLiteral("scroll-%1").arg(index)},
                 {QStringLiteral("kind"), QStringLiteral("text")},
                 {QStringLiteral("body"), QStringLiteral("Message %1 with enough text to exercise row layout").arg(index)},
                 {QStringLiteral("from_me"), index % 2 == 0},
-                {QStringLiteral("timestamp"), index * 1000},
+                {QStringLiteral("timestamp"), today + index * 1000},
                 {QStringLiteral("status"), QStringLiteral("read")},
             };
             if (index > 0 && index % 9 == 0) {
@@ -5735,6 +7124,18 @@ QtObject {
                         + messageList->property("contentHeight").toReal()
                         - messageList->height() - 48.0,
                 QStringLiteral("a full conversation did not open at its newest message"));
+        // A long chat opens with Web's room between its newest row and the
+        // composer, as a short one does.
+        {
+            QQuickItem *newest = nullptr;
+            QMetaObject::invokeMethod(messageList, "forceLayout");
+            QMetaObject::invokeMethod(messageList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, newest), Q_ARG(int, 0));
+            const bool narrowWindow = applicationWindow && applicationWindow->property("narrow").toBool();
+            const bool touchWindow = applicationWindow && applicationWindow->property("touchFirst").toBool();
+            const qreal room = newest ? messageList->height() - newest->mapToItem(messageList, QPointF(0, newest->height())).y() : -1;
+            require(qAbs(room - (narrowWindow ? 10 : touchWindow ? 18 : 16)) <= 1,
+                    QStringLiteral("a long chat's newest row ends %1 px above the list's bottom").arg(room));
+        }
 
         // Exercise the same event path as a physical mouse wheel, delivered
         // directly to WhatsAppGo's QQuickWindow so desktop focus or another
@@ -5882,13 +7283,13 @@ QtObject {
 
         // Check the newest delegate itself, not Qt's estimated contentHeight:
         // an estimate can say "near tail" while the final lines are clipped.
-        // Qt may retain the bottom margin or place the row flush with the
-        // viewport after polish. Both show the final line; overshoot does not.
+        // The row ends the list's header above the composer: flush with the
+        // viewport sat it on the composer, and overshoot clips it.
         const auto newestAtBottom = [&] {
             QQmlExpression bottom(qmlContext(messageList), messageList, QStringLiteral(
                 "(function() { var row = itemAtIndex(0); if (!row) return -1; "
                 "var edge = mapFromItem(row, 0, row.height).y; "
-                "return Math.max(0, edge - height, height - bottomMargin - edge); })()"));
+                "return Math.abs(height - (headerItem ? headerItem.height : 0) - edge); })()"));
             const auto distance = bottom.evaluate().toDouble();
             if (bottom.hasError() || distance < 0 || distance > 2.0) {
                 qInfo() << "Newest row outside bottom padding:" << distance;
@@ -5925,6 +7326,635 @@ QtObject {
         require(qvariant_cast<QFont>(composer->property("font")).pixelSize() == 15
                     && qFuzzyCompare(composer->property("leftPadding").toReal(), 6.0),
                 QStringLiteral("the message text is not 15 px, 6 after the emoji button"));
+        // A phone has WhatsApp's round green button beside the box, and a
+        // locked recording takes the box's place; a desktop keeps its own.
+        {
+            const auto item = [mainRoot](const char *name) {
+                return qobject_cast<QQuickItem *>(mainRoot->findChild<QObject *>(QLatin1String(name)));
+            };
+            auto *hold = item("voiceHoldButton");
+            auto *send = item("messageSendButton");
+            auto *panel = item("voiceRecordingPanel");
+            require(hold && send && panel && pill->isVisible(), QStringLiteral("the composer's voice controls are missing"));
+            const bool desktopFirst = !hold->isVisible() && send->isVisible() && !panel->isVisible();
+            mainRoot->setProperty("touchFirst", true);
+            settle();
+            const bool phoneButtons = hold->isVisible() && !send->isVisible() && qFuzzyCompare(hold->width(), 52.0)
+                && pill->mapToScene(QPointF(pill->width(), 0)).x() + 6 <= hold->mapToScene(QPointF(0, 0)).x() + 0.5
+                && qAbs(pill->mapToScene(QPointF(0, pill->height())).y() - hold->mapToScene(QPointF(0, hold->height())).y()) < 0.5;
+            // A send from the green button keeps the box ready for typing.
+            // A button that took the focus left the keyboard open with
+            // nowhere for the next words to go.
+            bool sentFromButton = false;
+            const auto buttonSent = QObject::connect(&backend, &RpcClient::textSendFinished, &app,
+                [&sentFromButton](const QString &, const QString &, const QString &, const QString &, bool) { sentFromButton = true; });
+            composer->setProperty("text", QStringLiteral("A message sent with the green button"));
+            composer->forceActiveFocus();
+            settle();
+            // The clock beside the box is the desktop's; a phone schedules
+            // from the chat menu.
+            auto *scheduleButton = item("messageScheduleButton");
+            auto *scheduleItem = mainRoot->findChild<QObject *>(QStringLiteral("conversationScheduleItem"));
+            const bool scheduleMoved = scheduleButton && !scheduleButton->isVisible()
+                && scheduleItem && scheduleItem->property("offered").toBool();
+            {
+                struct Thumb : QTest::QTouchEventSequence {
+                    Thumb(QWindow *window, QPointingDevice *device) : QTest::QTouchEventSequence(window, device, false) {}
+                };
+                QPointingDevice *thumb = QTest::createTouchDevice();
+                const QPoint centre = hold->mapToScene(QPointF(hold->width() / 2, hold->height() / 2)).toPoint();
+                Thumb(applicationWindow, thumb).press(0, centre, applicationWindow).commit();
+                settle();
+                Thumb(applicationWindow, thumb).release(0, centre, applicationWindow).commit();
+                settle();
+            }
+            for (int waited = 0; waited < 40 && !sentFromButton; ++waited)
+                settle();
+            QObject::disconnect(buttonSent);
+            const bool keptTyping = sentFromButton && composer->hasActiveFocus()
+                && composer->property("text").toString().isEmpty();
+            mainRoot->setProperty("voiceMode", QStringLiteral("locked"));
+            settle();
+            const bool lockedShown = panel->isVisible() && !pill->isVisible() && !hold->isVisible() && panel->width() > 300;
+            mainRoot->setProperty("voiceMode", QString());
+            mainRoot->setProperty("touchFirst", false);
+            settle();
+            const bool desktopBack = !hold->isVisible() && send->isVisible() && pill->isVisible() && !panel->isVisible();
+            require(scheduleMoved, QStringLiteral("on a phone the calendar is still beside the box, or not in the chat menu"));
+            require(desktopFirst && phoneButtons && lockedShown && desktopBack && keptTyping,
+                    QStringLiteral("the composer's voice controls: desktop %1, phone %2, locked recording %3, desktop again %4, "
+                                   "box kept for typing after a send %5")
+                        .arg(desktopFirst).arg(phoneButtons).arg(lockedShown).arg(desktopBack).arg(keptTyping));
+        }
+        // On a phone, holding a message selects it, as in WhatsApp's app: the
+        // header turns into a bar with the count and the message's actions,
+        // reactions float above it, and no menu opens. A tap adds the next
+        // message, letting go of the last one ends it, and Back ends it too.
+        {
+            const auto item = [mainRoot](const char *name) {
+                return qobject_cast<QQuickItem *>(mainRoot->findChild<QObject *>(QLatin1String(name)));
+            };
+            const auto pump = [](int milliseconds) {
+                QElapsedTimer pumping;
+                pumping.start();
+                while (pumping.elapsed() < milliseconds)
+                    QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+            };
+            struct Thumb : QTest::QTouchEventSequence {
+                Thumb(QWindow *window, QPointingDevice *device) : QTest::QTouchEventSequence(window, device, false) {}
+            };
+            QPointingDevice *thumb = QTest::createTouchDevice();
+            // A phone: no text selection in bubbles either (Theme.touchLinks).
+            auto *touchTheme = engine.singletonInstance<QObject *>(QStringLiteral("org.whatsappgo"), QStringLiteral("Theme"));
+            mainRoot->setProperty("touchFirst", true);
+            touchTheme->setProperty("touchLinks", true);
+            QMetaObject::invokeMethod(messageList, "positionViewAtEnd");
+            QMetaObject::invokeMethod(messageList, "forceLayout");
+            settle();
+            // As on Android, the chat shows no scroll bar while it is still.
+            {
+                auto *bar = mainRoot->findChild<QObject *>(QStringLiteral("messageScrollBar"));
+                auto *handle = bar ? bar->property("contentItem").value<QQuickItem *>() : nullptr;
+                pump(300);
+                require(bar && handle && !bar->property("active").toBool() && qFuzzyIsNull(handle->opacity())
+                            && !bar->property("interactive").toBool(),
+                        QStringLiteral("a phone's chat shows its scroll bar at rest (opacity %1)").arg(handle ? handle->opacity() : -1));
+            }
+            const auto rowAt = [&](int index) {
+                QQuickItem *row = nullptr;
+                QMetaObject::invokeMethod(messageList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, index));
+                return row;
+            };
+            // One's own text message and someone else's, both wholly on screen.
+            const QRectF listArea(messageList->mapToScene(QPointF(0, 0)), messageList->size());
+            int ownIndex = -1;
+            int theirIndex = -1;
+            const auto pickRows = [&] {
+                ownIndex = theirIndex = -1;
+                for (int index = messageList->property("count").toInt() - 1; index >= 0; --index) {
+                    auto *row = rowAt(index);
+                    if (!row)
+                        continue;
+                    const QRectF at(row->mapToScene(QPointF(0, 0)), row->size());
+                    const auto data = row->property("modelData").toMap();
+                    if (!listArea.contains(at) || data.value(QStringLiteral("kind")).toString() != QStringLiteral("text"))
+                        continue;
+                    int &slot = data.value(QStringLiteral("from_me")).toBool() ? ownIndex : theirIndex;
+                    if (slot < 0)
+                        slot = index;
+                }
+            };
+            pickRows();
+            auto *own = ownIndex >= 0 ? rowAt(ownIndex) : nullptr;
+            auto *theirs = theirIndex >= 0 ? rowAt(theirIndex) : nullptr;
+            auto *bar = item("messageSelectionBar");
+            auto *count = item("messageSelectionCountLabel");
+            require(own && theirs && bar && count, QStringLiteral("the selection test rows or bar are missing"));
+            if (own && theirs && bar && count) {
+                const auto centre = [](QQuickItem *row) {
+                    return row->mapToScene(QPointF(row->width() / 2, row->height() / 2)).toPoint();
+                };
+                const auto tap = [&](QPoint at) {
+                    Thumb(applicationWindow, thumb).press(0, at, applicationWindow).commit();
+                    pump(30);
+                    Thumb(applicationWindow, thumb).release(0, at, applicationWindow).commit();
+                    pump(200);
+                };
+                const auto shown = [&](const char *name) {
+                    auto *found = item(name);
+                    return found && found->isVisible();
+                };
+                const auto popupOpen = [](QQuickItem *row, const char *name) {
+                    auto *popup = row->findChild<QObject *>(QLatin1String(name));
+                    return popup && popup->property("visible").toBool();
+                };
+                Thumb(applicationWindow, thumb).press(0, centre(own), applicationWindow).commit();
+                pump(int(QGuiApplication::styleHints()->mousePressAndHoldInterval()) + 300);
+                Thumb(applicationWindow, thumb).release(0, centre(own), applicationWindow).commit();
+                pump(300);
+                const bool heldOne = mainRoot->property("messageSelectionActive").toBool() && bar->isVisible()
+                    && count->property("text").toString() == QStringLiteral("1");
+                const bool noMenu = !popupOpen(own, "messageContextMenu");
+                const bool pill = popupOpen(own, "quickReactionPopup");
+                const bool ownBar = shown("messageSelectionReplyButton") && shown("messageSelectionStarButton")
+                    && shown("messageSelectionPhoneDeleteButton") && shown("messageSelectionForwardButton")
+                    && shown("messageSelectionMenuButton") && !shown("messageSelectionDeleteButton")
+                    && !shown("messageSelectionEditButton");
+                require(heldOne && noMenu && pill && ownBar,
+                        QStringLiteral("holding a message on a phone: selected one %1, no menu %2, reactions above it %3, "
+                                       "Reply/Star/Delete/Forward/menu bar %4").arg(heldOne).arg(noMenu).arg(pill).arg(ownBar));
+                // The reactions float over the next row, and a tap on one of
+                // them reacts. Fonts decide where they land, so the tap goes
+                // to a point of the other bubble that they leave free.
+                QPoint theirPoint = centre(theirs);
+                if (auto *reactions = own->findChild<QObject *>(QStringLiteral("quickReactionPopup")); reactions && popupOpen(own, "quickReactionPopup")) {
+                    const QRectF covered = QRectF(reactions->property("x").toReal(), reactions->property("y").toReal(),
+                                                  reactions->property("width").toReal(), reactions->property("height").toReal())
+                                               .adjusted(-6, -6, 6, 6);
+                    auto *theirBubble = theirs->findChild<QQuickItem *>(QStringLiteral("messageBubble"));
+                    for (const QPointF &at : {QPointF(0.5, 0.5), QPointF(0.15, 0.5), QPointF(0.15, 0.15), QPointF(0.15, 0.85),
+                                              QPointF(0.5, 0.15), QPointF(0.5, 0.85)}) {
+                        const QPoint point = theirBubble
+                            ? theirBubble->mapToScene(QPointF(theirBubble->width() * at.x(), theirBubble->height() * at.y())).toPoint()
+                            : theirPoint;
+                        if (!covered.contains(point)) {
+                            theirPoint = point;
+                            break;
+                        }
+                    }
+                }
+                tap(theirPoint);
+                const bool addedOne = count->property("text").toString() == QStringLiteral("2")
+                    && !shown("messageSelectionReplyButton") && !shown("messageSelectionMenuButton")
+                    && shown("messageSelectionStarButton") && shown("messageSelectionForwardButton")
+                    // Any message can be deleted, for oneself at least.
+                    && shown("messageSelectionPhoneDeleteButton") && !popupOpen(own, "quickReactionPopup");
+                require(addedOne, QStringLiteral("one tap on another message did not add it (count %1, reply %2, menu %3, delete %4)")
+                                      .arg(count->property("text").toString()).arg(shown("messageSelectionReplyButton"))
+                                      .arg(shown("messageSelectionMenuButton")).arg(shown("messageSelectionPhoneDeleteButton")));
+                // The list still scrolls under a selection. The view shows the
+                // oldest messages here, so the drag goes towards newer ones:
+                // the other way has only a few pixels left before the bound.
+                const qreal before = messageList->property("contentY").toReal();
+                const QPoint from = centre(theirs);
+                Thumb(applicationWindow, thumb).press(0, from, applicationWindow).commit();
+                for (int step = 1; step <= 10; ++step) {
+                    Thumb(applicationWindow, thumb).move(0, from - QPoint(0, 20 * step), applicationWindow).commit();
+                    pump(20);
+                }
+                Thumb(applicationWindow, thumb).release(0, from - QPoint(0, 200), applicationWindow).commit();
+                pump(400);
+                const qreal scrolled = messageList->property("contentY").toReal() - before;
+                require(scrolled > 60 && count->property("text").toString() == QStringLiteral("2"),
+                        QStringLiteral("a drag over a selection scrolled %1 and left %2 selected").arg(scrolled).arg(count->property("text").toString()));
+                // The fling would carry on under the next taps.
+                QMetaObject::invokeMethod(messageList, "cancelFlick");
+                QMetaObject::invokeMethod(messageList, "positionViewAtEnd");
+                QMetaObject::invokeMethod(messageList, "forceLayout");
+                settle();
+                // The same two rows, wherever the scroll left them.
+                own = ownIndex >= 0 ? rowAt(ownIndex) : nullptr;
+                theirs = theirIndex >= 0 ? rowAt(theirIndex) : nullptr;
+                if (own && theirs) {
+                    tap(centre(theirs));
+                    tap(centre(own));
+                }
+                require(own && theirs && !mainRoot->property("messageSelectionActive").toBool(),
+                        QStringLiteral("letting go of the last selected message did not end the selection"));
+                const auto holdOwn = [&] {
+                    Thumb(applicationWindow, thumb).press(0, centre(own), applicationWindow).commit();
+                    pump(int(QGuiApplication::styleHints()->mousePressAndHoldInterval()) + 300);
+                    Thumb(applicationWindow, thumb).release(0, centre(own), applicationWindow).commit();
+                    pump(300);
+                    return mainRoot->property("messageSelectionActive").toBool();
+                };
+                const auto tapItem = [&](QQuickItem *target) {
+                    if (target)
+                        tap(target->mapToScene(QPointF(target->width() / 2, target->height() / 2)).toPoint());
+                };
+                const QString ownId = own ? own->property("modelData").toMap().value(QStringLiteral("id")).toString() : QString();
+                // The bar's Reply answers the message and ends the selection.
+                if (own && holdOwn()) {
+                    tapItem(item("messageSelectionReplyButton"));
+                    pump(100);
+                    // The strip above the box names the author, as WhatsApp's app does.
+                    auto *replySender = item("replyStripSender");
+                    require(replySender && replySender->isVisible() && replySender->property("text").toString() == QStringLiteral("You"),
+                            QStringLiteral("the reply strip names \"%1\", not \"You\"")
+                                .arg(replySender ? replySender->property("text").toString() : QString()));
+                    require(mainRoot->property("replyTargetId").toString() == ownId
+                                && !mainRoot->property("messageSelectionActive").toBool(),
+                            QStringLiteral("the bar's Reply answered \"%1\", not \"%2\", or left the selection")
+                                .arg(mainRoot->property("replyTargetId").toString(), ownId));
+                    mainRoot->setProperty("replyTargetId", QString());
+                    mainRoot->setProperty("replyPreview", QString());
+                    // In a one-to-one chat the strip uses the saved contact
+                    // name, as the chat's title does, not the person's own.
+                    const QVariantMap chat = backend.selectedChat();
+                    const QVariant incoming = QVariantMap{{QStringLiteral("from_me"), false},
+                                                          {QStringLiteral("sender_name"), QStringLiteral("Self-given name")},
+                                                          {QStringLiteral("sender_jid"), chat.value(QStringLiteral("jid"))}};
+                    QVariant author;
+                    QMetaObject::invokeMethod(mainRoot, "replyAuthorOf", Q_RETURN_ARG(QVariant, author),
+                                              Q_ARG(QVariant, QString()), Q_ARG(QVariant, incoming));
+                    const QString authorName = author.toMap().value(QStringLiteral("name")).toString();
+                    require(!chat.value(QStringLiteral("is_group")).toBool() && !chat.value(QStringLiteral("title")).toString().isEmpty()
+                                && authorName == chat.value(QStringLiteral("title")).toString(),
+                            QStringLiteral("the reply strip names \"%1\", not the contact name \"%2\"")
+                                .arg(authorName, chat.value(QStringLiteral("title")).toString()));
+                }
+                // The bar's Delete asks first, as WhatsApp's "Delete message?":
+                // one's own message offers "for everyone" and "for me".
+                auto *question = mainRoot->findChild<QObject *>(QStringLiteral("deleteMessageDialog"));
+                const auto closed = [&] {
+                    for (int waited = 0; waited < 30 && question && question->property("visible").toBool(); ++waited)
+                        pump(50);
+                };
+                if (own && holdOwn()) {
+                    const int deletesBefore = messageDeletes;
+                    tapItem(item("messageSelectionPhoneDeleteButton"));
+                    pump(200);
+                    const bool asked = question && question->property("visible").toBool() && messageDeletes == deletesBefore
+                        && shown("deleteForEveryoneButton") && shown("deleteForMeButton");
+                    // WhatsApp's app: plain green words, one under another,
+                    // flush with the dialog's right side, inside its 24 of
+                    // padding. The dialog's own edge, not its body's: the body
+                    // can be narrower than the dialog.
+                    QStringList choices;
+                    auto *card = question->property("contentItem").value<QQuickItem *>();
+                    for (const char *name : {"deleteForEveryoneButton", "deleteForMeButton", "deleteCancelButton"}) {
+                        auto *choice = item(name);
+                        auto *frame = choice ? choice->property("background").value<QQuickItem *>() : nullptr;
+                        const qreal right = choice ? choice->mapToScene(QPointF(choice->width(), 0)).x() : -1;
+                        const qreal cardRight = card ? card->mapToScene(QPointF(card->width(), 0)).x() : -2;
+                        choices << QStringLiteral("%1/%2").arg(qRound(cardRight - right)).arg(frame ? frame->property("border").value<QObject *>()->property("width").toInt() : -1);
+                    }
+                    require(choices.join(QLatin1Char(' ')) == QStringLiteral("24/0 24/0 24/0"),
+                            QStringLiteral("the phone's delete choices (gap to the right side/border): %1").arg(choices.join(QLatin1Char(' '))));
+                    tapItem(item("deleteForEveryoneButton"));
+                    for (int waited = 0; waited < 30 && messageDeletes == deletesBefore; ++waited)
+                        pump(50);
+                    require(asked && messageDeletes == deletesBefore + 1,
+                            QStringLiteral("the bar's Delete: asked first with both choices %1, deleted for everyone %2 time(s)")
+                                .arg(asked).arg(messageDeletes - deletesBefore));
+                    closed();
+                }
+                // Someone else's message can only be deleted for oneself.
+                if (theirs) {
+                    const int forMeBefore = messageDeletesForMe;
+                    const int everyoneBefore = messageDeletes;
+                    Thumb(applicationWindow, thumb).press(0, centre(theirs), applicationWindow).commit();
+                    pump(int(QGuiApplication::styleHints()->mousePressAndHoldInterval()) + 300);
+                    Thumb(applicationWindow, thumb).release(0, centre(theirs), applicationWindow).commit();
+                    pump(300);
+                    tapItem(item("messageSelectionPhoneDeleteButton"));
+                    pump(200);
+                    const bool onlyForMe = question && question->property("visible").toBool()
+                        && !shown("deleteForEveryoneButton") && shown("deleteForMeButton");
+                    tapItem(item("deleteForMeButton"));
+                    for (int waited = 0; waited < 30 && messageDeletesForMe == forMeBefore; ++waited)
+                        pump(50);
+                    require(onlyForMe && messageDeletesForMe == forMeBefore + 1 && messageDeletes == everyoneBefore,
+                            QStringLiteral("deleting someone else's message: only for me offered %1, deleted for me %2, for everyone %3")
+                                .arg(onlyForMe).arg(messageDeletesForMe - forMeBefore).arg(messageDeletes - everyoneBefore));
+                    closed();
+                }
+                // "Delete for everyone" only for two days after sending, as
+                // WhatsApp's help says; an older message is deleted for oneself.
+                {
+                    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+                    QStringList offered;
+                    for (const qint64 hours : {qint64(47), qint64(49)}) {
+                        const QVariantList one{QVariantMap{{QStringLiteral("id"), QStringLiteral("age-test")},
+                                                           {QStringLiteral("from_me"), true},
+                                                           {QStringLiteral("timestamp"), now - hours * 3600 * 1000}}};
+                        const bool called = QMetaObject::invokeMethod(mainRoot, "requestDelete", Q_ARG(QVariant, QVariant(one)));
+                        pump(100);
+                        offered << QStringLiteral("%1h %2%3").arg(hours).arg(called ? QString() : QStringLiteral("not called "))
+                                       .arg(question && question->property("visible").toBool() && shown("deleteForMeButton")
+                                                ? (shown("deleteForEveryoneButton") ? QStringLiteral("both") : QStringLiteral("for me"))
+                                                : QStringLiteral("not asked"));
+                        if (question)
+                            QMetaObject::invokeMethod(question, "close");
+                        closed();
+                    }
+                    require(offered.join(QStringLiteral(", ")) == QStringLiteral("47h both, 49h for me"),
+                            QStringLiteral("delete choices by the message's age: %1").arg(offered.join(QStringLiteral(", "))));
+                }
+                // A reaction from above the message sends and ends the selection.
+                if (own && holdOwn()) {
+                    QQuickItem *reaction = nullptr;
+                    int reactionsShown = 0;
+                    const std::function<void(QQuickItem *)> find = [&](QQuickItem *at) {
+                        for (auto *child : at->childItems()) {
+                            if (child->objectName() == QStringLiteral("quickReactionButton") && child->isVisible()) {
+                                ++reactionsShown;
+                                if (!reaction)
+                                    reaction = child;
+                            }
+                            find(child);
+                        }
+                    };
+                    find(applicationWindow->contentItem()->parentItem() ? applicationWindow->contentItem()->parentItem()
+                                                                        : applicationWindow->contentItem());
+                    // WhatsApp's app offers seven, 🎉 last.
+                    require(reactionsShown == 7, QStringLiteral("the phone's reaction pill shows %1 reactions, not 7").arg(reactionsShown));
+                    tapItem(reaction);
+                    require(reaction && !mainRoot->property("messageSelectionActive").toBool(),
+                            QStringLiteral("a reaction above a selected message did not end the selection (found %1)").arg(reaction != nullptr));
+                }
+                if (own) {
+                    Thumb(applicationWindow, thumb).press(0, centre(own), applicationWindow).commit();
+                    pump(int(QGuiApplication::styleHints()->mousePressAndHoldInterval()) + 300);
+                    Thumb(applicationWindow, thumb).release(0, centre(own), applicationWindow).commit();
+                    pump(300);
+                    // One Android Back ends it: the reactions above the message
+                    // must not take the key first.
+                    qt_sendShortcutOverrideEvent(applicationWindow, 0, Qt::Key_Back, Qt::NoModifier);
+                    pump(100);
+                    const bool wentBack = !mainRoot->property("messageSelectionActive").toBool();
+                    // The reactions fade out.
+                    for (int waited = 0; waited < 30 && popupOpen(own, "quickReactionPopup"); ++waited)
+                        pump(50);
+                    require(wentBack && !mainRoot->property("messageSelectionActive").toBool()
+                                && !popupOpen(own, "quickReactionPopup"),
+                            QStringLiteral("one Back did not end the selection and its reactions"));
+                }
+            }
+            // WhatsApp's app gives a bubble about four fifths of the screen,
+            // 14 in from the edge, so a short line keeps its time beside it.
+            {
+                auto *row = rowAt(messageList->property("count").toInt() - 1);
+                auto *bubble = row ? row->findChild<QQuickItem *>(QStringLiteral("messageBubble")) : nullptr;
+                const bool mine = row && row->property("modelData").toMap().value(QStringLiteral("from_me")).toBool();
+                const qreal edge = bubble ? (mine ? row->width() - bubble->x() - bubble->width() : bubble->x()) : -1;
+                const qreal widest = row ? row->property("maxBubbleWidth").toReal() : 0;
+                require(bubble && qFuzzyCompare(edge, 14.0) && widest >= row->width() * 0.79,
+                        QStringLiteral("a phone's bubble sits %1 from the edge and may be %2 of %3 wide")
+                            .arg(edge).arg(widest).arg(row ? row->width() : 0));
+            }
+            // WhatsApp's app keeps one writer's run tight, about 3 apart, and
+            // leaves about 12 before the next writer's run.
+            {
+                // Two in a row from the other side make a run at the bottom.
+                const qint64 now = QDateTime::currentMSecsSinceEpoch();
+                for (int index = 0; index < 2; ++index)
+                    messages->upsert(QVariantMap{
+                        {QStringLiteral("id"), QStringLiteral("scroll-run-%1").arg(index)},
+                        {QStringLiteral("kind"), QStringLiteral("text")},
+                        {QStringLiteral("body"), QStringLiteral("Same writer")},
+                        {QStringLiteral("from_me"), false},
+                        {QStringLiteral("timestamp"), now + index * 1000},
+                        {QStringLiteral("status"), QStringLiteral("read")},
+                    });
+                // The list grows upwards, so its beginning is the newest row.
+                QMetaObject::invokeMethod(messageList, "positionViewAtBeginning");
+                QMetaObject::invokeMethod(messageList, "forceLayout");
+                settle();
+                qreal widestInRun = -1;
+                qreal narrowestNewRun = -1;
+                QQuickItem *above = nullptr;
+                const auto plainRow = [](QQuickItem *row) {
+                    auto *badge = row ? row->findChild<QQuickItem *>(QStringLiteral("messageReactionBadge")) : nullptr;
+                    return row && row->property("modelData").toMap().value(QStringLiteral("kind")).toString() != QStringLiteral("system")
+                        && !(badge && badge->isVisible());
+                };
+                // The list grows upwards: the row above has the next index.
+                for (int index = messageList->property("count").toInt() - 1; index >= 0; --index) {
+                    auto *row = rowAt(index);
+                    const auto data = row ? row->property("modelData").toMap() : QVariantMap();
+                    if (plainRow(row) && plainRow(above) && !data.value(QStringLiteral("starts_day")).toBool()
+                        && row->property("unreadCount").toInt() == 0) {
+                        auto *bubble = row->findChild<QQuickItem *>(QStringLiteral("messageBubble"));
+                        auto *aboveBubble = above->findChild<QQuickItem *>(QStringLiteral("messageBubble"));
+                        const qreal gap = bubble->mapToScene(QPointF(0, 0)).y()
+                            - aboveBubble->mapToScene(QPointF(0, aboveBubble->height())).y();
+                        if (data.value(QStringLiteral("continues_run")).toBool())
+                            widestInRun = std::max(widestInRun, gap);
+                        else
+                            narrowestNewRun = narrowestNewRun < 0 ? gap : std::min(narrowestNewRun, gap);
+                    }
+                    above = row;
+                }
+                messages->remove(QStringLiteral("scroll-run-1"));
+                messages->remove(QStringLiteral("scroll-run-0"));
+                settle();
+                require(widestInRun >= 0 && widestInRun <= 4 && narrowestNewRun >= 10,
+                        QStringLiteral("a phone leaves up to %1 inside a run and at least %2 before a new one")
+                            .arg(widestInRun).arg(narrowestNewRun));
+            }
+            // WhatsApp's app edits a message in the box: its words there with
+            // the cursor after them, a strip above, a check to save. Back
+            // gives up, and the words that were being written come back.
+            {
+                auto *strip = item("composerEditStrip");
+                auto *hold = item("voiceHoldButton");
+                auto *dialog = mainRoot->findChild<QObject *>(QStringLiteral("editMessageDialog"));
+                const QVariantMap own = messages->lastOwnEditableMessage();
+                const QString id = own.value(QStringLiteral("id")).toString();
+                const QString body = own.value(QStringLiteral("body")).toString();
+                const QString draft = QStringLiteral("half a thought");
+                const auto startEdit = [&] {
+                    return QMetaObject::invokeMethod(mainRoot, "requestEdit", Q_ARG(QVariant, id), Q_ARG(QVariant, body));
+                };
+                composer->setProperty("text", draft);
+                const bool started = startEdit();
+                pump(100);
+                const QString inBox = QStringLiteral("%1 %2 %3 %4 %5")
+                    .arg(composer->property("text").toString() == body)
+                    .arg(composer->property("cursorPosition").toInt() == body.length())
+                    .arg(strip && strip->isVisible()).arg(hold && hold->property("editing").toBool())
+                    .arg(dialog && dialog->property("visible").toBool());
+                qt_sendShortcutOverrideEvent(applicationWindow, 0, Qt::Key_Back, Qt::NoModifier);
+                pump(100);
+                const bool backed = composer->property("text").toString() == draft && strip && !strip->isVisible();
+                const int editsBefore = messageEdits;
+                startEdit();
+                pump(100);
+                composer->setProperty("text", body + QStringLiteral(" and more"));
+                const bool saving = QMetaObject::invokeMethod(mainRoot, "saveComposerEdit");
+                for (int waited = 0; waited < 30 && strip && strip->isVisible(); ++waited)
+                    pump(50);
+                const bool saved = messageEdits == editsBefore + 1 && composer->property("text").toString() == draft
+                    && strip && !strip->isVisible();
+                composer->setProperty("text", QString());
+                require(!id.isEmpty() && started && inBox == QStringLiteral("1 1 1 1 0") && backed && saving && saved,
+                        QStringLiteral("editing on a phone: started %1, in the box/cursor at end/strip/check/no dialog %2, "
+                                       "Back gave the draft back %3, saved once and gave it back %4")
+                            .arg(started).arg(inBox).arg(backed).arg(saved));
+            }
+            // WhatsApp's app: a small button with a double chevron, and a tap
+            // only scrolls; it does not open the keyboard.
+            {
+                messageList->forceActiveFocus();
+                browseOlder();
+                auto *jump = qobject_cast<QQuickItem *>(mainRoot->findChild<QObject *>(QStringLiteral("jumpToLatestButton")));
+                const bool shown = jump && jump->isVisible() && jump->width() <= 36.0
+                    && jump->property("iconSource").toUrl().toString().endsWith(QStringLiteral("icons/chevrons-down.svg"));
+                if (jump) {
+                    const QPoint at = jump->mapToScene(QPointF(jump->width() / 2, jump->height() / 2)).toPoint();
+                    Thumb(applicationWindow, thumb).press(0, at, applicationWindow).commit();
+                    pump(60);
+                    Thumb(applicationWindow, thumb).release(0, at, applicationWindow).commit();
+                    settle();
+                }
+                require(shown && messageList->property("followTail").toBool() && !composer->hasActiveFocus(),
+                        QStringLiteral("the phone's scroll-down button: small with two chevrons %1, back at the newest %2, keyboard kept shut %3")
+                            .arg(shown).arg(messageList->property("followTail").toBool()).arg(!composer->hasActiveFocus()));
+            }
+            // A quote of the other person's message in a one-to-one chat names
+            // them as the chat's title does, not by the name they gave
+            // themselves.
+            {
+                const QVariantMap chat = backend.selectedChat();
+                messages->upsert(QVariantMap{
+                    {QStringLiteral("id"), QStringLiteral("scroll-quote")}, {QStringLiteral("kind"), QStringLiteral("text")},
+                    {QStringLiteral("chat_jid"), chat.value(QStringLiteral("jid"))},
+                    {QStringLiteral("body"), QStringLiteral("An answer")}, {QStringLiteral("from_me"), true},
+                    {QStringLiteral("reply_to"), QStringLiteral("scroll-79")}, {QStringLiteral("reply_sender"), QStringLiteral("Pushy")},
+                    {QStringLiteral("reply_preview"), QStringLiteral("the question")},
+                    {QStringLiteral("timestamp"), QDateTime::currentMSecsSinceEpoch() + 5000}, {QStringLiteral("status"), QStringLiteral("read")}});
+                QMetaObject::invokeMethod(messageList, "positionViewAtBeginning");
+                QMetaObject::invokeMethod(messageList, "forceLayout");
+                settle();
+                auto *row = rowAt(0);
+                auto *quoted = row ? row->findChild<QObject *>(QStringLiteral("replyQuoteSender")) : nullptr;
+                auto *bar = row ? row->findChild<QObject *>(QStringLiteral("replyQuoteBar")) : nullptr;
+                const QString named = quoted ? quoted->property("text").toString() : QString();
+                // In purple on Android, dark, as WhatsApp's app draws them.
+                const QString previousMode = touchTheme->property("preferredMode").toString();
+                const bool previousPalette = touchTheme->property("androidPalette").toBool();
+                touchTheme->setProperty("preferredMode", QStringLiteral("dark"));
+                touchTheme->setProperty("androidPalette", true);
+                const QString purple = quoted && bar ? quoted->property("color").value<QColor>().name() + QLatin1Char(' ')
+                        + bar->property("color").value<QColor>().name() : QString();
+                touchTheme->setProperty("preferredMode", previousMode);
+                touchTheme->setProperty("androidPalette", previousPalette);
+                messages->remove(QStringLiteral("scroll-quote"));
+                settle();
+                require(!chat.value(QStringLiteral("title")).toString().isEmpty() && named == chat.value(QStringLiteral("title")).toString()
+                            && purple == QStringLiteral("#dbd3ff #a791ff"),
+                        QStringLiteral("a quote in a one-to-one chat names its writer \"%1\", not the chat's \"%2\", in %3")
+                            .arg(named, chat.value(QStringLiteral("title")).toString(), purple));
+            }
+            // In a group WhatsApp's app names the quoted writer the way it
+            // names the writer: the saved name, or "~" and their own name with
+            // their number after it in grey, in the writer's colour, with the
+            // bar in that colour too.
+            {
+                const QString writer = QStringLiteral("573001110002@s.whatsapp.net");
+                const auto quoteIn = [&](const QString &contact) {
+                    messages->upsert(QVariantMap{
+                        {QStringLiteral("id"), QStringLiteral("group-quote")}, {QStringLiteral("kind"), QStringLiteral("text")},
+                        {QStringLiteral("chat_jid"), QStringLiteral("120363000000000001@g.us")},
+                        {QStringLiteral("body"), QStringLiteral("An answer")}, {QStringLiteral("from_me"), true},
+                        {QStringLiteral("reply_to"), QStringLiteral("scroll-79")}, {QStringLiteral("reply_sender"), QStringLiteral("Pushy")},
+                        {QStringLiteral("reply_sender_jid"), writer}, {QStringLiteral("reply_sender_contact"), contact},
+                        {QStringLiteral("reply_sender_phone"), contact.isEmpty() ? QStringLiteral("+57 300 1110002") : QString()},
+                        {QStringLiteral("reply_preview"), QStringLiteral("the question")},
+                        {QStringLiteral("timestamp"), QDateTime::currentMSecsSinceEpoch() + 6000}, {QStringLiteral("status"), QStringLiteral("read")}});
+                    QMetaObject::invokeMethod(messageList, "positionViewAtBeginning");
+                    QMetaObject::invokeMethod(messageList, "forceLayout");
+                    settle();
+                    auto *row = rowAt(0);
+                    auto *quoted = row ? row->findChild<QObject *>(QStringLiteral("replyQuoteSender")) : nullptr;
+                    auto *bar = row ? row->findChild<QObject *>(QStringLiteral("replyQuoteBar")) : nullptr;
+                    auto *number = row ? row->findChild<QQuickItem *>(QStringLiteral("replyQuoteNumber")) : nullptr;
+                    QVariant colour;
+                    QMetaObject::invokeMethod(touchTheme, "senderColor", Q_RETURN_ARG(QVariant, colour), Q_ARG(QVariant, writer));
+                    const QString expected = colour.value<QColor>().name();
+                    return QStringLiteral("%1|%2|%3")
+                        .arg(quoted ? quoted->property("text").toString() : QStringLiteral("-"),
+                             number && number->isVisible() ? number->property("text").toString() : QString())
+                        .arg(quoted && bar && quoted->property("color").value<QColor>().name() == expected
+                             && bar->property("color").value<QColor>().name() == expected);
+                };
+                const QString unsaved = quoteIn(QString());
+                const QString saved = quoteIn(QStringLiteral("Roberto"));
+                messages->remove(QStringLiteral("group-quote"));
+                settle();
+                require(unsaved == QStringLiteral("~\u00a0Pushy|+57 300 1110002|1") && saved == QStringLiteral("Roberto||1"),
+                        QStringLiteral("a group quote on a phone: someone not saved \"%1\", someone saved \"%2\" (name|number|in the writer's colour)")
+                            .arg(unsaved, saved));
+            }
+            // A deleted message, selected on a phone, offers Delete and the
+            // menu alone: no Star or Forward, as in WhatsApp's app.
+            {
+                const QVariant gone = QVariantMap{
+                    {QStringLiteral("id"), QStringLiteral("scroll-gone")}, {QStringLiteral("kind"), QStringLiteral("text")},
+                    {QStringLiteral("from_me"), true}, {QStringLiteral("revoked"), true}};
+                const bool began = QMetaObject::invokeMethod(mainRoot, "beginTouchSelection", Q_ARG(QVariant, gone));
+                pump(100);
+                const auto on = [&](const char *name) {
+                    auto *button = item(name);
+                    return button && button->isVisible() ? QStringLiteral("1") : QStringLiteral("0");
+                };
+                const QString bar = on("messageSelectionStarButton") + on("messageSelectionForwardButton")
+                    + on("messageSelectionPhoneDeleteButton") + on("messageSelectionMenuButton");
+                QMetaObject::invokeMethod(mainRoot, "endMessageSelection");
+                pump(100);
+                require(began && bar == QStringLiteral("0011"),
+                        QStringLiteral("a deleted message's bar (star, forward, delete, menu): %1").arg(bar));
+            }
+            // The sheet about a group's writer: someone not saved is titled by
+            // their number with "~" and their own name under it, and may be
+            // saved; someone saved by that name alone.
+            {
+                auto *sheet = mainRoot->findChild<QObject *>(QStringLiteral("senderSheet"));
+                const auto shows = [&](const QVariantMap &details) {
+                    QMetaObject::invokeMethod(sheet, "show", Q_ARG(QVariant, details));
+                    pump(100);
+                    const auto text = [&](const char *name) {
+                        auto *label = sheet->findChild<QObject *>(QLatin1String(name));
+                        return label && label->property("visible").toBool() ? label->property("text").toString() : QString();
+                    };
+                    auto *save = sheet->findChild<QObject *>(QStringLiteral("senderSheetSave"));
+                    auto *message = sheet->findChild<QObject *>(QStringLiteral("senderSheetMessage"));
+                    auto *call = sheet->findChild<QObject *>(QStringLiteral("senderSheetCall"));
+                    // The tiles share the row equally, whatever their words.
+                    const bool even = message && call && qAbs(message->property("width").toReal() - call->property("width").toReal()) <= 1.5;
+                    const QString seen = QStringLiteral("%1|%2|%3|%4|%5").arg(sheet->property("visible").toBool())
+                        .arg(text("senderSheetTitle"), text("senderSheetSubtitle"))
+                        .arg(save && save->property("visible").toBool() && save->property("enabled").toBool()).arg(even);
+                    QMetaObject::invokeMethod(sheet, "close");
+                    pump(300);
+                    return seen;
+                };
+                const QString stranger = sheet ? shows({{QStringLiteral("jid"), QStringLiteral("100000000000004@lid")},
+                                                        {QStringLiteral("ownName"), QStringLiteral("Carl")},
+                                                        {QStringLiteral("phone"), QStringLiteral("+57 300 1234567")}}) : QString();
+                const QString friendly = sheet ? shows({{QStringLiteral("jid"), QStringLiteral("100000000000001@lid")},
+                                                        {QStringLiteral("savedName"), QStringLiteral("Zoe Adams")},
+                                                        {QStringLiteral("ownName"), QStringLiteral("Zo")},
+                                                        {QStringLiteral("phone"), QStringLiteral("+57 300 1112233")}}) : QString();
+                require(stranger == QStringLiteral("1|+57 300 1234567|~\u00a0Carl|1|1")
+                            && friendly == QStringLiteral("1|Zoe Adams|+57 300 1112233|0|1"),
+                        QStringLiteral("the writer's sheet: someone not saved \"%1\", someone saved \"%2\"").arg(stranger, friendly));
+            }
+            mainRoot->setProperty("touchFirst", false);
+            touchTheme->setProperty("touchLinks", false);
+            settle();
+        }
         bool enterSent = false;
         const auto sentObservation = QObject::connect(&backend, &RpcClient::textSendFinished, &app,
             [&enterSent](const QString &, const QString &, const QString &, const QString &, bool) { enterSent = true; });
@@ -6097,6 +8127,38 @@ QtObject {
             }
         }
         QMetaObject::invokeMethod(attachmentMenu, "close");
+
+        // A picked photo opens in the preview first, as in WhatsApp's apps;
+        // sending it leaves the reader's own file where it was. A video goes
+        // at once. The photo's name has no extension, as an Android copy's
+        // may not.
+        {
+            const auto pickedPath = QDir(QDir::tempPath()).filePath(QStringLiteral("whatsappgo-picked-photo-test"));
+            QImage pickedImage(32, 24, QImage::Format_RGB32);
+            pickedImage.fill(QColor(QStringLiteral("#25D366")));
+            auto *pickedPreview = root->findChild<QObject *>(QStringLiteral("mediaPreviewOverlay"));
+            if (!pickedImage.save(pickedPath, "PNG") || !pickedPreview)
+                return WHATSAPPGO_TEST_FAILURE();
+            const QString pickedUrl = QUrl::fromLocalFile(pickedPath).toString();
+            QMetaObject::invokeMethod(root, "attachPickedMedia", Q_ARG(QVariant, pickedUrl));
+            QCoreApplication::processEvents();
+            const bool pickedOpened = pickedPreview->property("previewActive").toBool()
+                && pickedPreview->property("picked").toBool();
+            QMetaObject::invokeMethod(pickedPreview, "sendRequested", Q_ARG(QUrl, QUrl(pickedUrl)),
+                                      Q_ARG(QString, QStringLiteral("A caption")), Q_ARG(int, 0));
+            QCoreApplication::processEvents();
+            const bool pickedSent = !pickedPreview->property("previewActive").toBool() && QFileInfo::exists(pickedPath);
+            QMetaObject::invokeMethod(root, "attachPickedMedia",
+                                      Q_ARG(QVariant, QUrl::fromLocalFile(QDir(QDir::tempPath()).filePath(QStringLiteral("whatsappgo-picked-video-test.mp4"))).toString()));
+            QCoreApplication::processEvents();
+            const bool videoSkipped = !pickedPreview->property("previewActive").toBool();
+            if (!pickedOpened || !pickedSent || !videoSkipped) {
+                qWarning() << "a picked photo: opened its preview" << pickedOpened << "sent and kept its file" << pickedSent
+                           << "a video skipped the preview" << videoSkipped;
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+            QFile::remove(pickedPath);
+        }
 
         const bool invoked = QMetaObject::invokeMethod(root, "prepareClipboardPaste");
         QCoreApplication::processEvents();
@@ -6377,6 +8439,155 @@ QtObject {
                            << "clamped" << clampedAtEdge << limitX << limitY
                            << "gap" << noEmptyGapAtLimit << "click" << clickStillOpensMenu;
         }
+        // A finger zooms as on a phone: two fingers spread the photo, a double
+        // tap zooms in and back out, and neither opens the actions menu. The
+        // first finger of a pinch used to end as a click on the menu.
+        bool touchZoomReady = false;
+        if (nativeViewer && stageItem && viewerWindow && imageActionMenu) {
+            struct ViewerFinger : QTest::QTouchEventSequence {
+                ViewerFinger(QWindow *window, QPointingDevice *device) : QTest::QTouchEventSequence(window, device, false) {}
+            };
+            QPointingDevice *viewerTouch = QTest::createTouchDevice();
+            // The menu the mouse checks opened is still closing; under load
+            // its exit transition outlasts a few event loops.
+            for (int waited = 0; waited < 40 && imageActionMenu->property("visible").toBool(); ++waited) {
+                QEventLoop pause;
+                QTimer::singleShot(50, &pause, &QEventLoop::quit);
+                pause.exec();
+            }
+            const bool menuClosedBeforeTouch = !imageActionMenu->property("visible").toBool();
+            const QPointF centre(stageItem->width() / 2.0, stageItem->height() / 2.0);
+            const auto at = [&](qreal dx) { return stageItem->mapToScene(centre + QPointF(dx, 0)).toPoint(); };
+            // Two fingers spread from either side of a point right of the
+            // centre, and back in. The photo's point between them stays there.
+            // Touch moves are held until the next frame, as on a phone.
+            const auto settleTouch = [] {
+                QEventLoop pause;
+                QTimer::singleShot(20, &pause, &QEventLoop::quit);
+                pause.exec();
+            };
+            // Each step's zoom must be the spread over the starting spread,
+            // from the first step: on a phone the pinch did nothing at first
+            // and then jumped. Returns the largest miss.
+            const auto pinch = [&](qreal middle, qreal from, qreal to) {
+                ViewerFinger(viewerWindow, viewerTouch).press(0, at(middle - from), viewerWindow)
+                    .press(1, at(middle + from), viewerWindow).commit();
+                settleTouch();
+                const qreal startZoom = nativeViewer->property("zoomFactor").toReal();
+                qreal miss = 0;
+                for (int step = 1; step <= 10; ++step) {
+                    const qreal spread = from + (to - from) * step / 10.0;
+                    ViewerFinger(viewerWindow, viewerTouch).move(0, at(middle - spread), viewerWindow)
+                        .move(1, at(middle + spread), viewerWindow).commit();
+                    settleTouch();
+                    const qreal wanted = qBound(0.75, startZoom * spread / from, 5.0);
+                    miss = qMax(miss, qAbs(nativeViewer->property("zoomFactor").toReal() - wanted));
+                }
+                return miss;
+            };
+            const auto lift = [&](qreal middle, qreal spread) {
+                ViewerFinger(viewerWindow, viewerTouch).release(0, at(middle - spread), viewerWindow)
+                    .release(1, at(middle + spread), viewerWindow).commit();
+                QCoreApplication::processEvents();
+            };
+            const qreal spreadMiss = pinch(100, 40, 120);
+            const qreal pinchedZoom = nativeViewer->property("zoomFactor").toReal();
+            // The photo's point between the fingers stays there while they
+            // are down, even past the photo's edge; lifted, it comes back.
+            const qreal expectedPan = 100.0 - 100.0 * pinchedZoom;
+            const qreal pinchedPan = nativeViewer->property("panX").toReal();
+            lift(100, 120);
+            const qreal limitX = qMax(0.0, (nativeViewer->property("drawnSize").toSizeF().width() - stageItem->width()) / 2.0);
+            const bool backInside = qAbs(nativeViewer->property("panX").toReal()) <= limitX + 0.5;
+            const bool pinchOpenedNoMenu = !imageActionMenu->property("visible").toBool();
+            const bool heldUnderFingers = qAbs(pinchedPan - expectedPan) < 1.5 && backInside;
+            // From that zoom, pinched in past the fitted size: it follows the
+            // fingers all the way down with no jump, then springs back.
+            const qreal closeMiss = pinch(0, 150, 30);
+            const bool wentBelowFit = nativeViewer->property("zoomFactor").toReal() < 1.0;
+            lift(0, 30);
+            const bool sprangBack = wentBelowFit && qFuzzyCompare(nativeViewer->property("zoomFactor").toReal(), 1.0)
+                && qFuzzyIsNull(nativeViewer->property("panX").toReal());
+            // A pinch whose first finger has already dragged follows the
+            // fingers just the same: the drag must not fight it.
+            ViewerFinger(viewerWindow, viewerTouch).press(0, at(-60), viewerWindow).commit();
+            QCoreApplication::processEvents();
+            for (int step = 1; step <= 4; ++step) {
+                ViewerFinger(viewerWindow, viewerTouch).move(0, at(-60 + 10 * step), viewerWindow).commit();
+                settleTouch();
+            }
+            ViewerFinger(viewerWindow, viewerTouch).move(0, at(-20), viewerWindow).press(1, at(60), viewerWindow).commit();
+            settleTouch();
+            const qreal draggedStart = nativeViewer->property("zoomFactor").toReal();
+            const qreal draggedHeld = (20.0 - nativeViewer->property("panX").toReal()) / draggedStart;
+            for (int step = 1; step <= 10; ++step) {
+                ViewerFinger(viewerWindow, viewerTouch).move(0, at(-20 - 4 * step), viewerWindow)
+                    .move(1, at(60 + 4 * step), viewerWindow).commit();
+                settleTouch();
+            }
+            const qreal draggedZoom = nativeViewer->property("zoomFactor").toReal();
+            // From 80 apart around +20 to 160 apart around the same point.
+            const qreal draggedWanted = draggedStart * 160.0 / 80.0;
+            const qreal draggedPan = nativeViewer->property("panX").toReal();
+            ViewerFinger(viewerWindow, viewerTouch).release(0, at(-60), viewerWindow)
+                .release(1, at(100), viewerWindow).commit();
+            QCoreApplication::processEvents();
+            const bool draggedFollowed = qAbs(draggedZoom - draggedWanted) < 0.01
+                && qAbs(draggedPan - (20.0 - draggedHeld * draggedZoom)) < 1.5;
+            QMetaObject::invokeMethod(nativeViewer, "setZoomAt", Q_ARG(QVariant, 1.0),
+                                      Q_ARG(QVariant, centre.x()), Q_ARG(QVariant, centre.y()));
+            {
+                QEventLoop pause;
+                QTimer::singleShot(QGuiApplication::styleHints()->mouseDoubleClickInterval() + 50, &pause, &QEventLoop::quit);
+                pause.exec();
+            }
+            const auto tapAt = [&](QPoint where) {
+                ViewerFinger(viewerWindow, viewerTouch).press(0, where, viewerWindow).commit();
+                QCoreApplication::processEvents();
+                ViewerFinger(viewerWindow, viewerTouch).release(0, where, viewerWindow).commit();
+                QCoreApplication::processEvents();
+            };
+            const auto doubleTapAt = [&](QPoint where) {
+                tapAt(where);
+                tapAt(where);
+                // Past the double-tap interval, so the next taps start afresh.
+                {
+                    QEventLoop pause;
+                    QTimer::singleShot(QGuiApplication::styleHints()->mouseDoubleClickInterval() + 50, &pause, &QEventLoop::quit);
+                    pause.exec();
+                }
+            };
+            doubleTapAt(at(0));
+            const qreal afterFirstDoubleTap = nativeViewer->property("zoomFactor").toReal();
+            doubleTapAt(at(30));
+            const qreal afterSecondDoubleTap = nativeViewer->property("zoomFactor").toReal();
+            doubleTapAt(at(30));
+            const qreal afterThirdDoubleTap = nativeViewer->property("zoomFactor").toReal();
+            tapAt(at(0));
+            {
+                    QEventLoop pause;
+                    QTimer::singleShot(QGuiApplication::styleHints()->mouseDoubleClickInterval() + 50, &pause, &QEventLoop::quit);
+                    pause.exec();
+                }
+            const bool tapOpenedNoMenu = !imageActionMenu->property("visible").toBool();
+            touchZoomReady = menuClosedBeforeTouch && spreadMiss < 0.01 && closeMiss < 0.01 && draggedFollowed
+                && qAbs(pinchedZoom - 3.0) < 0.01 && heldUnderFingers && sprangBack && pinchOpenedNoMenu
+                && qAbs(afterFirstDoubleTap - 2.5) < 0.01
+                && qFuzzyCompare(afterSecondDoubleTap, 1.0)
+                && qAbs(afterThirdDoubleTap - 2.5) < 0.01 && tapOpenedNoMenu;
+            if (!touchZoomReady)
+                qWarning() << "Image viewer touch zoom failed: menu closed first" << menuClosedBeforeTouch
+                           << "pinched" << pinchedZoom << "missed the fingers by" << spreadMiss << closeMiss
+                           << "after a drag" << draggedZoom << "wanted" << draggedWanted << "pan" << draggedPan
+                           << "pan" << pinchedPan << "expected" << expectedPan << "back inside" << backInside
+                           << "sprang back" << sprangBack << "menu after pinch"
+                           << !pinchOpenedNoMenu << "double taps" << afterFirstDoubleTap << afterSecondDoubleTap
+                           << afterThirdDoubleTap << "menu after tap" << !tapOpenedNoMenu;
+            QMetaObject::invokeMethod(imageActionMenu, "close");
+            QMetaObject::invokeMethod(nativeViewer, "setZoomAt", Q_ARG(QVariant, 1.0),
+                                      Q_ARG(QVariant, centre.x()), Q_ARG(QVariant, centre.y()));
+            QCoreApplication::processEvents();
+        }
         // A preview the full file has not replaced says so, and says when the
         // full file could not be fetched, instead of passing for the photo.
         bool fullStateReady = false;
@@ -6436,13 +8647,25 @@ QtObject {
         }
         const bool nativeViewerClosed = nativeClose && QMetaObject::invokeMethod(nativeClose, "click");
         QCoreApplication::processEvents();
+        // Android's Back closes the viewer too. Unhandled, it sent the app to
+        // the background with the viewer still open.
+        bool backClosedViewer = false;
+        if (viewerWindow && QMetaObject::invokeMethod(root, "openChatImage", Q_ARG(QVariant, imageMessage))) {
+            QCoreApplication::processEvents();
+            const bool reopened = nativeViewer->property("previewActive").toBool();
+            qt_sendShortcutOverrideEvent(viewerWindow, 0, Qt::Key_Back, Qt::NoModifier);
+            QCoreApplication::processEvents();
+            backClosedViewer = reopened && !nativeViewer->property("previewActive").toBool();
+            if (!backClosedViewer)
+                qWarning() << "Back did not close the image viewer; it was open:" << reopened;
+        }
         QFile::remove(receivedImagePath);
         QFile::remove(thumbnailPath);
         QFile::remove(savedImagePath);
         QFile::remove(avatarPath);
         if (!nativeViewerReady || !startedWithThumbnail || !completedDownload || !upgradedToFullImage
                 || !imageActionsReady || !viewerCopyWorked || !viewerSaveWorked || !fullStateReady
-                || !nativeZoomReady || !wheelLimitsReady || !dragPanReady || !nativeViewerClosed
+                || !nativeZoomReady || !wheelLimitsReady || !dragPanReady || !touchZoomReady || !nativeViewerClosed || !backClosedViewer
                 || nativeViewer->property("previewActive").toBool())
             return WHATSAPPGO_TEST_FAILURE();
         if (screenshotPath.isEmpty())
@@ -7383,16 +9606,16 @@ QtObject {
             QString unsavedTitle;
             for (const auto &entry : backend.chats()) {
                 const auto chat = entry.toMap();
-                if (chat.value(QStringLiteral("jid")).toString() == QStringLiteral("201850896818405@lid"))
+                if (chat.value(QStringLiteral("jid")).toString() == QStringLiteral("100000000000099@lid"))
                     unsavedTitle = chat.value(QStringLiteral("title")).toString();
             }
-            require(unsavedTitle == QStringLiteral("+57 310 8863302"),
+            require(unsavedTitle == QStringLiteral("+57 300 7654321"),
                     QStringLiteral("an unsaved contact's chat is titled \"%1\"").arg(unsavedTitle));
-            for (const auto &query : {QStringLiteral("madaseal"), QStringLiteral("3108863302")}) {
+            for (const auto &query : {QStringLiteral("nightowl"), QStringLiteral("3007654321")}) {
                 backend.searchChats(query);
                 bool found = false;
                 for (const auto &entry : backend.chatSearchHits())
-                    found = found || entry.toMap().value(QStringLiteral("jid")).toString() == QStringLiteral("201850896818405@lid");
+                    found = found || entry.toMap().value(QStringLiteral("jid")).toString() == QStringLiteral("100000000000099@lid");
                 require(found, QStringLiteral("searching \"%1\" does not find the unsaved contact").arg(query));
             }
             backend.searchChats(QString());
@@ -7484,6 +9707,24 @@ QtObject {
         }
         nothingCutOff(QStringLiteral("chat list"));
         snap(QStringLiteral("list"));
+        // The You tab's top page keeps the tabs; a page of Settings opened
+        // from it covers them, as in the phone app.
+        {
+            auto *settings = item("settingsPane");
+            QMetaObject::invokeMethod(mainRoot, "showSection", Q_ARG(QVariant, QStringLiteral("profile")));
+            settle(200);
+            const bool onTop = tabs && tabs->isVisible();
+            if (settings)
+                settings->setProperty("openSection", QStringLiteral("privacy"));
+            settle(200);
+            const bool onPage = tabs && tabs->isVisible();
+            if (settings)
+                settings->setProperty("openSection", QString());
+            QMetaObject::invokeMethod(mainRoot, "showSection", Q_ARG(QVariant, QStringLiteral("chats")));
+            settle(200);
+            require(settings && onTop && !onPage && tabs->isVisible(),
+                    QStringLiteral("the tabs under Settings: top page %1, a page of it %2").arg(onTop).arg(onPage));
+        }
 
         // Holding a row opens its menu and leaves the chat closed; a tap opens it.
         QMetaObject::invokeMethod(chatList, "forceLayout");
@@ -7525,6 +9766,14 @@ QtObject {
             auto *about = item("contactInfoAboutText");
             require(about && about->isVisible() && about->property("text").toString() == QStringLiteral("Out walking the dog"),
                     QStringLiteral("contact information does not show the person's About"));
+            // An About of spaces and direction marks is no About: Web shows no section.
+            for (const auto &[raw, shown] : {std::pair{QStringLiteral(" \u200f\u200e "), QString()},
+                                             std::pair{QStringLiteral(" Hola "), QStringLiteral("Hola")}}) {
+                QVariant visible;
+                require(QMetaObject::invokeMethod(contactInfo, "visibleText", Q_RETURN_ARG(QVariant, visible), Q_ARG(QVariant, raw))
+                            && visible.toString() == shown,
+                        QStringLiteral("contact information reads the About \"%1\" as \"%2\"").arg(raw, visible.toString()));
+            }
             // The number under the name is written as WhatsApp writes it.
             auto *phone = item("contactInfoPhone");
             require(phone && phone->property("text").toString() == QStringLiteral("+1 555-000-0001"),
@@ -7565,6 +9814,52 @@ QtObject {
                 auto *toggle = item("drawerMuteToggle");
                 require(toggle && qFuzzyCompare(toggle->width(), 40.0) && qFuzzyCompare(toggle->height(), 24.0),
                         QStringLiteral("the mute toggle is not Web's 40 x 24"));
+            }
+            // Muting asks for how long, 8 hours first, as WhatsApp's apps do.
+            // Cancel sends nothing, and unmuting is one tap with no dialog.
+            {
+                const auto waitUntil = [&settle](const std::function<bool()> &done) {
+                    for (int tries = 0; tries < 30 && !done(); ++tries)
+                        settle(50);
+                    return done();
+                };
+                auto *muteRow = item("drawerMuteRow");
+                auto *muteDialog = mainRoot->findChild<QObject *>(QStringLiteral("muteNotificationsDialog"));
+                auto *eightHours = mainRoot->findChild<QObject *>(QStringLiteral("muteEightHours"));
+                auto *week = mainRoot->findChild<QObject *>(QStringLiteral("muteWeek"));
+                auto *menuMute = mainRoot->findChild<QObject *>(QStringLiteral("conversationMuteItem"));
+                require(muteRow && muteDialog && eightHours && week && menuMute,
+                        QStringLiteral("the mute row, the chat menu's mute or the mute dialog is missing"));
+                if (muteRow && muteDialog && eightHours && week && menuMute) {
+                    const auto dialogOpen = [muteDialog] { return muteDialog->property("visible").toBool(); };
+                    require(QMetaObject::invokeMethod(muteRow, "clicked") && waitUntil(dialogOpen)
+                                && eightHours->property("checked").toBool() && chatMuteRequests == 0,
+                            QStringLiteral("the mute row did not ask for how long with 8 hours chosen (open %1, 8 hours %2, sent %3)")
+                                .arg(dialogOpen()).arg(eightHours->property("checked").toBool()).arg(chatMuteRequests));
+                    // The dialog fades out, so it is gone a moment after Cancel.
+                    const auto dialogClosed = [&] { return !dialogOpen(); };
+                    QMetaObject::invokeMethod(muteDialog, "reject");
+                    require(waitUntil(dialogClosed) && chatMuteRequests == 0, QStringLiteral("Cancel in the mute dialog still muted the chat"));
+                    require(QMetaObject::invokeMethod(menuMute, "clicked") && waitUntil(dialogOpen) && chatMuteRequests == 0,
+                            QStringLiteral("the chat menu's Mute notifications did not ask for how long"));
+                    week->setProperty("checked", true);
+                    QMetaObject::invokeMethod(muteDialog, "accept");
+                    require(waitUntil([&] { return chatMuteRequests == 1; }) && waitUntil(dialogClosed)
+                                && lastChatMute.value(QStringLiteral("chat_jid")).toString() == alice
+                                && lastChatMute.value(QStringLiteral("value")).toBool()
+                                && lastChatMute.value(QStringLiteral("duration_seconds")).toInt() == 7 * 24 * 60 * 60,
+                            QStringLiteral("1 week in the mute dialog sent %1 request(s), the last %2")
+                                .arg(chatMuteRequests).arg(QString::fromUtf8(QJsonDocument(lastChatMute).toJson(QJsonDocument::Compact))));
+                    require(waitUntil([&] { return contactInfo->property("isMuted").toBool(); }),
+                            QStringLiteral("the mute switch did not turn on once the chat was muted"));
+                    require(QMetaObject::invokeMethod(muteRow, "clicked")
+                                && waitUntil([&] { return chatMuteRequests == 2; }) && !dialogOpen()
+                                && !lastChatMute.value(QStringLiteral("value")).toBool(),
+                            QStringLiteral("a tap on the mute switch of a muted chat did not unmute it at once (sent %1, dialog %2)")
+                                .arg(chatMuteRequests).arg(dialogOpen()));
+                    require(waitUntil([&] { return !contactInfo->property("isMuted").toBool(); }),
+                            QStringLiteral("the mute switch stayed on after unmuting"));
+                }
             }
             // A Repeater's tiles are not QObject children, so they are found
             // through the row that holds them.
@@ -7630,6 +9925,17 @@ QtObject {
                 pressAt(bubble->mapToScene(QPointF(4, bubble->height() / 2)).toPoint(), 40);
             require(messageMenu && !messageMenu->property("visible").toBool(),
                     QStringLiteral("tapping a message opened its menu"));
+            // Two fingers held on a message are a pinch, not a hold.
+            if (auto *bubble = qobject_cast<QQuickItem *>(longMessage->findChild<QObject *>(QStringLiteral("messageBubble")))) {
+                const QPoint first = bubble->mapToScene(QPointF(bubble->width() / 3, bubble->height() / 2)).toPoint();
+                const QPoint second = bubble->mapToScene(QPointF(bubble->width() * 2 / 3, bubble->height() / 2)).toPoint();
+                Finger(mainWindow, touchscreen).press(0, first, mainWindow).press(1, second, mainWindow).commit();
+                settle(held);
+                Finger(mainWindow, touchscreen).release(0, first, mainWindow).release(1, second, mainWindow).commit();
+                settle(300);
+            }
+            require(messageMenu && !messageMenu->property("visible").toBool(),
+                    QStringLiteral("holding a message with two fingers opened its menu"));
         }
 
         // The arrow and Escape both go back to the list, and the half-typed
@@ -7841,6 +10147,889 @@ QtObject {
         require(!mainRoot->property("narrow").toBool() && sidebar->isVisible() && pane->isVisible()
                     && rail->isVisible() && !back->isVisible(),
                 QStringLiteral("a wide window does not show the list and the conversation side by side"));
+        // On a phone a hold on a chat picks it, as in WhatsApp's app: the bar
+        // counts the picks and offers Pin, Delete, Mute, Archive and a menu;
+        // a tap adds a chat, and dropping the last one ends the picking.
+        {
+            const bool wasTouch = mainRoot->property("touchFirst").toBool();
+            mainRoot->setProperty("touchFirst", true);
+            backend.closeChat();
+            settle(300);
+            QMetaObject::invokeMethod(chatList, "forceLayout");
+            const auto listRow = [&](int index) {
+                QQuickItem *row = nullptr;
+                QMetaObject::invokeMethod(chatList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, index));
+                return row;
+            };
+            std::function<QQuickItem *(QQuickItem *, const QString &)> findItem = [&](QQuickItem *at, const QString &name) -> QQuickItem * {
+                if (!at)
+                    return nullptr;
+                if (at->objectName() == name)
+                    return at;
+                for (auto *child : at->childItems())
+                    if (auto *found = findItem(child, name))
+                        return found;
+                return nullptr;
+            };
+            const auto bar = [&] {
+                QStringList shown;
+                for (const char *name : {"chatSelectionPinButton", "chatSelectionDeleteButton", "chatSelectionMuteButton",
+                                         "chatSelectionReadButton", "chatSelectionArchiveButton", "chatSelectionMenuButton"}) {
+                    auto *button = findItem(mainWindow->contentItem(), QLatin1String(name));
+                    if (button && button->isVisible())
+                        shown << QString::fromLatin1(name).mid(13).chopped(6);
+                }
+                auto *count = findItem(mainWindow->contentItem(), QStringLiteral("chatSelectionCountLabel"));
+                return QStringLiteral("%1 %2 %3").arg(mainRoot->property("chatSelectionActive").toBool())
+                    .arg(count ? count->property("text").toString() : QStringLiteral("-"), shown.join(QLatin1Char(',')));
+            };
+            auto *first = listRow(0);
+            auto *firstMenu = first ? first->findChild<QObject *>(QStringLiteral("chatContextMenu")) : nullptr;
+            if (first)
+                press(first, held);
+            const QString heldBar = bar() + (firstMenu && firstMenu->property("visible").toBool() ? QStringLiteral(" menu") : QString())
+                + (selectedJid().isEmpty() ? QString() : QStringLiteral(" opened"));
+            // One picked chat keeps the row menu's Clear chat and Block.
+            auto *pickMenu = mainRoot->findChild<QObject *>(QStringLiteral("chatSelectionMenu"));
+            const auto menuItems = [&] {
+                // Items read as hidden while their menu is shut.
+                if (pickMenu)
+                    QMetaObject::invokeMethod(pickMenu, "open");
+                settle(100);
+                QStringList shown;
+                for (const char *name : {"chatSelectionClearItem", "chatSelectionBlockItem"}) {
+                    auto *entry = mainRoot->findChild<QObject *>(QLatin1String(name));
+                    if (entry && entry->property("visible").toBool())
+                        shown << QString::fromLatin1(name).mid(13).chopped(4);
+                }
+                if (pickMenu)
+                    QMetaObject::invokeMethod(pickMenu, "close");
+                settle(100);
+                return shown.join(QLatin1Char(','));
+            };
+            const QString oneMenu = menuItems();
+            auto *badge = first ? findItem(first, QStringLiteral("chatSelectedBadge")) : nullptr;
+            const bool ticked = badge && badge->isVisible();
+            if (auto *second = listRow(1))
+                press(second, 40);
+            const QString two = bar() + (selectedJid().isEmpty() ? QString() : QStringLiteral(" opened"));
+            const QString twoMenu = menuItems();
+            auto *deleteChats = mainRoot->findChild<QObject *>(QStringLiteral("deleteChatsDialog"));
+            const QString deleteTitle = deleteChats ? deleteChats->property("title").toString() : QString();
+            QMetaObject::invokeMethod(mainRoot, "muteSelectedChats");
+            settle(200);
+            auto *mute = mainRoot->findChild<QObject *>(QStringLiteral("muteNotificationsDialog"));
+            const QString muteState = mute ? QStringLiteral("%1 %2 %3").arg(mute->property("visible").toBool())
+                .arg(mute->property("bulkJids").toList().size()).arg(mute->property("confirmationMatches").toBool()) : QStringLiteral("-");
+            if (mute)
+                QMetaObject::invokeMethod(mute, "reject");
+            settle(150);
+            for (int index : {1, 0})
+                if (auto *row = listRow(index))
+                    QMetaObject::invokeMethod(row, "clicked");
+            settle(150);
+            const QString dropped = bar() + (selectedJid().isEmpty() ? QString() : QStringLiteral(" opened"));
+            mainRoot->setProperty("touchFirst", wasTouch);
+            settle(150);
+            require(heldBar == QStringLiteral("1 1 Pin,Delete,Mute,Archive,Menu") && ticked
+                        && oneMenu == QStringLiteral("Clear,Block") && twoMenu.isEmpty()
+                        && two == QStringLiteral("1 2 Pin,Delete,Mute,Archive,Menu") && deleteTitle == QStringLiteral("Delete 2 chats?")
+                        && muteState == QStringLiteral("1 2 1") && dropped.startsWith(QStringLiteral("0 ")),
+                    QStringLiteral("picking chats on a phone: held \"%1\" ticked %2, two \"%3\", delete asks \"%4\", mute %5, all dropped \"%6\", "
+                                   "menu extras for one \"%7\" and two \"%8\"")
+                        .arg(heldBar).arg(ticked).arg(two, deleteTitle, muteState, dropped, oneMenu, twoMenu));
+        }
+        // On a phone, as in WhatsApp's app, the oldest message of a chat
+        // whose whole history is here has the encryption notice under its
+        // date; no other row has it, and the desktop shows none.
+        {
+            backend.openChat(alice, QStringLiteral("Alice"));
+            settle(400);
+            const auto notices = [&] {
+                QMetaObject::invokeMethod(messageList, "forceLayout");
+                QString shown;
+                const int count = messageList->property("count").toInt();
+                for (int index = 0; index < count; ++index) {
+                    QQuickItem *row = nullptr;
+                    QMetaObject::invokeMethod(messageList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, index));
+                    auto *notice = row ? row->findChild<QQuickItem *>(QStringLiteral("encryptionNotice")) : nullptr;
+                    auto *lock = notice ? notice->findChild<QQuickItem *>(QStringLiteral("encryptionNoticeLock")) : nullptr;
+                    // The lock sits where the centred first line starts.
+                    const bool lockPlaced = lock && notice->property("firstLineWidth").toReal() > 0
+                        && lock->x() >= 12 && lock->x() + lock->width() < notice->width() / 2;
+                    shown += !row ? QLatin1Char('?') : notice && notice->isVisible() && notice->height() > 0
+                        ? (lockPlaced ? QLatin1Char('1') : QLatin1Char('x')) : QLatin1Char('0');
+                }
+                return shown + QStringLiteral(" start ") + QString::number(backend.property("historyStartReached").toBool());
+            };
+            const bool wasTouch = mainRoot->property("touchFirst").toBool();
+            mainRoot->setProperty("touchFirst", true);
+            settle(200);
+            const QString phone = notices();
+            // Not while older messages are still to come.
+            backend.openChat(QStringLiteral("15550000003@s.whatsapp.net"), QStringLiteral("Partial"));
+            settle(400);
+            const QString partial = notices();
+            backend.openChat(alice, QStringLiteral("Alice"));
+            settle(400);
+            mainRoot->setProperty("touchFirst", false);
+            settle(200);
+            const QString desktop = notices();
+            // Channels are not end-to-end encrypted.
+            mainRoot->setProperty("touchFirst", true);
+            backend.openChat(QStringLiteral("120000000000000001@newsletter"), QStringLiteral("News"));
+            settle(400);
+            if (auto *channelMessages = qobject_cast<MessageListModel *>(backend.messages()))
+                channelMessages->upsert(QVariantMap{{QStringLiteral("id"), QStringLiteral("news-1")}, {QStringLiteral("kind"), QStringLiteral("text")},
+                                                    {QStringLiteral("chat_jid"), QStringLiteral("120000000000000001@newsletter")},
+                                                    {QStringLiteral("body"), QStringLiteral("Hello")}, {QStringLiteral("timestamp"), 1790000000000LL}});
+            settle(200);
+            const QString channel = notices();
+            backend.openChat(alice, QStringLiteral("Alice"));
+            settle(400);
+            mainRoot->setProperty("touchFirst", wasTouch);
+            settle(100);
+            const int count = messageList->property("count").toInt();
+            require(count > 1 && phone == QString(count - 1, QLatin1Char('0')) + QStringLiteral("1 start 1")
+                        && desktop == QString(count, QLatin1Char('0')) + QStringLiteral(" start 1")
+                        && partial == QStringLiteral("00 start 0") && channel == QStringLiteral("0 start 1"),
+                    QStringLiteral("the encryption notice, newest row first: phone \"%1\", desktop \"%2\", older still to load \"%3\", channel \"%4\"")
+                        .arg(phone, desktop, partial, channel));
+        }
+        // On a phone the chat's search lives in its header, as in WhatsApp's
+        // app: the chat stays in view, the keyboard comes up, Enter goes to
+        // the newest match and the arrows step through the others.
+        {
+            const bool wasTouch = mainRoot->property("touchFirst").toBool();
+            mainRoot->setProperty("touchFirst", true);
+            backend.openChat(alice, QStringLiteral("Alice"));
+            settle(400);
+            QMetaObject::invokeMethod(mainRoot, "openConversationSearch");
+            settle(200);
+            auto *searchBar = item("conversationSearchBar");
+            auto *searchField = item("conversationSearchField");
+            auto *contactHeader = item("contactHeaderButton");
+            auto *panel = item("chatSearchPanel");
+            const auto shown = [&](const char *name) {
+                auto *found = item(name);
+                return found && found->isVisible() ? QLatin1Char('1') : QLatin1Char('0');
+            };
+            const auto searchScreen = [&] {
+                return QStringLiteral("%1%2%3%4 %5%6%7")
+                    .arg(searchBar && searchBar->isVisible()).arg(contactHeader && contactHeader->isVisible())
+                    .arg(panel && panel->isVisible()).arg(messageList->isVisible())
+                    .arg(shown("conversationSearchDateButton")).arg(shown("conversationSearchOlderButton"))
+                    .arg(shown("conversationSearchNewerButton"));
+            };
+            // Every match in the bubbles is marked, whatever its case, in
+            // the app's colours: "id:text" for each marked run.
+            const auto marks = [&] {
+                QMetaObject::invokeMethod(messageList, "forceLayout");
+                QStringList marked;
+                const int count = messageList->property("count").toInt();
+                for (int index = 0; index < count; ++index) {
+                    QQuickItem *row = nullptr;
+                    QMetaObject::invokeMethod(messageList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, index));
+                    auto *body = row ? row->findChild<QQuickItem *>(QStringLiteral("messageBody")) : nullptr;
+                    auto *quick = body ? body->property("textDocument").value<QQuickTextDocument *>() : nullptr;
+                    if (!quick)
+                        continue;
+                    for (auto block = quick->textDocument()->begin(); block.isValid(); block = block.next())
+                        for (const auto &range : block.layout()->formats()) {
+                            const auto colours = range.format.background().color().name() + range.format.foreground().color().name();
+                            if (range.format.background().style() != Qt::NoBrush)
+                                marked << row->property("modelData").toMap().value(QStringLiteral("id")).toString() + QLatin1Char(':')
+                                        + block.text().mid(range.start, range.length)
+                                        + (colours == QStringLiteral("#eaedee#0a1014") || colours == QStringLiteral("#ffff00#12181c")
+                                               ? QString() : QLatin1Char(' ') + colours);
+                        }
+                }
+                return marked.join(QLatin1Char(','));
+            };
+            // And the marks are painted: pixels of the mark's box inside the
+            // bubble that holds the match, none once the search is closed.
+            const auto markPixels = [&] {
+                QMetaObject::invokeMethod(messageList, "forceLayout");
+                settle(50);
+                const QImage shot = mainWindow->grabWindow();
+                const qreal scale = shot.width() / qreal(qMax(1, mainWindow->width()));
+                int painted = 0;
+                const int count = messageList->property("count").toInt();
+                for (int index = 0; index < count; ++index) {
+                    QQuickItem *row = nullptr;
+                    QMetaObject::invokeMethod(messageList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, index));
+                    auto *body = row && row->property("modelData").toMap().value(QStringLiteral("id")).toString() == QStringLiteral("narrow-2")
+                        ? row->findChild<QQuickItem *>(QStringLiteral("messageBody")) : nullptr;
+                    if (!body)
+                        continue;
+                    const QRect area = QRectF(body->mapRectToScene(QRectF(0, 0, body->width(), body->height())).topLeft() * scale,
+                                              QSizeF(body->width(), body->height()) * scale).toRect() & shot.rect();
+                    for (int y = area.top(); y <= area.bottom(); ++y)
+                        for (int x = area.left(); x <= area.right(); ++x) {
+                            const auto name = QColor(shot.pixel(x, y)).name();
+                            painted += name == QStringLiteral("#eaedee") || name == QStringLiteral("#ffff00");
+                        }
+                }
+                return painted;
+            };
+            const QString opened = searchScreen() + (searchField && searchField->hasActiveFocus() ? QStringLiteral(" typing") : QString());
+            if (searchField) {
+                searchField->setProperty("text", QStringLiteral("Station"));
+                QMetaObject::invokeMethod(searchField, "textEdited");
+            }
+            settle(300);
+            const QString found = searchScreen();
+            const QString marked = marks();
+            const int paintedMarks = markPixels();
+            auto *pill = item("conversationSearchPill");
+            const QString bar = QStringLiteral("composer %1 pill %2").arg(shown("composerBar"))
+                .arg(pill && pill->isVisible() && pill->property("radius").toReal() >= pill->height() / 2 - 0.5);
+            const auto hitId = [&] { return searchBar ? searchBar->property("hitId").toString() : QString(); };
+            if (searchField)
+                QMetaObject::invokeMethod(searchField, "accepted");
+            settle(100);
+            const QString newest = hitId();
+            if (auto *older = item("conversationSearchOlderButton"))
+                QMetaObject::invokeMethod(older, "clicked");
+            settle(100);
+            const QString olderHit = hitId();
+            QVariant wentBack;
+            QMetaObject::invokeMethod(mainRoot, "navigateBack", Q_RETURN_ARG(QVariant, wentBack));
+            settle(200);
+            const QString closed = searchScreen() + QLatin1Char(' ') + backend.property("conversationQuery").toString();
+            const QString unmarked = marks();
+            const int paintedAfter = markPixels();
+            const QChar composerBack = shown("composerBar");
+            mainRoot->setProperty("touchFirst", wasTouch);
+            settle(100);
+            require(marked == QStringLiteral("narrow-2:station") && bar == QStringLiteral("composer 0 pill 1")
+                        && unmarked.isEmpty() && composerBack == QLatin1Char('1') && paintedMarks > 20 && paintedAfter == 0,
+                    QStringLiteral("the phone's chat search marks \"%1\" (%2, %5 px painted); after Back marks \"%3\" (%6 px), composer %4")
+                        .arg(marked, bar, unmarked).arg(composerBack).arg(paintedMarks).arg(paintedAfter));
+            require(opened == QStringLiteral("1001 100 typing") && found == QStringLiteral("1001 011")
+                        && newest == QStringLiteral("narrow-long") && olderHit == QStringLiteral("narrow-1")
+                        && closed.startsWith(QStringLiteral("0101 ")) && closed.endsWith(QLatin1Char(' ')),
+                    QStringLiteral("the phone's chat search (bar, header, panel, chat; date, older, newer): opened \"%1\", found \"%2\", "
+                                   "Enter went to %3, up to %4, Back left \"%5\"").arg(opened, found, newest, olderHit, closed));
+        }
+        // The disappearing timer, as in WhatsApp's app: shortest first, Off
+        // last, the chat's own timer marked, and a tap applies it at once.
+        {
+            backend.openChat(alice, QStringLiteral("Alice"));
+            settle(300);
+            auto *dialog = mainRoot->findChild<QObject *>(QStringLiteral("disappearingMessagesDialog"));
+            std::function<void(QQuickItem *, QList<QQuickItem *> &)> collect = [&collect](QQuickItem *from, QList<QQuickItem *> &found) {
+                if (!from)
+                    return;
+                if (from->objectName().startsWith(QStringLiteral("disappearingOption_")))
+                    found << from;
+                const auto children = from->childItems();
+                for (auto *child : children)
+                    collect(child, found);
+            };
+            const auto options = [&] {
+                QList<QQuickItem *> found;
+                if (dialog)
+                    collect(qvariant_cast<QQuickItem *>(dialog->property("contentItem")), found);
+                std::sort(found.begin(), found.end(), [](QQuickItem *a, QQuickItem *b) {
+                    return a->mapToScene(QPointF()).y() < b->mapToScene(QPointF()).y();
+                });
+                return found;
+            };
+            const auto shownOptions = [&] {
+                QStringList shown;
+                for (auto *option : options())
+                    shown << option->property("text").toString() + (option->property("checked").toBool() ? QStringLiteral("*") : QString());
+                return shown.join(QLatin1Char(','));
+            };
+            if (dialog)
+                QMetaObject::invokeMethod(dialog, "open");
+            settle(300);
+            const QString opened = shownOptions();
+            narrowDisappearing.clear();
+            for (auto *option : options())
+                if (option->property("text").toString() == QStringLiteral("7 days")) {
+                    QMetaObject::invokeMethod(option, "toggle");
+                    QMetaObject::invokeMethod(option, "clicked");
+                }
+            settle(300);
+            const bool closed = dialog && !dialog->property("visible").toBool();
+            const QString sent = narrowDisappearing.join(QLatin1Char(' '));
+            if (dialog)
+                QMetaObject::invokeMethod(dialog, "open");
+            settle(300);
+            const QString reopened = shownOptions();
+            if (dialog)
+                QMetaObject::invokeMethod(dialog, "close");
+            settle(200);
+            require(opened == QStringLiteral("24 hours,7 days,90 days,Off*") && closed
+                        && sent == QStringLiteral("15550000001@s.whatsapp.net=604800")
+                        && reopened == QStringLiteral("24 hours,7 days*,90 days,Off"),
+                    QStringLiteral("the disappearing timer: opened \"%1\", a tap on 7 days sent \"%2\" and closed it %3, reopened \"%4\"")
+                        .arg(opened, sent).arg(closed).arg(reopened));
+            // A phone shows a page of its own: the people under the title,
+            // a tap applies and the page stays, Back leaves it.
+            const bool wasTouch = mainRoot->property("touchFirst").toBool();
+            mainRoot->setProperty("touchFirst", true);
+            settle(100);
+            QMetaObject::invokeMethod(mainRoot, "openDisappearing");
+            settle(300);
+            auto *page = item("disappearingPage");
+            std::function<QQuickItem *(QQuickItem *, const QString &)> pageItem = [&pageItem](QQuickItem *from, const QString &name) -> QQuickItem * {
+                if (!from)
+                    return nullptr;
+                if (from->objectName() == name)
+                    return from;
+                const auto children = from->childItems();
+                for (auto *child : children)
+                    if (auto *hit = pageItem(child, name))
+                        return hit;
+                return nullptr;
+            };
+            const auto pageRows = [&] {
+                QStringList shown;
+                for (const int seconds : {86400, 604800, 7776000, 0}) {
+                    auto *row = pageItem(page, QStringLiteral("disappearingRow_%1").arg(seconds));
+                    shown << (row ? QString::number(seconds) + (row->property("chosen").toBool() ? QStringLiteral("*") : QString()) : QStringLiteral("-"));
+                }
+                return shown.join(QLatin1Char(','));
+            };
+            auto *people = pageItem(page, QStringLiteral("disappearingPeople"));
+            const QString pageOpened = QStringLiteral("%1|%2|%3").arg(page && page->isVisible())
+                .arg(people ? people->property("text").toString() : QStringLiteral("?"), pageRows());
+            snap(QStringLiteral("disappearing"));
+            narrowDisappearing.clear();
+            if (auto *row = pageItem(page, QStringLiteral("disappearingRow_7776000")))
+                press(row, 40);
+            const QString pageTapped = QStringLiteral("%1|%2|%3").arg(page && page->isVisible())
+                .arg(narrowDisappearing.join(QLatin1Char(' ')), pageRows());
+            // "Try a default message timer" opens Settings' default timer,
+            // as in the app: the four choices, a tap asks first, and one Back
+            // returns to the chat's timer page.
+            narrowDisappearing.clear();
+            if (auto *promo = pageItem(page, QStringLiteral("disappearingDefaultTimerRow")))
+                press(promo, 40);
+            settle(300);
+            auto *settings = item("settingsPane");
+            auto *defaults = pageItem(settings, QStringLiteral("settingsDefaultTimer"));
+            const auto defaultRows = [&] {
+                QStringList shown;
+                for (const int seconds : {86400, 604800, 7776000, 0}) {
+                    auto *row = pageItem(defaults, QStringLiteral("settingsDefaultTimer_%1").arg(seconds));
+                    shown << (row && row->isVisible() ? QString::number(seconds) + (row->property("chosen").toBool() ? QStringLiteral("*") : QString()) : QStringLiteral("-"));
+                }
+                return shown.join(QLatin1Char(','));
+            };
+            const QString defaultOpened = QStringLiteral("%1|%2|%3").arg(mainRoot->property("activeSection").toString())
+                .arg(page && page->isVisible()).arg(defaultRows());
+            snap(QStringLiteral("default-timer"));
+            auto *confirm = mainRoot->findChild<QObject *>(QStringLiteral("defaultTimerConfirmation"));
+            if (auto *row = pageItem(defaults, QStringLiteral("settingsDefaultTimer_604800")))
+                press(row, 40);
+            settle(300);
+            const bool asked = confirm && confirm->property("visible").toBool();
+            if (confirm)
+                QMetaObject::invokeMethod(confirm, "accept");
+            for (int waited = 0; waited < 20 && narrowDisappearing.isEmpty(); ++waited)
+                settle(50);
+            settle(200);
+            const QString defaultApplied = QStringLiteral("%1|%2|%3").arg(asked)
+                .arg(narrowDisappearing.join(QLatin1Char(' ')), defaultRows());
+            QVariant wentBack;
+            QMetaObject::invokeMethod(mainRoot, "navigateBack", Q_RETURN_ARG(QVariant, wentBack));
+            settle(300);
+            const QString defaultLeft = QStringLiteral("%1|%2|%3").arg(wentBack.toBool())
+                .arg(mainRoot->property("activeSection").toString()).arg(page && page->isVisible());
+            require(defaultOpened == QStringLiteral("profile|0|86400,604800,7776000,0")
+                        && defaultApplied == QStringLiteral("1|default=604800|86400,604800*,7776000,0")
+                        && defaultLeft == QStringLiteral("1|chats|1"),
+                    QStringLiteral("the default timer from the chat's timer page: opened \"%1\", a tap on 7 days \"%2\", Back \"%3\"")
+                        .arg(defaultOpened, defaultApplied, defaultLeft));
+            QMetaObject::invokeMethod(mainRoot, "navigateBack", Q_RETURN_ARG(QVariant, wentBack));
+            settle(200);
+            const bool pageLeft = page && !page->isVisible() && wentBack.toBool();
+            mainRoot->setProperty("touchFirst", wasTouch);
+            settle(100);
+            require(pageOpened == QStringLiteral("1|You, Alice|86400,604800*,7776000,0")
+                        && pageTapped == QStringLiteral("1|15550000001@s.whatsapp.net=7776000|86400,604800,7776000*,0") && pageLeft,
+                    QStringLiteral("the phone's timer page: opened \"%1\", after a tap on 90 days \"%2\", Back left it %3")
+                        .arg(pageOpened, pageTapped).arg(pageLeft));
+        }
+        // A change of the chat's timer is a notice in the chat, as in the
+        // app: a chip, not a bubble, naming who changed it, with the next
+        // bubble starting a run of its own; a tap opens the chat's timer.
+        {
+            const bool wasTouch = mainRoot->property("touchFirst").toBool();
+            mainRoot->setProperty("touchFirst", true);
+            backend.openChat(QStringLiteral("15550000001@s.whatsapp.net"), QStringLiteral("Alice"));
+            settle(600);
+            // A wide window leaves Web's 20 px between the newest bubble and
+            // the composer, so a tip on the composer's buttons does not cover it.
+            qreal composerGap = -1;
+            QString gapRow;
+            if (auto *pill = item("composerPill")) {
+                QMetaObject::invokeMethod(messageList, "forceLayout");
+                settle(200);
+                // The list runs bottom to top: the newest message is row 0.
+                QQuickItem *last = nullptr;
+                QMetaObject::invokeMethod(messageList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, last), Q_ARG(int, 0));
+                auto *bubble = last ? last->findChild<QQuickItem *>(QStringLiteral("messageBubble")) : nullptr;
+                if (bubble)
+                    composerGap = pill->mapToScene(QPointF(0, 0)).y() - bubble->mapToScene(QPointF(0, bubble->height())).y();
+                gapRow = last ? last->property("modelData").toMap().value(QStringLiteral("id")).toString() : QStringLiteral("none");
+                gapRow += QStringLiteral(" of %1, bubble %2 high, list bottom %3, pill top %4")
+                              .arg(messageList->property("count").toInt()).arg(bubble ? bubble->height() : -1)
+                              .arg(messageList->mapToScene(QPointF(0, messageList->height())).y())
+                              .arg(pill->mapToScene(QPointF(0, 0)).y());
+            }
+            // And with a mouse, where a row ends 4 px under its bubble.
+            qreal desktopComposerGap = -1;
+            if (auto *pill = item("composerPill")) {
+                mainRoot->setProperty("touchFirst", false);
+                settle(300);
+                QMetaObject::invokeMethod(messageList, "returnToTail");
+                settle(300);
+                QQuickItem *last = nullptr;
+                QMetaObject::invokeMethod(messageList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, last), Q_ARG(int, 0));
+                if (auto *bubble = last ? last->findChild<QQuickItem *>(QStringLiteral("messageBubble")) : nullptr)
+                    desktopComposerGap = pill->mapToScene(QPointF(0, 0)).y() - bubble->mapToScene(QPointF(0, bubble->height())).y();
+                mainRoot->setProperty("touchFirst", true);
+                settle(300);
+                QMetaObject::invokeMethod(messageList, "returnToTail");
+                settle(300);
+            }
+            require(!mainRoot->property("narrow").toBool() && qAbs(composerGap - 20) <= 1 && qAbs(desktopComposerGap - 20) <= 1,
+                    QStringLiteral("the newest bubble ends %1 px above the composer on a touch screen, %2 with a mouse (%3)")
+                        .arg(composerGap).arg(desktopComposerGap).arg(gapRow));
+            std::function<QQuickItem *(QQuickItem *, const QString &)> pageItem = [&pageItem](QQuickItem *from, const QString &name) -> QQuickItem * {
+                if (!from)
+                    return nullptr;
+                if (from->objectName() == name)
+                    return from;
+                const auto children = from->childItems();
+                for (auto *child : children)
+                    if (auto *hit = pageItem(child, name))
+                        return hit;
+                return nullptr;
+            };
+            const auto push = [&](const QJsonObject &message) {
+                if (narrowStubSocket)
+                    narrowStubSocket->write(QJsonDocument(QJsonObject{{QStringLiteral("event"), QStringLiteral("message.upsert")},
+                                                                      {QStringLiteral("data"), message}}).toJson(QJsonDocument::Compact) + '\n');
+                settle(300);
+            };
+            const qint64 now = QDateTime::currentMSecsSinceEpoch();
+            const QString alice = QStringLiteral("15550000001@s.whatsapp.net");
+            push(QJsonObject{{QStringLiteral("id"), QStringLiteral("timer-on")}, {QStringLiteral("chat_jid"), alice},
+                             {QStringLiteral("sender_jid"), alice}, {QStringLiteral("kind"), QStringLiteral("timer")},
+                             {QStringLiteral("timer_seconds"), 86400}, {QStringLiteral("timestamp"), now},
+                             {QStringLiteral("status"), QStringLiteral("received")}});
+            push(QJsonObject{{QStringLiteral("id"), QStringLiteral("after-timer")}, {QStringLiteral("chat_jid"), alice},
+                             {QStringLiteral("sender_jid"), alice}, {QStringLiteral("kind"), QStringLiteral("text")},
+                             {QStringLiteral("body"), QStringLiteral("Seen it")}, {QStringLiteral("timestamp"), now + 1},
+                             {QStringLiteral("status"), QStringLiteral("received")}});
+            push(QJsonObject{{QStringLiteral("id"), QStringLiteral("timer-off")}, {QStringLiteral("chat_jid"), alice},
+                             {QStringLiteral("from_me"), true}, {QStringLiteral("kind"), QStringLiteral("timer")},
+                             {QStringLiteral("timestamp"), now + 2}, {QStringLiteral("status"), QStringLiteral("sent")}});
+            QHash<QString, QQuickItem *> rows;
+            QMetaObject::invokeMethod(messageList, "forceLayout");
+            settle(200);
+            for (int index = 0; index < messageList->property("count").toInt(); ++index) {
+                QQuickItem *row = nullptr;
+                QMetaObject::invokeMethod(messageList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, index));
+                if (row)
+                    rows.insert(row->property("modelData").toMap().value(QStringLiteral("id")).toString(), row);
+            }
+            const auto words = [&](const QString &id) {
+                auto *row = rows.value(id);
+                auto *chip = row ? pageItem(row, QStringLiteral("timerNotice")) : nullptr;
+                auto *text = row ? pageItem(row, QStringLiteral("timerNoticeText")) : nullptr;
+                auto *bubble = row ? pageItem(row, QStringLiteral("messageBubble")) : nullptr;
+                if (!chip || !text || !chip->isVisible())
+                    return QStringLiteral("no notice");
+                QString plain = text->property("text").toString();
+                plain.replace(QRegularExpression(QStringLiteral("<[^>]*>")), QString()).replace(QStringLiteral("&nbsp;"), QString());
+                return plain.trimmed() + (bubble && bubble->isVisible() ? QStringLiteral(" +bubble") : QString());
+            };
+            snap(QStringLiteral("timer-notice"));
+            // Rows that arrived while the chat was open keep the list's room
+            // above the composer: the newest notice ends 24 px above it (Web
+            // 21); it sat on the composer.
+            qreal noticeGap = -1;
+            if (auto *pill = item("composerPill"); pill && rows.contains(QStringLiteral("timer-off"))) {
+                if (auto *chip = pageItem(rows.value(QStringLiteral("timer-off")), QStringLiteral("timerNotice")))
+                    noticeGap = pill->mapToScene(QPointF(0, 0)).y() - chip->mapToScene(QPointF(0, chip->height())).y();
+            }
+            require(qAbs(noticeGap - 24) <= 1, QStringLiteral("the newest notice ends %1 px above the composer").arg(noticeGap));
+            {
+                // The rows were laid out for a phone; the desktop's come
+                // from the same model.
+                mainRoot->setProperty("touchFirst", false);
+                settle(300);
+                QMetaObject::invokeMethod(messageList, "forceLayout");
+                settle(200);
+                const auto edge = [&](const QString &id, const char *name, bool bottom) {
+                    auto *row = rows.value(id);
+                    auto *part = row ? pageItem(row, QLatin1String(name)) : nullptr;
+                    return part ? part->mapToScene(QPointF(0, bottom ? part->height() : 0)).y() : -999.0;
+                };
+                auto *pill = item("composerPill");
+                const QString desktopGaps = QStringLiteral("%1 %2 %3")
+                    .arg(edge(QStringLiteral("after-timer"), "messageBubble", false) - edge(QStringLiteral("timer-on"), "timerNotice", true))
+                    .arg(edge(QStringLiteral("timer-off"), "timerNotice", false) - edge(QStringLiteral("after-timer"), "messageBubble", true))
+                    .arg((pill ? pill->mapToScene(QPointF(0, 0)).y() : 0) - edge(QStringLiteral("timer-off"), "timerNotice", true));
+                mainRoot->setProperty("touchFirst", true);
+                settle(300);
+                // Web on the desktop: 12 px on both sides of a notice, 20
+                // between the newest notice and the composer.
+                require(desktopGaps == QStringLiteral("12 12 20"),
+                        QStringLiteral("desktop gaps notice to bubble, bubble to notice, notice to composer: %1").arg(desktopGaps));
+            }
+            // Web's notice is at most 480 px wide, and the header's picture
+            // carries the timer's clock while one is on.
+            auto *onChip = rows.contains(QStringLiteral("timer-on")) ? pageItem(rows.value(QStringLiteral("timer-on")), QStringLiteral("timerNotice")) : nullptr;
+            const qreal onChipWidth = onChip ? onChip->width() : -1;
+            auto *badge = item("conversationTimerBadge");
+            const auto setTimer = [&](int seconds) {
+                QMetaObject::invokeMethod(&backend, "setChatDisappearing", Q_ARG(QString, alice), Q_ARG(int, seconds));
+                for (int waited = 0; waited < 20 && aliceTimer != seconds; ++waited)
+                    settle(50);
+                settle(400);
+                return badge && badge->isVisible();
+            };
+            const bool badgeOn = setTimer(86400);
+            // Web's badge: a disc 60 % of the picture, centred a quarter in
+            // from its lower right corner.
+            bool badgeSized = false;
+            QString badgeLook = QStringLiteral("none");
+            if (auto *picture = badge ? badge->parentItem() : nullptr; picture && picture->width() > 0) {
+                const qreal side = picture->width();
+                const qreal centreX = badge->x() + badge->width() / 2;
+                const qreal centreY = badge->y() + badge->height() / 2;
+                badgeSized = qAbs(badge->width() / side - 0.6) < 0.03 && qAbs(centreX - side * 0.75) <= 1 && qAbs(centreY - side * 0.75) <= 1;
+                badgeLook = QStringLiteral("%1 on %2, centre %3,%4").arg(badge->width()).arg(side).arg(centreX).arg(centreY);
+            }
+            snap(QStringLiteral("timer-badge"));
+            const bool badgeOff = setTimer(0);
+            // Web's Ctrl+Alt+Shift+R starts a voice message in the open chat.
+            // The shortcut runs at once; read before the offscreen recorder,
+            // which has no microphone, gives up.
+            qt_sendShortcutOverrideEvent(mainWindow, 0, Qt::Key_R, Qt::ControlModifier | Qt::AltModifier | Qt::ShiftModifier);
+            const bool voiceKey = !mainRoot->property("voiceRecordingContext").isNull();
+            QMetaObject::invokeMethod(mainRoot, "cancelVoiceRecording");
+            settle(200);
+            // Web's > and < change the speed of the voice message playing,
+            // but a text field keeps them as characters.
+            QStringList rates;
+            if (auto *playback = qmlEngine(mainRoot)->singletonInstance<QObject *>(QStringLiteral("org.whatsappgo"), QStringLiteral("Playback"))) {
+                playback->setProperty("currentId", QStringLiteral("voice-speed-key"));
+                const auto press = [&](int key, const QString &text) {
+                    qt_sendShortcutOverrideEvent(mainWindow, 0, key, Qt::ShiftModifier, text);
+                    QCoreApplication::processEvents();
+                    rates << playback->property("voiceRate").toString();
+                };
+                if (auto *composerBox = item("messageComposer"))
+                    composerBox->forceActiveFocus();
+                press(Qt::Key_Greater, QStringLiteral(">"));
+                if (auto *list = item("messageList"))
+                    list->forceActiveFocus();
+                press(Qt::Key_Greater, QStringLiteral(">"));
+                press(Qt::Key_Greater, QStringLiteral(">"));
+                press(Qt::Key_Greater, QStringLiteral(">"));
+                press(Qt::Key_Less, QStringLiteral("<"));
+                auto *faster = mainRoot->findChild<QObject *>(QStringLiteral("voiceFasterShortcut"));
+                rates << QStringLiteral("(field %1, key on %2, active item %3)")
+                             .arg(mainRoot->property("typingInField").toBool())
+                             .arg(faster && faster->property("enabled").toBool())
+                             .arg(mainWindow->activeFocusItem() ? QString::fromLatin1(mainWindow->activeFocusItem()->metaObject()->className()) : QStringLiteral("none"));
+                playback->setProperty("currentId", QString());
+                playback->setProperty("voiceRate", 1.0);
+            }
+            require(rates.join(QLatin1Char(' ')).startsWith(QStringLiteral("1 1.5 2 2 1.5 (field 0, key on 1")),
+                    QStringLiteral("voice speed keys, in the composer first: %1").arg(rates.join(QLatin1Char(' '))));
+            require(badgeSized, QStringLiteral("the header's timer badge is %1").arg(badgeLook));
+            require(onChipWidth > 300 && onChipWidth <= 480 && badgeOn && !badgeOff && voiceKey,
+                    QStringLiteral("the notice is %1 px wide; the header's timer badge with a timer %2, without %3; Ctrl+Alt+Shift+R started a voice message %4")
+                        .arg(onChipWidth).arg(badgeOn).arg(badgeOff).arg(voiceKey));
+            const QString on = words(QStringLiteral("timer-on"));
+            const QString off = words(QStringLiteral("timer-off"));
+            auto *after = rows.value(QStringLiteral("after-timer"));
+            const bool afterOwnRun = after && !after->property("modelData").toMap().value(QStringLiteral("continues_run")).toBool();
+            if (auto *chip = rows.contains(QStringLiteral("timer-on")) ? pageItem(rows.value(QStringLiteral("timer-on")), QStringLiteral("timerNotice")) : nullptr)
+                press(chip, 40);
+            settle(300);
+            auto *timerPage = item("disappearingPage");
+            const bool tapOpened = timerPage && timerPage->isVisible();
+            QVariant leftPage;
+            QMetaObject::invokeMethod(mainRoot, "navigateBack", Q_RETURN_ARG(QVariant, leftPage));
+            settle(200);
+            mainRoot->setProperty("touchFirst", wasTouch);
+            settle(100);
+            require(on == QStringLiteral("Alice turned on disappearing messages. New messages will disappear from this chat 24 hours after they're sent, except when kept. Change timer")
+                        && off == QStringLiteral("You turned off disappearing messages. Change timer")
+                        && afterOwnRun && tapOpened,
+                    QStringLiteral("the timer notices read \"%1\" and \"%2\", the next bubble starts its own run %3, a tap opened the timer %4")
+                        .arg(on, off).arg(afterOwnRun).arg(tapOpened));
+        }
+        // Reply privately: a group message's writer, in their own chat, with
+        // the message quoted; the send names the group the quote is from.
+        {
+            const QString group = QStringLiteral("120363000000000001@g.us");
+            const QString writer = QStringLiteral("100000000000001@lid");
+            const bool wasTouch = mainRoot->property("touchFirst").toBool();
+            mainRoot->setProperty("touchFirst", false);
+            backend.openChat(group, QStringLiteral("Test group"));
+            settle(600);
+            const qint64 at = QDateTime::currentMSecsSinceEpoch();
+            for (const auto &message : {
+                     QJsonObject{{QStringLiteral("id"), QStringLiteral("group-plan")}, {QStringLiteral("chat_jid"), group},
+                                 {QStringLiteral("sender_jid"), writer}, {QStringLiteral("sender_name"), QStringLiteral("Zoe Adams")},
+                                 {QStringLiteral("kind"), QStringLiteral("text")}, {QStringLiteral("body"), QStringLiteral("Group plan")},
+                                 {QStringLiteral("timestamp"), at}, {QStringLiteral("status"), QStringLiteral("received")}},
+                     QJsonObject{{QStringLiteral("id"), QStringLiteral("own-plan")}, {QStringLiteral("chat_jid"), group},
+                                 {QStringLiteral("from_me"), true}, {QStringLiteral("kind"), QStringLiteral("text")},
+                                 {QStringLiteral("body"), QStringLiteral("Mine")}, {QStringLiteral("timestamp"), at + 1},
+                                 {QStringLiteral("status"), QStringLiteral("sent")}}}) {
+                if (narrowStubSocket)
+                    narrowStubSocket->write(QJsonDocument(QJsonObject{{QStringLiteral("event"), QStringLiteral("message.upsert")},
+                                                                      {QStringLiteral("data"), message}}).toJson(QJsonDocument::Compact) + '\n');
+                settle(300);
+            }
+            QMetaObject::invokeMethod(messageList, "forceLayout");
+            settle(100);
+            QHash<QString, QQuickItem *> groupRows;
+            for (int index = 0; index < messageList->property("count").toInt(); ++index) {
+                QQuickItem *row = nullptr;
+                QMetaObject::invokeMethod(messageList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, index));
+                if (row)
+                    groupRows.insert(row->property("modelData").toMap().value(QStringLiteral("id")).toString(), row);
+            }
+            auto *theirs = groupRows.value(QStringLiteral("group-plan"));
+            auto *mine = groupRows.value(QStringLiteral("own-plan"));
+            const bool offered = theirs && theirs->property("privateReplyOffered").toBool()
+                && mine && !mine->property("privateReplyOffered").toBool();
+            QVariant ran;
+            if (theirs)
+                QMetaObject::invokeMethod(theirs, "triggerKeyboardAction", Q_RETURN_ARG(QVariant, ran), Q_ARG(QVariant, QStringLiteral("replyPrivately")));
+            settle(400);
+            const QString opened = backend.property("selectedChat").toMap().value(QStringLiteral("jid")).toString();
+            const QString strip = QStringLiteral("%1|%2|%3").arg(mainRoot->property("replyTargetId").toString(),
+                                                                mainRoot->property("replyChatJid").toString(),
+                                                                mainRoot->property("replyPreview").toString());
+            if (auto *box = item("messageComposer"))
+                box->setProperty("text", QStringLiteral("Privately yes"));
+            if (auto *send = item("messageSendButton"))
+                QMetaObject::invokeMethod(send, "clicked");
+            settle(400);
+            const QString sent = QStringLiteral("%1|%2|%3").arg(lastTextSend.value(QStringLiteral("chat_jid")).toString(),
+                                                               lastTextSend.value(QStringLiteral("reply_to")).toString(),
+                                                               lastTextSend.value(QStringLiteral("reply_chat_jid")).toString());
+            mainRoot->setProperty("touchFirst", wasTouch);
+            require(offered && ran.toBool() && opened == writer && strip == QStringLiteral("group-plan|") + group + QStringLiteral("|Group plan")
+                        && sent == writer + QStringLiteral("|group-plan|") + group,
+                    QStringLiteral("reply privately: offered %1, ran %2, opened %3, strip %4, sent %5")
+                        .arg(offered).arg(ran.toBool()).arg(opened, strip, sent));
+        }
+        // A poll is drawn in its bubble, as in WhatsApp's app: the question,
+        // how many may be chosen, each option with its count and a bar
+        // against the top one, and a tap votes at once. A vote someone else
+        // sends arrives as the daemon's poll.updated event.
+        {
+            backend.openChat(QStringLiteral("15550000005@s.whatsapp.net"), QStringLiteral("Polls"));
+            settle(600);
+            std::function<QQuickItem *(QQuickItem *, const QString &)> find = [&find](QQuickItem *from, const QString &name) -> QQuickItem * {
+                if (!from)
+                    return nullptr;
+                if (from->objectName() == name)
+                    return from;
+                const auto children = from->childItems();
+                for (auto *child : children)
+                    if (auto *hit = find(child, name))
+                        return hit;
+                return nullptr;
+            };
+            const auto pollRow = [&](const QString &id) -> QQuickItem * {
+                QMetaObject::invokeMethod(messageList, "forceLayout");
+                const int count = messageList->property("count").toInt();
+                for (int index = 0; index < count; ++index) {
+                    QQuickItem *row = nullptr;
+                    QMetaObject::invokeMethod(messageList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, index));
+                    if (row && row->property("modelData").toMap().value(QStringLiteral("id")).toString() == id)
+                        return row;
+                }
+                return nullptr;
+            };
+            // "question|hint|option:count[*]:bar%", * for this account's pick.
+            const auto describe = [&](const QString &id) {
+                auto *row = pollRow(id);
+                if (!row)
+                    return QStringLiteral("no row");
+                const auto text = [&](const QString &name) {
+                    auto *found = find(row, name);
+                    return found ? found->property("text").toString() : QStringLiteral("?");
+                };
+                QString shown = text(QStringLiteral("pollQuestion")) + QLatin1Char('|') + text(QStringLiteral("pollHint"));
+                for (const auto &name : {QStringLiteral("Pizza"), QStringLiteral("Sushi"), QStringLiteral("Yes"), QStringLiteral("No")}) {
+                    auto *option = find(row, QStringLiteral("pollOption-") + name);
+                    if (!option)
+                        continue;
+                    auto *count = find(option, QStringLiteral("pollOptionCount"));
+                    auto *bar = find(option, QStringLiteral("pollOptionBar"));
+                    const qreal track = bar && bar->parentItem() ? bar->parentItem()->width() : 0;
+                    shown += QLatin1Char('|') + name + QLatin1Char(':') + (count ? count->property("text").toString() : QStringLiteral("?"))
+                        + (option->property("picked").toBool() ? QStringLiteral("*") : QString()) + QLatin1Char(':')
+                        + QString::number(track > 0 ? qRound(bar->width() * 100 / track) : -1);
+                }
+                return shown;
+            };
+            const auto tap = [&](const QString &id, const QString &name) {
+                auto *option = find(pollRow(id), name);
+                if (!option)
+                    return false;
+                press(option, 40);
+                return true;
+            };
+            const QString firstRead = describe(QStringLiteral("poll-1"));
+            // Someone else votes for Pizza; the daemon says so, and only
+            // that poll reads its totals again.
+            lunchOthers = 2;
+            const auto announce = [&](const QString &id) {
+                if (narrowStubSocket)
+                    narrowStubSocket->write(QJsonDocument(QJsonObject{
+                        {QStringLiteral("event"), QStringLiteral("poll.updated")},
+                        {QStringLiteral("data"), QJsonObject{{QStringLiteral("chat_jid"), QStringLiteral("15550000005@s.whatsapp.net")},
+                                                             {QStringLiteral("message_id"), id}}}}).toJson(QJsonDocument::Compact) + '\n');
+                settle(300);
+            };
+            announce(QStringLiteral("poll-9"));
+            const QString otherPoll = describe(QStringLiteral("poll-1"));
+            announce(QStringLiteral("poll-1"));
+            const QString lunch = describe(QStringLiteral("poll-1"));
+            const QString coming = describe(QStringLiteral("poll-2"));
+            // A long answer wraps above its bar.
+            const auto longName = QStringList(12, QStringLiteral("Perhaps")).join(QLatin1Char(' '));
+            auto *longOption = find(pollRow(QStringLiteral("poll-2")), QStringLiteral("pollOption-") + longName);
+            auto *longLabel = longOption ? find(longOption, QStringLiteral("pollOptionName")) : nullptr;
+            auto *longBar = longOption ? find(longOption, QStringLiteral("pollOptionBar")) : nullptr;
+            const bool longClear = longLabel && longBar && longLabel->height() > 40
+                && longLabel->mapToItem(longOption, QPointF(0, longLabel->height())).y() <= longBar->mapToItem(longOption, QPointF()).y();
+            // A hold on an answer picks the message and a pull to the right
+            // starts a reply, as on any message; neither votes.
+            const bool wasTouch = mainRoot->property("touchFirst").toBool();
+            mainRoot->setProperty("touchFirst", true);
+            settle(100);
+            bool holdPicked = false;
+            if (auto *pizza = find(pollRow(QStringLiteral("poll-1")), QStringLiteral("pollOption-Pizza"))) {
+                press(pizza, held);
+                holdPicked = mainRoot->property("messageSelectionActive").toBool();
+                QMetaObject::invokeMethod(mainRoot, "endMessageSelection");
+                settle(200);
+            }
+            const QString afterHold = describe(QStringLiteral("poll-1"));
+            QString replyTo;
+            if (auto *pizza = find(pollRow(QStringLiteral("poll-1")), QStringLiteral("pollOption-Pizza"))) {
+                const QPoint from = pizza->mapToScene(QPointF(pizza->width() / 4, pizza->height() / 2)).toPoint();
+                Finger(mainWindow, touchscreen).press(0, from, mainWindow).commit();
+                for (int step = 1; step <= 10; ++step) {
+                    Finger(mainWindow, touchscreen).move(0, from + QPoint(12 * step, 0), mainWindow).commit();
+                    settle(16);
+                }
+                Finger(mainWindow, touchscreen).release(0, from + QPoint(120, 0), mainWindow).commit();
+                settle(300);
+                replyTo = mainRoot->property("replyTargetId").toString();
+                mainRoot->setProperty("replyTargetId", QString());
+            }
+            const QString afterPull = describe(QStringLiteral("poll-1"));
+            mainRoot->setProperty("touchFirst", wasTouch);
+            settle(100);
+            // A tap is a vote, then a fresh read: waited for, not timed.
+            const auto awaitPoll = [&](const QString &id, const QString &expected) {
+                QString shown = describe(id);
+                for (int waited = 0; waited < 30 && shown != expected; ++waited) {
+                    settle(100);
+                    shown = describe(id);
+                }
+                return shown;
+            };
+            const bool tappedPizza = tap(QStringLiteral("poll-1"), QStringLiteral("pollOption-Pizza"));
+            const bool tappedNo = tap(QStringLiteral("poll-2"), QStringLiteral("pollOption-No"));
+            const QString lunchVoted = awaitPoll(QStringLiteral("poll-1"), QStringLiteral("Lunch?|Select one or more.|Pizza:3*:100|Sushi:2*:67"));
+            const QString comingVoted = awaitPoll(QStringLiteral("poll-2"), QStringLiteral("Coming?|Select one.|Yes:0:0|No:1*:100"));
+            snap(QStringLiteral("polls"));
+            auto *votesDialog = mainRoot->findChild<QObject *>(QStringLiteral("interactiveMessageDialog"));
+            tap(QStringLiteral("poll-1"), QStringLiteral("pollViewVotes"));
+            const bool votesOpened = votesDialog && votesDialog->property("opened").toBool();
+            if (votesDialog)
+                QMetaObject::invokeMethod(votesDialog, "close");
+            settle(200);
+            require(longClear && holdPicked && afterHold == lunch && replyTo == QStringLiteral("poll-1") && afterPull == lunch,
+                    QStringLiteral("a poll's long answer clears its bar %1; a hold picked the message %2 and left \"%3\"; "
+                                   "a pull replied to \"%4\" and left \"%5\"").arg(longClear).arg(holdPicked).arg(afterHold, replyTo, afterPull));
+            require(firstRead == QStringLiteral("Lunch?|Select one or more.|Pizza:1:50|Sushi:2*:100") && otherPoll == firstRead
+                        && lunch == QStringLiteral("Lunch?|Select one or more.|Pizza:2:100|Sushi:2*:100")
+                        && coming == QStringLiteral("Coming?|Select one.|Yes:1*:100|No:0:0")
+                        && tappedPizza && tappedNo
+                        && lunchVoted == QStringLiteral("Lunch?|Select one or more.|Pizza:3*:100|Sushi:2*:67")
+                        && comingVoted == QStringLiteral("Coming?|Select one.|Yes:0:0|No:1*:100") && votesOpened,
+                    QStringLiteral("the polls in their bubbles: first \"%6\", after another poll's event \"%7\", after its own \"%1\" and \"%2\"; "
+                                   "after a tap on Pizza and on No \"%3\" and \"%4\"; View votes opened %5")
+                        .arg(lunch, coming, lunchVoted, comingVoted).arg(votesOpened).arg(firstRead, otherPoll));
+        }
+        // Asking the phone for older messages waits for an answer, but not
+        // forever: with nothing older the phone sends none, and the chat's
+        // start (and its notice) must still come.
+        {
+            backend.setRemoteHistoryWait(1500);
+            backend.openChat(QStringLiteral("15550000004@s.whatsapp.net"), QStringLiteral("Fresh"));
+            settle(400);
+            // The view may have asked already; then this does nothing.
+            backend.loadOlderMessages();
+            // Set at once; the start stays shown while the phone is asked.
+            const bool waiting = backend.canLoadOlderMessages();
+            const bool startShown = backend.property("historyStartReached").toBool();
+            QElapsedTimer waited;
+            waited.start();
+            while (backend.canLoadOlderMessages() && waited.elapsed() < 3000)
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+            const bool after = backend.canLoadOlderMessages();
+            backend.setRemoteHistoryWait(20000);
+            require(waiting && startShown && !after,
+                    QStringLiteral("asking the phone for older messages: waiting %1 (start shown %2), after the wait %3")
+                        .arg(waiting).arg(startShown).arg(after));
+        }
+        // On the desktop, as on WhatsApp Web, a quote of someone not saved
+        // names them by the number, with "~" and their own name after it in
+        // grey.
+        {
+            const QString owl = QStringLiteral("100000000000099@lid");
+            backend.openChat(owl, QStringLiteral("+57 300 7654321"));
+            backend.refreshChats();
+            settle(400);
+            auto *messages = qobject_cast<MessageListModel *>(backend.messages());
+            if (messages)
+                messages->upsert(QVariantMap{
+                    {QStringLiteral("id"), QStringLiteral("owl-quote")}, {QStringLiteral("kind"), QStringLiteral("text")},
+                    {QStringLiteral("chat_jid"), owl}, {QStringLiteral("body"), QStringLiteral("Yes")}, {QStringLiteral("from_me"), true},
+                    {QStringLiteral("reply_to"), QStringLiteral("owl-1")}, {QStringLiteral("reply_sender"), QStringLiteral("NIGHTOWL")},
+                    {QStringLiteral("reply_preview"), QStringLiteral("Buenos d\u00edas")},
+                    {QStringLiteral("timestamp"), QDateTime::currentMSecsSinceEpoch()}, {QStringLiteral("status"), QStringLiteral("read")}});
+            settle(200);
+            QMetaObject::invokeMethod(messageList, "forceLayout");
+            QString quote = QStringLiteral("no quote");
+            for (int index = 0; index < messageList->property("count").toInt(); ++index) {
+                QQuickItem *row = nullptr;
+                QMetaObject::invokeMethod(messageList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, index));
+                auto *sender = row ? row->findChild<QQuickItem *>(QStringLiteral("replyQuoteSender")) : nullptr;
+                auto *aside = row ? row->findChild<QQuickItem *>(QStringLiteral("replyQuoteNumber")) : nullptr;
+                if (sender && aside)
+                    quote = QStringLiteral("%1|%2").arg(sender->property("text").toString(),
+                                                        aside->isVisible() ? aside->property("text").toString() : QString());
+            }
+            if (messages)
+                messages->remove(QStringLiteral("owl-quote"));
+            require(!mainRoot->property("touchFirst").toBool() && quote == QStringLiteral("+57 300 7654321|~\u00a0NIGHTOWL"),
+                    QStringLiteral("a desktop quote of someone not saved reads \"%1\"").arg(quote));
+        }
         return passed ? EXIT_SUCCESS : WHATSAPPGO_TEST_FAILURE();
     }
     if (searchResultsTest) {
@@ -7904,6 +11093,290 @@ QtObject {
                 QStringLiteral("clearing the query left the results pane up"));
         require(chatList->property("visible").toBool(),
                 QStringLiteral("clearing the query did not bring the chat list back"));
+
+        // A tip looks as on WhatsApp Web, whatever the platform's style:
+        // white words on a dark box with round corners, centred 3 px above
+        // its control when there is room (the chat list has it).
+        if (auto *menuButton = qobject_cast<QQuickItem *>(chatList)) {
+            QQmlExpression show(qmlContext(menuButton), menuButton, QStringLiteral("ToolTip.show('Menu'); ToolTip.toolTip"));
+            auto *tip = qvariant_cast<QObject *>(show.evaluate());
+            // Qt 6.12 gives the shared tip the platform's wake-up delay.
+            QElapsedTimer tipWait;
+            tipWait.start();
+            while (tip && !tip->property("opened").toBool() && tipWait.elapsed() < 3000)
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+            auto *box = tip ? qvariant_cast<QQuickItem *>(tip->property("background")) : nullptr;
+            auto *words = tip ? qvariant_cast<QQuickItem *>(tip->property("contentItem")) : nullptr;
+            const qreal tipX = tip ? tip->property("x").toReal() : 0;
+            const qreal tipY = tip ? tip->property("y").toReal() : 0;
+            const qreal tipWidth = tip ? tip->property("width").toReal() : 0;
+            const qreal tipHeight = tip ? tip->property("height").toReal() : 0;
+            const QString look = !tip || show.hasError() ? QStringLiteral("no tip ") + show.error().toString()
+                : QStringLiteral("%1 r%2 %3 %4px pad %5/%6 above %7 centred %8 open %9 h%10")
+                      .arg(box ? box->property("color").value<QColor>().name() : QStringLiteral("?"))
+                      .arg(box ? box->property("radius").toReal() : -1)
+                      .arg(words ? words->property("color").value<QColor>().name() : QStringLiteral("?"))
+                      .arg(words ? words->property("font").value<QFont>().pixelSize() : -1)
+                      .arg(tip->property("leftPadding").toReal()).arg(tip->property("rightPadding").toReal())
+                      .arg(qRound(-tipY - tipHeight))
+                      .arg(qAbs(tipX + tipWidth / 2 - menuButton->width() / 2) < 1 || tipX + tipWidth > menuButton->width())
+                      .arg(tip->property("opened").toBool())
+                      .arg(qRound(tipHeight));
+            // The words are drawn inside the box: white pixels where they
+            // stand, on the box's dark colour.
+            int whiteInBox = -1;
+            if (words && box && mainWindow) {
+                const QImage shot = mainWindow->grabWindow();
+                const qreal ratio = shot.width() / qMax<qreal>(1, mainWindow->width());
+                // Inside the round corners, where only the words can be light.
+                const QRectF area = box->mapRectToScene(QRectF(4, 4, box->width() - 8, box->height() - 8));
+                whiteInBox = 0;
+                for (int x = qFloor(area.left() * ratio); x < qCeil(area.right() * ratio); ++x)
+                    for (int y = qFloor(area.top() * ratio); y < qCeil(area.bottom() * ratio); ++y)
+                        if (shot.rect().contains(x, y) && QColor(shot.pixel(x, y)).lightness() > 200)
+                            ++whiteInBox;
+            }
+            QQmlExpression hide(qmlContext(menuButton), menuButton, QStringLiteral("ToolTip.hide()"));
+            hide.evaluate();
+            QCoreApplication::processEvents();
+            require(look == QStringLiteral("#242626 r4 #ffffff 13px pad 8/8 above 3 centred 1 open 1 h24")
+                        && words && box && words->parentItem() == box->parentItem() && whiteInBox > 20,
+                    QStringLiteral("a tip looks \"%1\", its words in the box %2, white pixels in the box %3")
+                        .arg(look).arg(words && box && words->parentItem() == box->parentItem()).arg(whiteInBox));
+            // On a phone a touch leaves no pointer to move away; the tip goes
+            // by itself, as Android's do.
+            mainRoot->setProperty("touchFirst", true);
+            show.evaluate();
+            QElapsedTimer touchWait;
+            touchWait.start();
+            while (tip && !tip->property("opened").toBool() && touchWait.elapsed() < 3000)
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+            const bool touchOpened = tip && tip->property("opened").toBool();
+            touchWait.restart();
+            while (tip && tip->property("visible").toBool() && touchWait.elapsed() < 4000)
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+            const qint64 touchShown = touchWait.elapsed();
+            mainRoot->setProperty("touchFirst", false);
+            hide.evaluate();
+            QCoreApplication::processEvents();
+            require(touchOpened && touchShown > 1000 && touchShown < 3000,
+                    QStringLiteral("a tip on a phone: opened %1, went after %2 ms").arg(touchOpened).arg(touchShown));
+        } else {
+            require(false, QStringLiteral("the chat list is not an item"));
+        }
+
+        // Settings' top page as on WhatsApp Web: the account's name as the
+        // title and no way back, a search pill, a big picture without the
+        // number, and rows with Web's icons and no arrows.
+        {
+            QMetaObject::invokeMethod(mainRoot, "showSection", Q_ARG(QVariant, QStringLiteral("profile")));
+            QCoreApplication::processEvents();
+            // Repeater rows are not QObject children: walk the items.
+            std::function<QQuickItem *(QQuickItem *, const QString &)> walk = [&walk](QQuickItem *from, const QString &name) -> QQuickItem * {
+                if (!from)
+                    return nullptr;
+                if (from->objectName() == name && from->isVisible())
+                    return from;
+                const auto children = from->childItems();
+                for (auto *child : children)
+                    if (auto *hit = walk(child, name))
+                        return hit;
+                return nullptr;
+            };
+            const auto shownItem = [&](const char *name) { return walk(mainWindow->contentItem(), QLatin1String(name)); };
+            auto *title = shownItem("settingsTitle");
+            auto *picture = shownItem("settingsProfilePicture");
+            auto *field = shownItem("settingsSearch");
+            QStringList rows;
+            for (const char *key : {"account", "privacy", "shortcuts", "help"}) {
+                auto *row = shownItem(QByteArray("settingsRow_").append(key).constData());
+                rows << (row ? QStringLiteral("%1:%2%3").arg(QLatin1String(key),
+                                                            QFileInfo(row->property("iconSource").toUrl().path()).baseName(),
+                                                            row->property("showChevron").toBool() ? QStringLiteral(">") : QString())
+                             : QLatin1String(key) + QStringLiteral(":-"));
+            }
+            // Web's default picture: a filled head and shoulders across the circle.
+            const auto filledPerson = [&](QQuickItem *avatar) {
+                auto *person = avatar ? walk(avatar, QStringLiteral("avatarPerson")) : nullptr;
+                return person && qAbs(person->width() - avatar->width()) <= 1.0
+                        && person->property("source").toUrl().path().endsWith(QStringLiteral("/person-default.svg"))
+                    ? QStringLiteral(" filled") : QString();
+            };
+            const QString page = QStringLiteral("%1|back %2|%3|picture %4|%5")
+                .arg(title ? title->property("text").toString() : QStringLiteral("?"))
+                .arg(shownItem("settingsBackButton") ? 1 : 0)
+                .arg(field ? field->property("placeholderText").toString() : QStringLiteral("?"))
+                .arg(picture ? QString::number(qRound(picture->width())) + (picture->property("personIcon").toBool() ? QStringLiteral(" default") : QString())
+                             + filledPerson(picture) : QStringLiteral("0"))
+                .arg(rows.join(QLatin1Char(',')));
+            // With no photo the rail, like Settings, shows the default picture.
+            auto *railPhoto = shownItem("navigationProfilePhoto");
+            const bool railDefault = railPhoto && railPhoto->isVisible() && railPhoto->property("personIcon").toBool();
+            QMetaObject::invokeMethod(mainRoot, "showSection", Q_ARG(QVariant, QStringLiteral("chats")));
+            QCoreApplication::processEvents();
+            require(page == QStringLiteral("Dana Test|back 0|Search|picture 120 default filled|account:key,privacy:lock,shortcuts:keyboard,help:circle-help")
+                        && railDefault && !filledPerson(railPhoto).isEmpty(),
+                    QStringLiteral("Settings' top page reads \"%1\", the rail's default picture shown %2").arg(page).arg(railDefault));
+        }
+
+        // WhatsApp Web's own keys work beside the desktop program's: someone
+        // coming from Web in a browser on Linux finds no dead key.
+        {
+            QStringList dead;
+            const auto press = [&](int key, Qt::KeyboardModifiers modifiers) {
+                qt_sendShortcutOverrideEvent(mainWindow, 0, key, modifiers);
+                QCoreApplication::processEvents();
+            };
+            const auto toChats = [&] {
+                mainRoot->setProperty("newChatOpen", false);
+                QMetaObject::invokeMethod(mainRoot, "showSection", Q_ARG(QVariant, QStringLiteral("chats")));
+                QCoreApplication::processEvents();
+            };
+            for (const auto &[name, key, modifiers] : std::initializer_list<std::tuple<const char *, int, Qt::KeyboardModifiers>>{
+                     {"Ctrl+,", Qt::Key_Comma, Qt::ControlModifier},
+                     {"Ctrl+Alt+,", Qt::Key_Comma, Qt::ControlModifier | Qt::AltModifier}}) {
+                toChats();
+                press(key, modifiers);
+                if (mainRoot->property("activeSection").toString() != QStringLiteral("profile"))
+                    dead << QLatin1String(name);
+            }
+            for (const auto &[name, key, modifiers] : std::initializer_list<std::tuple<const char *, int, Qt::KeyboardModifiers>>{
+                     {"Ctrl+N", Qt::Key_N, Qt::ControlModifier},
+                     {"Ctrl+Alt+N", Qt::Key_N, Qt::ControlModifier | Qt::AltModifier}}) {
+                toChats();
+                press(key, modifiers);
+                if (!mainRoot->property("newChatOpen").toBool())
+                    dead << QLatin1String(name);
+            }
+            toChats();
+            require(dead.isEmpty(), QStringLiteral("these keys did nothing: %1").arg(dead.join(QStringLiteral(", "))));
+            // The list of keys looks as on Web: each key its own keycap, a
+            // large regular title, and one green OK.
+            const auto wait = [](int milliseconds) {
+                QElapsedTimer waited;
+                waited.start();
+                while (waited.elapsed() < milliseconds)
+                    QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+            };
+            std::function<QQuickItem *(QQuickItem *, const QString &)> walk = [&walk](QQuickItem *from, const QString &name) -> QQuickItem * {
+                if (!from || !from->isVisible())
+                    return nullptr;
+                if (from->objectName() == name)
+                    return from;
+                for (auto *child : from->childItems())
+                    if (auto *hit = walk(child, name))
+                        return hit;
+                return nullptr;
+            };
+            auto *dialog = mainRoot->findChild<QObject *>(QStringLiteral("keyboardShortcutsDialog"));
+            if (dialog)
+                QMetaObject::invokeMethod(dialog, "open");
+            wait(300);
+            auto *dialogItem = dialog ? qvariant_cast<QQuickItem *>(dialog->property("contentItem")) : nullptr;
+            auto *dialogTitle = dialogItem ? walk(dialogItem, QStringLiteral("dialogTitle")) : nullptr;
+            auto *ok = dialogItem ? walk(dialogItem, QStringLiteral("dialogAcceptButton")) : nullptr;
+            auto *cancel = dialogItem ? walk(dialogItem, QStringLiteral("dialogCancelButton")) : nullptr;
+            QStringList firstKeys;
+            if (auto *keys = dialogItem ? walk(dialogItem, QStringLiteral("shortcutKeys")) : nullptr) {
+                for (auto *cap : keys->childItems())
+                    if (cap->objectName() == QStringLiteral("shortcutKeycap"))
+                        firstKeys << cap->property("modelData").toString();
+            }
+            // Every combination: keycaps by name, "|" where " / " parts two.
+            QStringList allKeys;
+            const std::function<void(QQuickItem *)> gather = [&](QQuickItem *from) {
+                if (!from)
+                    return;
+                if (from->objectName() == QStringLiteral("shortcutKeys")) {
+                    QStringList caps;
+                    for (auto *cap : from->childItems())
+                        if (cap->objectName() == QStringLiteral("shortcutKeycap"))
+                            caps << cap->property("modelData").toString();
+                        else if (cap->objectName() == QStringLiteral("shortcutSeparator"))
+                            caps << QStringLiteral("|");
+                    allKeys << caps.join(QLatin1Char(' '));
+                    return;
+                }
+                for (auto *child : from->childItems())
+                    gather(child);
+            };
+            gather(dialogItem);
+            require(allKeys.contains(QStringLiteral("Ctrl Alt /")) && allKeys.contains(QStringLiteral("Ctrl Alt Shift ] | [")),
+                    QStringLiteral("the shortcut keycaps read \"%1\"").arg(allKeys.join(QStringLiteral(", "))));
+            auto *okLabel = ok ? qvariant_cast<QObject *>(ok->property("contentItem")) : nullptr;
+            const QString okText = okLabel ? okLabel->property("text").toString() : QStringLiteral("no OK");
+            const QString look = QStringLiteral("%1 %2|%3|%4|%5")
+                .arg(dialogTitle ? dialogTitle->property("font").value<QFont>().pixelSize() : -1)
+                .arg(dialogTitle ? dialogTitle->property("font").value<QFont>().weight() : -1)
+                .arg(okText)
+                .arg(cancel && cancel->isVisible() ? QStringLiteral("cancel") : QStringLiteral("no cancel"))
+                .arg(firstKeys.join(QLatin1Char(' ')));
+            if (dialog)
+                QMetaObject::invokeMethod(dialog, "close");
+            wait(200);
+            require(look == QStringLiteral("22 400|OK|no cancel|Ctrl F"),
+                    QStringLiteral("the keyboard shortcuts read \"%1\"").arg(look));
+            // Settings > Chats has one Theme row: it opens the three choices,
+            // and only OK applies one.
+            auto *themeObject = qvariant_cast<QObject *>(QQmlExpression(qmlContext(mainRoot), mainRoot, QStringLiteral("Theme")).evaluate());
+            auto *settings = mainRoot->findChild<QQuickItem *>(QStringLiteral("settingsPane"));
+            QString themeFlow = QStringLiteral("no theme");
+            if (themeObject && settings) {
+                const QString before = themeObject->property("preferredMode").toString();
+                themeObject->setProperty("preferredMode", QStringLiteral("light"));
+                QMetaObject::invokeMethod(mainRoot, "showSection", Q_ARG(QVariant, QStringLiteral("profile")));
+                settings->setProperty("openSection", QStringLiteral("chats"));
+                wait(300);
+                auto *row = walk(settings, QStringLiteral("settingsRow_theme"));
+                auto *themeDialog = settings->findChild<QObject *>(QStringLiteral("themeDialog"));
+                const auto pick = [&](const char *mode) {
+                    auto *body = themeDialog ? qvariant_cast<QQuickItem *>(themeDialog->property("contentItem")) : nullptr;
+                    if (auto *choice = body ? walk(body, QLatin1String("themeChoice_") + QLatin1String(mode)) : nullptr)
+                        QMetaObject::invokeMethod(choice, "clicked");
+                    wait(100);
+                };
+                const QString shown = row ? row->property("trailingText").toString() : QStringLiteral("?");
+                if (row)
+                    QMetaObject::invokeMethod(row, "clicked");
+                wait(300);
+                // Web's order, top to bottom, and its green Cancel.
+                QString order;
+                if (auto *body = themeDialog ? qvariant_cast<QQuickItem *>(themeDialog->property("contentItem")) : nullptr) {
+                    QMap<qreal, QString> byY;
+                    for (const char *mode : {"light", "dark", "system"})
+                        if (auto *choice = walk(body, QLatin1String("themeChoice_") + QLatin1String(mode)))
+                            byY.insert(choice->mapToScene(QPointF(0, 0)).y(), QLatin1String(mode));
+                    order = QStringList(byY.values()).join(QLatin1Char(' '));
+                    auto *cancel = walk(body, QStringLiteral("dialogCancelButton"));
+                    if (!cancel)
+                        cancel = walk(qvariant_cast<QQuickItem *>(themeDialog->property("footer")), QStringLiteral("dialogCancelButton"));
+                    auto *words = cancel ? qvariant_cast<QObject *>(cancel->property("contentItem")) : nullptr;
+                    order += QStringLiteral(" cancel ") + (words ? words->property("color").value<QColor>().name() : QStringLiteral("none"));
+                }
+                pick("dark");
+                const QString beforeOk = themeObject->property("preferredMode").toString();
+                if (themeDialog)
+                    QMetaObject::invokeMethod(themeDialog, "accept");
+                wait(300);
+                const QString afterOk = themeObject->property("preferredMode").toString();
+                const QString shownDark = row ? row->property("trailingText").toString() : QStringLiteral("?");
+                if (row)
+                    QMetaObject::invokeMethod(row, "clicked");
+                wait(300);
+                pick("system");
+                if (themeDialog)
+                    QMetaObject::invokeMethod(themeDialog, "reject");
+                wait(300);
+                themeFlow = QStringLiteral("%1|%2|%3 %4|%5|%6").arg(shown, beforeOk, afterOk, shownDark,
+                                                                themeObject->property("preferredMode").toString(), order);
+                themeObject->setProperty("preferredMode", before);
+                settings->setProperty("openSection", QString());
+                QMetaObject::invokeMethod(mainRoot, "showSection", Q_ARG(QVariant, QStringLiteral("chats")));
+                wait(200);
+            }
+            require(themeFlow == QStringLiteral("Light|light|dark Dark|dark|light dark system cancel #1daa61"),
+                    QStringLiteral("Settings > Chats > Theme: \"%1\"").arg(themeFlow));
+        }
 
         // Grouping is checked on a pane of its own, where the hits can be set
         // without a daemon to answer the three requests.
@@ -7970,6 +11443,27 @@ QtObject {
                 QStringLiteral("a message body was rendered as markup instead of text"));
         require(bodyText.contains(QStringLiteral("<font color=\"#25D366\"><b>Hola</b></font>")),
                 QStringLiteral("the matched run in a message body was not tinted"));
+        QQmlExpression boxed(qmlContext(standalone.get()), standalone.get(),
+                             QStringLiteral("SearchHighlight.boxMarkup('<img src=x> hola & co', 'hola', '#F7F8FA', '#0A1014')"));
+        const auto boxedText = boxed.evaluate().toString();
+        require(!boxed.hasError() && boxedText == QStringLiteral("&lt;img src=x&gt; <span style=\"background-color:#F7F8FA;color:#0A1014\">hola</span> &amp; co"),
+                QStringLiteral("a boxed match read \"%1\"").arg(boxedText));
+        // A number typed without its spaces marks the digits of a title
+        // written with them, and never a run with words between its digits.
+        const auto highlighted = [&](const QString &call) {
+            QQmlExpression expression(qmlContext(standalone.get()), standalone.get(), call);
+            const auto text = expression.evaluate().toString();
+            require(!expression.hasError(), QStringLiteral("the highlight helper failed on %1").arg(call));
+            return text;
+        };
+        const auto numberText = highlighted(QStringLiteral("SearchHighlight.markup('+57 300 1234567', '3001234', '#25D366')"));
+        require(numberText == QStringLiteral("+57 <font color=\"#25D366\"><b>300 1234</b></font>567"),
+                QStringLiteral("a number typed without spaces read \"%1\"").arg(numberText));
+        const auto wordsText = highlighted(QStringLiteral("SearchHighlight.markup('Room 12 and 34', '1234', '#25D366')"));
+        const auto shortText = highlighted(QStringLiteral("SearchHighlight.markup('version 1.2', '12', '#25D366')"));
+        require(shortText == QStringLiteral("version 1.2"), QStringLiteral("two digits were marked across a dot: \"%1\"").arg(shortText));
+        require(wordsText == QStringLiteral("Room 12 and 34"),
+                QStringLiteral("digits with words between them were marked: \"%1\"").arg(wordsText));
 
         standalone->setProperty("contactHits", QVariantList{});
         QCoreApplication::processEvents();
@@ -7977,6 +11471,398 @@ QtObject {
                 QStringLiteral("an empty group left its heading behind"));
 
         standaloneItem->setParentItem(nullptr);
+
+        // WhatsApp's Android app marks the matched words in bold in the
+        // text's own colour; the Web tints them green.
+        {
+            auto *theme = engine.singletonInstance<QObject *>(QStringLiteral("org.whatsappgo"), QStringLiteral("Theme"));
+            const bool wasAndroid = theme->property("androidPalette").toBool();
+            theme->setProperty("androidPalette", true);
+            const bool phone = theme->property("searchMatch").value<QColor>() == theme->property("text").value<QColor>();
+            theme->setProperty("androidPalette", false);
+            const bool web = theme->property("searchMatch").value<QColor>() == theme->property("primary").value<QColor>();
+            theme->setProperty("androidPalette", wasAndroid);
+            require(phone && web, QStringLiteral("the matched words: text colour on a phone %1, green on the Web %2").arg(phone).arg(web));
+        }
+
+        // On a phone a search takes the whole screen, as in WhatsApp's app:
+        // no title, filters or tab bar, and a Back arrow in the field. A hit
+        // puts the keyboard away and keeps the search, so Back from the chat
+        // comes back to the hits; Back there ends the search.
+        {
+            const auto settle = [](int milliseconds) {
+                QElapsedTimer pumping;
+                pumping.start();
+                while (pumping.elapsed() < milliseconds)
+                    QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+            };
+            mainRoot->setProperty("touchFirst", true);
+            mainWindow->resize(400, 800);
+            settle(300);
+            auto *field = mainRoot->findChild<QQuickItem *>(QStringLiteral("chatSearchField"));
+            QStringList missing;
+            for (const char *name : {"chatListHeader", "chatFilterBar", "bottomTabBar", "chatSearchBackButton"})
+                if (!mainRoot->findChild<QQuickItem *>(QLatin1String(name)))
+                    missing << QLatin1String(name);
+            if (!field || !missing.isEmpty()) {
+                qInfo().noquote() << "FAIL: phone search parts missing:" << missing.join(QLatin1Char(' ')) << "field" << bool(field);
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+            const auto screen = [&] {
+                QString shown;
+                for (const char *name : {"chatListHeader", "chatFilterBar", "bottomTabBar", "chatSearchBackButton"})
+                    shown += mainRoot->findChild<QQuickItem *>(QLatin1String(name))->isVisible() ? QLatin1Char('1') : QLatin1Char('0');
+                return shown + QLatin1Char(' ') + field->property("text").toString()
+                    + (field->hasActiveFocus() ? QStringLiteral(" typing") : QString());
+            };
+            const QString list = screen();
+            field->forceActiveFocus();
+            field->setProperty("text", QStringLiteral("hola"));
+            settle(300);
+            const QString typing = screen();
+            QMetaObject::invokeMethod(pane, "messageChosen", Q_ARG(QString, QStringLiteral("573001234567@s.whatsapp.net")),
+                                      Q_ARG(QString, QStringLiteral("Karen Gomez")), Q_ARG(QString, QStringLiteral("m1")));
+            settle(300);
+            const bool inChat = mainRoot->property("narrowConversation").toBool();
+            const QString chosen = QStringLiteral("%1 %2").arg(field->property("text").toString(), backend.chatQuery())
+                + (field->hasActiveFocus() ? QStringLiteral(" typing") : QString());
+            QVariant wentBack;
+            QMetaObject::invokeMethod(mainRoot, "navigateBack", Q_RETURN_ARG(QVariant, wentBack));
+            settle(300);
+            const QString back = screen();
+            QMetaObject::invokeMethod(mainRoot, "navigateBack", Q_RETURN_ARG(QVariant, wentBack));
+            settle(300);
+            const QString done = screen() + QLatin1Char(' ') + backend.chatQuery();
+            // A chat hit, unlike a message hit, ends the search, as in
+            // WhatsApp's app: Back from the chat is the plain list.
+            field->forceActiveFocus();
+            field->setProperty("text", QStringLiteral("hola"));
+            settle(300);
+            QMetaObject::invokeMethod(pane, "chatChosen", Q_ARG(QString, QStringLiteral("573001234567@s.whatsapp.net")),
+                                      Q_ARG(QString, QStringLiteral("Karen Gomez")));
+            settle(300);
+            const bool chatHitOpened = mainRoot->property("narrowConversation").toBool();
+            QMetaObject::invokeMethod(mainRoot, "navigateBack", Q_RETURN_ARG(QVariant, wentBack));
+            settle(300);
+            const QString afterChatHit = screen() + QLatin1Char(' ') + backend.chatQuery();
+            require(chatHitOpened && afterChatHit == QStringLiteral("1110  "),
+                    QStringLiteral("a phone's chat hit opened the chat %1 and Back left \"%2\"").arg(chatHitOpened).arg(afterChatHit));
+            // A chat opened from the list, not from a search, comes back to
+            // the list.
+            backend.openChat(QStringLiteral("573001234567@s.whatsapp.net"), QStringLiteral("Karen Gomez"));
+            settle(200);
+            QMetaObject::invokeMethod(mainRoot, "navigateBack", Q_RETURN_ARG(QVariant, wentBack));
+            settle(300);
+            const QString plain = screen();
+            require(list == QStringLiteral("1110 ") && typing == QStringLiteral("0001 hola typing") && inChat
+                        && chosen == QStringLiteral("hola hola") && back == QStringLiteral("0001 hola")
+                        && done == QStringLiteral("1110  ") && plain == QStringLiteral("1110 "),
+                    QStringLiteral("a phone's search: list \"%1\", typing \"%2\", hit opened the chat %3 leaving \"%4\", "
+                                   "Back \"%5\", Back again \"%6\", Back from a chat opened from the list \"%7\"")
+                        .arg(list, typing).arg(inChat).arg(chosen, back, done, plain));
+
+            // Starred is a page of its own on a phone, as in WhatsApp's app:
+            // a row per message saying who wrote it to whom. A tap opens the
+            // chat at the message, and Back from there comes back to the page.
+            auto *starred = mainRoot->findChild<QQuickItem *>(QStringLiteral("starredPage"));
+            auto *starredList = mainRoot->findChild<QQuickItem *>(QStringLiteral("starredList"));
+            if (!starred || !starredList) {
+                qInfo() << "FAIL: no Starred page" << bool(starred) << bool(starredList);
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+            const auto starredScreen = [&] {
+                // What the page lists, each row as its heading reads.
+                QStringList shown;
+                for (const auto &item : starred->isVisible() ? starred->property("shown").toList() : QVariantList()) {
+                    QVariant heading;
+                    QMetaObject::invokeMethod(starred, "heading", Q_RETURN_ARG(QVariant, heading), Q_ARG(QVariant, item));
+                    shown << heading.toString();
+                }
+                return QStringLiteral("%1 %2 [%3]").arg(starred->isVisible() ? QStringLiteral("page") : QStringLiteral("none"),
+                                                        backend.selectedChat().value(QStringLiteral("jid")).toString().section(u'@', 0, 0),
+                                                        shown.join(QStringLiteral(", ")));
+            };
+            QVariant opened;
+            if (!QMetaObject::invokeMethod(mainRoot, "openStarred", Q_RETURN_ARG(QVariant, opened), Q_ARG(QVariant, QString()))) {
+                qInfo() << "FAIL: openStarred is missing";
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+            settle(400);
+            QMetaObject::invokeMethod(starredList, "forceLayout");
+            const QString starredFirst = starredScreen();
+            // A row is the ListView's, not a child object the page can find.
+            const auto tapFirstRow = [&] {
+                QQuickItem *row = nullptr;
+                QMetaObject::invokeMethod(starredList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, 0));
+                if (row)
+                    QMetaObject::invokeMethod(row, "clicked");
+                return row != nullptr;
+            };
+            // Names and group titles are other people's text: never markup.
+            QQuickItem *headingRow = nullptr;
+            QMetaObject::invokeMethod(starredList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, headingRow), Q_ARG(int, 1));
+            bool plainHeading = headingRow != nullptr;
+            for (const char *name : {"starredHeadingFrom", "starredHeadingTo"}) {
+                auto *label = headingRow ? headingRow->findChild<QQuickItem *>(QLatin1String(name)) : nullptr;
+                plainHeading = plainHeading && label && label->property("textFormat").toInt() == Qt::PlainText;
+            }
+            // A Hebrew name stays where it is in a left-to-right line, "name
+            // ▸ You", and the small picture's letter is that saved name's.
+            QString hebrewRow = QStringLiteral("no row");
+            QQuickItem *hebrew = nullptr;
+            QMetaObject::invokeMethod(starredList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, hebrew), Q_ARG(int, 2));
+            if (hebrew) {
+                auto *from = hebrew->findChild<QQuickItem *>(QStringLiteral("starredHeadingFrom"));
+                auto *to = hebrew->findChild<QQuickItem *>(QStringLiteral("starredHeadingTo"));
+                auto *picture = hebrew->findChild<QQuickItem *>(QStringLiteral("starredWriterAvatar"));
+                if (from && to && picture)
+                    hebrewRow = QStringLiteral("%1|%2|%3 picture %4")
+                        .arg(from->property("text").toString(), to->property("text").toString())
+                        .arg(from->x() == 0 && from->width() <= from->implicitWidth() && to->x() > from->x() + from->width())
+                        .arg(picture->property("title").toString());
+            }
+            const bool firstRowShown = tapFirstRow();
+            settle(300);
+            const QString starredTapped = starredScreen() + QLatin1Char(' ') + mainRoot->property("pendingMessageJumpId").toString();
+            QMetaObject::invokeMethod(mainRoot, "navigateBack", Q_RETURN_ARG(QVariant, wentBack));
+            settle(300);
+            const QString starredBack = starredScreen();
+            auto *starredTheme = engine.singletonInstance<QObject *>(QStringLiteral("org.whatsappgo"), QStringLiteral("Theme"));
+            const QVariant starredMode = starredTheme->property("preferredMode");
+            const bool starredPalette = starredTheme->property("androidPalette").toBool();
+            starredTheme->setProperty("preferredMode", QStringLiteral("dark"));
+            starredTheme->setProperty("androidPalette", true);
+            starred->setProperty("searchActive", true);
+            settle(100);
+            const auto shownButtons = [&] {
+                QString shown;
+                for (const char *name : {"starredSearchButton", "starredClearButton", "starredMenuButton"}) {
+                    auto *button = starred->findChild<QQuickItem *>(QLatin1String(name));
+                    shown += button && button->isVisible() ? QLatin1Char('1') : QLatin1Char('0');
+                }
+                return shown;
+            };
+            const QString emptySearchButtons = shownButtons();
+            starred->setProperty("query", QStringLiteral("dinner"));
+            settle(200);
+            const QString starredSearch = starredScreen();
+            const QString searchButtons = shownButtons();
+            QMetaObject::invokeMethod(starredList, "forceLayout");
+            QQuickItem *matchRow = nullptr;
+            QMetaObject::invokeMethod(starredList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, matchRow), Q_ARG(int, 0));
+            auto *matchBody = matchRow ? matchRow->findChild<QQuickItem *>(QStringLiteral("starredBody")) : nullptr;
+            // Rich text has no line limit of its own: a long body is cut.
+            const bool boxedClipped = matchBody && matchBody->height() > 0 && matchBody->height() < matchBody->implicitHeight()
+                && matchBody->height() <= 3 * 24;
+            const bool boxedMatch = boxedClipped && matchBody->property("textFormat").toInt() == Qt::RichText
+                && matchBody->property("text").toString().contains(
+                    QStringLiteral("<span style=\"background-color:#f7f8fa;color:#0a1014\">Dinner</span>"));
+            starredTheme->setProperty("preferredMode", starredMode);
+            starredTheme->setProperty("androidPalette", starredPalette);
+            settle(100);
+            QMetaObject::invokeMethod(mainRoot, "navigateBack", Q_RETURN_ARG(QVariant, wentBack));
+            settle(200);
+            const QString starredSearchBack = starredScreen() + QStringLiteral(" search ") + QString::number(starred->property("searchActive").toBool());
+            QMetaObject::invokeMethod(mainRoot, "navigateBack", Q_RETURN_ARG(QVariant, wentBack));
+            settle(300);
+            const QString starredLeft = starredScreen();
+            const auto starredRow = [&](int index) {
+                QQuickItem *row = nullptr;
+                QMetaObject::invokeMethod(starredList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, index));
+                return row;
+            };
+            // Repeater buttons are visual children only, not QObject ones.
+            std::function<QQuickItem *(QQuickItem *, const QString &)> findItem = [&](QQuickItem *item, const QString &name) -> QQuickItem * {
+                if (!item)
+                    return nullptr;
+                if (item->objectName() == name)
+                    return item;
+                for (auto *child : item->childItems())
+                    if (auto *found = findItem(child, name))
+                        return found;
+                return nullptr;
+            };
+            const auto pickBar = [&] {
+                QStringList actions;
+                for (const char *name : {"starredUnstarSelected", "starredDeleteSelected", "starredCopySelected",
+                                         "starredForwardSelected", "starredPinSelected"}) {
+                    auto *button = findItem(starred, QLatin1String(name));
+                    if (button && button->isVisible())
+                        actions << QString::fromLatin1(name).mid(7).chopped(8);
+                }
+                auto *title = starred->findChild<QQuickItem *>(QStringLiteral("starredTitle"));
+                return (title ? title->property("text").toString() : QStringLiteral("-")) + QLatin1Char(' ') + actions.join(QLatin1Char(','));
+            };
+            const auto press = [&](const char *name) {
+                if (auto *button = findItem(starred, QLatin1String(name)))
+                    QMetaObject::invokeMethod(button, "clicked");
+                settle(200);
+            };
+            // One chat's page sits over that chat: Back from a message it
+            // opened returns to the page, and the chat stays open under it.
+            backend.openChat(QStringLiteral("573001234567@s.whatsapp.net"), QStringLiteral("Karen Gomez"));
+            settle(200);
+            QMetaObject::invokeMethod(mainRoot, "openStarred", Q_RETURN_ARG(QVariant, opened),
+                                      Q_ARG(QVariant, QStringLiteral("573001234567@s.whatsapp.net")));
+            settle(400);
+            QMetaObject::invokeMethod(starredList, "forceLayout");
+            // On that chat's own page, a message of it can also be deleted or
+            // pinned, through the chat's own dialogs.
+            const auto pickFirstFor = [&](const char *action, const char *dialogName) {
+                if (auto *row = starredRow(0))
+                    QMetaObject::invokeMethod(row, "pressAndHold");
+                settle(100);
+                const QString shown = pickBar();
+                press(action);
+                auto *dialog = mainRoot->findChild<QObject *>(QLatin1String(dialogName));
+                const bool open = dialog && dialog->property("visible").toBool();
+                if (dialog)
+                    QMetaObject::invokeMethod(dialog, "close");
+                settle(150);
+                return shown + (open ? QStringLiteral(" asked") : QStringLiteral(" not asked"));
+            };
+            const QString ownDelete = pickFirstFor("starredDeleteSelected", "deleteMessageDialog");
+            const QString ownPin = pickFirstFor("starredPinSelected", "pinMessageDialog");
+            require(ownDelete == QStringLiteral("1 Unstar,Delete,Copy,Forward,Pin asked")
+                        && ownPin == QStringLiteral("1 Unstar,Delete,Copy,Forward,Pin asked"),
+                    QStringLiteral("picking on one chat's Starred page: Delete \"%1\", Pin \"%2\"").arg(ownDelete, ownPin));
+            tapFirstRow();
+            settle(300);
+            QMetaObject::invokeMethod(mainRoot, "navigateBack", Q_RETURN_ARG(QVariant, wentBack));
+            settle(300);
+            const QString chatStarredBack = starredScreen().section(u' ', 0, 1);
+            QMetaObject::invokeMethod(mainRoot, "navigateBack", Q_RETURN_ARG(QVariant, wentBack));
+            settle(300);
+            const QString chatStarredLeft = starredScreen().section(u' ', 0, 1);
+            QMetaObject::invokeMethod(mainRoot, "navigateBack", Q_RETURN_ARG(QVariant, wentBack));
+            settle(200);
+            // Unstar all asks first, and then unstars every loaded message.
+            // From the main menu, with no chat open behind the page.
+            backend.closeChat();
+            settle(100);
+            QMetaObject::invokeMethod(mainRoot, "openStarred", Q_RETURN_ARG(QVariant, opened), Q_ARG(QVariant, QString()));
+            settle(400);
+            // A hold picks a message, as in WhatsApp's app: the header counts
+            // them and offers their actions, a tap adds one instead of opening
+            // it, and Back drops the picks before it leaves the page.
+            QMetaObject::invokeMethod(starredList, "forceLayout");
+            if (auto *row = starredRow(0))
+                QMetaObject::invokeMethod(row, "pressAndHold");
+            settle(100);
+            const QString pickedOne = pickBar();
+            if (auto *row = starredRow(1))
+                QMetaObject::invokeMethod(row, "clicked");
+            settle(100);
+            const QString pickedTwo = pickBar() + QLatin1Char(' ') + starredScreen().section(u' ', 0, 0);
+            QMetaObject::invokeMethod(mainRoot, "navigateBack", Q_RETURN_ARG(QVariant, wentBack));
+            settle(100);
+            const QString pickBack = pickBar() + QLatin1Char(' ') + starredScreen().section(u' ', 0, 0);
+            const int unstarsBeforePick = starredUnstars;
+            if (auto *row = starredRow(1))
+                QMetaObject::invokeMethod(row, "pressAndHold");
+            settle(100);
+            press("starredUnstarSelected");
+            const int pickUnstars = starredUnstars - unstarsBeforePick;
+            if (auto *row = starredRow(0))
+                QMetaObject::invokeMethod(row, "pressAndHold");
+            settle(100);
+            press("starredForwardSelected");
+            auto *forward = mainRoot->findChild<QObject *>(QStringLiteral("forwardMessageDialog"));
+            // Send must work with no chat open: the pairs name their own chat.
+            const QString forwarded = forward && forward->property("visible").toBool()
+                ? QStringLiteral("%1 %2").arg(forward->property("messagePairs").toList().size())
+                      .arg(forward->property("confirmationMatches").toBool())
+                : QStringLiteral("closed");
+            if (forward)
+                QMetaObject::invokeMethod(forward, "close");
+            settle(200);
+            require(pickedOne == QStringLiteral("1 Unstar,Copy,Forward") && pickedTwo == QStringLiteral("2 Unstar,Forward page")
+                        && pickBack == QStringLiteral("Starred  page") && pickUnstars == 1 && forwarded == QStringLiteral("1 1"),
+                    QStringLiteral("picking starred messages: one \"%1\", two \"%2\", Back \"%3\", Unstar sent %4, Forward %5")
+                        .arg(pickedOne, pickedTwo, pickBack).arg(pickUnstars).arg(forwarded));
+            const int unstarBase = starredUnstars;
+            auto *unstarAll = mainRoot->findChild<QObject *>(QStringLiteral("unstarAllDialog"));
+            QMetaObject::invokeMethod(starred, "unstarAllRequested");
+            settle(300);
+            const int unstarsBeforeYes = starredUnstars;
+            const bool asked = unstarAll && unstarAll->property("visible").toBool();
+            // On a phone both actions are plain green words, as in the app.
+            QString dialogLook = QStringLiteral("no dialog");
+            if (unstarAll) {
+                starredTheme->setProperty("androidPalette", true);
+                settle(50);
+                const QColor green = starredTheme->property("primary").value<QColor>();
+                const auto part = [&](const char *button, const char *item) {
+                    auto *control = unstarAll->findChild<QQuickItem *>(QLatin1String(button));
+                    auto *drawn = control ? control->property(item).value<QQuickItem *>() : nullptr;
+                    return drawn ? drawn->property("color").value<QColor>() : QColor();
+                };
+                dialogLook = QStringLiteral("%1 %2 %3").arg(part("dialogCancelButton", "contentItem") == green)
+                    .arg(part("dialogAcceptButton", "contentItem") == green).arg(part("dialogAcceptButton", "background").alpha() == 0);
+                starredTheme->setProperty("androidPalette", starredPalette);
+                settle(50);
+            }
+            if (unstarAll)
+                QMetaObject::invokeMethod(unstarAll, "accept");
+            settle(400);
+            const int unstars = starredUnstars;
+            mainRoot->setProperty("starredOpen", false);
+            settle(100);
+            const QString allStarred = QStringLiteral("[You \u25B8 Karen Gomez, Ana Maria \u25B8 Family, \u05D3\u05E0\u05D4 \u25B8 You]");
+            require(starredFirst == QStringLiteral("page  ") + allStarred
+                        && plainHeading && firstRowShown && starredTapped == QStringLiteral("none 573001234567 [] s1")
+                        && hebrewRow == QStringLiteral("\u05D3\u05E0\u05D4|You|1 picture \u05D3\u05E0\u05D4")
+                        && starredBack == QStringLiteral("page  ") + allStarred
+                        && starredSearch == QStringLiteral("page  [Ana Maria \u25B8 Family]")
+                        && emptySearchButtons == QStringLiteral("001") && searchButtons == QStringLiteral("011") && boxedMatch
+                        && starredSearchBack == QStringLiteral("page  ") + allStarred + QStringLiteral(" search 0")
+                        && starredLeft == QStringLiteral("none  []")
+                        && chatStarredBack == QStringLiteral("page 573001234567")
+                        && chatStarredLeft == QStringLiteral("none 573001234567")
+                        && asked && unstarsBeforeYes == unstarBase && unstars == unstarBase + 3 && dialogLook == QStringLiteral("1 1 1"),
+                    QStringLiteral("the phone's Starred page: opened \"%1\", a tap \"%2\", Back \"%3\", search \"%4\", "
+                                   "Back from the search \"%5\", Back again \"%6\"; one chat's page: Back \"%7\", Back again \"%8\"; "
+                                   "Unstar all asked %9, unstarred %10 before yes and %11 after; headings plain %12; "
+                                   "the Hebrew row \"%13\"; search buttons empty %14, typed %15, match boxed %16")
+                        .arg(starredFirst, starredTapped, starredBack, starredSearch, starredSearchBack, starredLeft, chatStarredBack, chatStarredLeft)
+                        .arg(asked).arg(unstarsBeforeYes).arg(unstars).arg(plainHeading)
+                        .arg(hebrewRow, emptySearchButtons, searchButtons).arg(boxedMatch) + QStringLiteral("; phone dialog ") + dialogLook);
+            mainRoot->setProperty("touchFirst", false);
+        }
+        // Fast typing into the chat search loses nothing, even while the
+        // daemon answers each keystroke with results.
+        {
+            auto *field = mainRoot->findChild<QQuickItem *>(QStringLiteral("chatSearchField"));
+            auto *typingWindow = qobject_cast<QQuickWindow *>(mainRoot);
+            if (!field || !typingWindow) {
+                qInfo() << "FAIL: no chat search field to type into";
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+            field->setProperty("text", QString());
+            field->forceActiveFocus();
+            QCoreApplication::processEvents();
+            const QString typed = QStringLiteral("hola mundo12");
+            for (const QChar letter : typed) {
+                const int key = letter.isDigit() ? Qt::Key_0 + letter.digitValue()
+                    : letter == u' ' ? Qt::Key_Space : Qt::Key_A + (letter.toUpper().unicode() - u'A');
+                QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier, QString(letter));
+                QKeyEvent release(QEvent::KeyRelease, key, Qt::NoModifier, QString(letter));
+                QCoreApplication::sendEvent(typingWindow, &press);
+                QCoreApplication::sendEvent(typingWindow, &release);
+                QElapsedTimer gap;
+                gap.start();
+                while (gap.elapsed() < 15)
+                    QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
+            }
+            QElapsedTimer quiet;
+            quiet.start();
+            while (quiet.elapsed() < 600)
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+            const QString got = field->property("text").toString();
+            require(got == typed && field->hasActiveFocus(),
+                    QStringLiteral("typing \"%1\" fast into the chat search left \"%2\" (focus kept %3)")
+                        .arg(typed, got).arg(field->hasActiveFocus()));
+        }
         return passed ? EXIT_SUCCESS : EXIT_FAILURE;
     }
     if (backendLifecycleTest) {
@@ -8327,8 +12213,8 @@ QtObject {
         if (auto *menu = root->findChild<QObject *>(QStringLiteral("conversationMenu"))) {
             const QStringList webOrder{
                 QStringLiteral("conversationContactInfoItem"), QStringLiteral("conversationSearchItem"),
-                QStringLiteral("conversationSelectItem"), QStringLiteral("conversationMuteItem"),
-                QStringLiteral("conversationUnfollowItem"),
+                QStringLiteral("conversationSelectItem"), QStringLiteral("conversationScheduleItem"),
+                QStringLiteral("conversationMuteItem"), QStringLiteral("conversationUnfollowItem"),
                 QStringLiteral("conversationDisappearingItem"), QStringLiteral("conversationFavoriteItem"),
                 QStringLiteral("conversationAddToListItem"), QStringLiteral("conversationExportItem"),
                 QStringLiteral("conversationCloseItem"), QStringLiteral("conversationBlockItem"),

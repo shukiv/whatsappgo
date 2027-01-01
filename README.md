@@ -157,8 +157,8 @@ Notifications appear only while the application is running, as on Windows.
 ### Android (beta)
 
 `WhatsAppGo-android-arm64.apk` is for 64-bit ARM phones with Android 9 or newer.
-It needs no Google services, so it suits de-Googled systems such as GrapheneOS
-too, though it has not been tried there yet. Install it as any downloaded APK.
+It needs no Google services, and it runs on de-Googled systems such as
+GrapheneOS too. Install it as any downloaded APK.
 
 Every release is signed with the same key, so later versions install over the
 first; an APK signed with any other key cannot, and installing it would mean

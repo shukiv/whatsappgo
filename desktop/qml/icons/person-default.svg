@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="212" height="212" viewBox="0 0 212 212">
+  <!-- WhatsApp Web's default picture: a filled head and shoulders, the
+       shoulders ending short of the circle's edge. -->
+  <circle cx="106" cy="88" r="37.3" fill="currentColor" />
+  <path d="M35 176C48 154 76 140.5 106 140.5S164 154 177 176C158 194.5 133 205.5 106 205.5S53.5 194 35 176Z" fill="currentColor" />
+</svg>

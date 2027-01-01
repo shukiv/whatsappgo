@@ -151,7 +151,7 @@ func TestListChatsExcludesNonChatFeedsSystemOnlyAndArchivedConversations(t *test
 		message model.Message
 		title   string
 	}{
-		{model.Message{ID: "self-system", ChatJID: "573112522689@s.whatsapp.net", Timestamp: 50, Kind: "system", FromMe: true, Status: "sent"}, "+57 311 2522689"},
+		{model.Message{ID: "self-system", ChatJID: "573001234567@s.whatsapp.net", Timestamp: 50, Kind: "system", FromMe: true, Status: "sent"}, "+57 300 1234567"},
 		{model.Message{ID: "status-image", ChatJID: "status@broadcast", Timestamp: 40, Kind: "image", Body: "status update", Status: "received"}, "status"},
 		{model.Message{ID: "channel-post", ChatJID: "120363000000000000@newsletter", Timestamp: 30, Kind: "text", Body: "channel post", Status: "received"}, "Channel"},
 		{model.Message{ID: "visible", ChatJID: "alice@s.whatsapp.net", Timestamp: 20, Kind: "text", Body: "hello", Status: "received"}, "Alice"},
@@ -336,8 +336,8 @@ func TestUpdateChatFavoritesReplacesSynchronizedSet(t *testing.T) {
 func TestLinkChatAliasesCombinesHistoryAndCanonicalizesFutureMessages(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
-	const lid = "201850896818405@lid"
-	const phone = "573112522689@s.whatsapp.net"
+	const lid = "100000000000099@lid"
+	const phone = "573001234567@s.whatsapp.net"
 	for i := int64(1); i <= 34; i++ {
 		if err := s.UpsertMessage(ctx, model.Message{
 			ID: fmt.Sprintf("phone-%02d", i), ChatJID: phone, Timestamp: i,
@@ -611,7 +611,7 @@ func TestIncomingPushNameDoesNotReplaceResolvedContactName(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 	const jid = "alice@s.whatsapp.net"
-	if err := s.UpsertChat(ctx, model.Chat{JID: jid, Title: "Adony Robles Lopez"}); err != nil {
+	if err := s.UpsertChat(ctx, model.Chat{JID: jid, Title: "Jamie Doe Lopez"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.UpsertMessage(ctx, model.Message{ID: "message-1", ChatJID: jid, Timestamp: 10, Kind: "text", Body: "hello", Status: "received"}, "zone yalo", true); err != nil {
@@ -621,7 +621,7 @@ func TestIncomingPushNameDoesNotReplaceResolvedContactName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if chat.Title != "Adony Robles Lopez" {
+	if chat.Title != "Jamie Doe Lopez" {
 		t.Fatalf("push name replaced resolved contact name: %q", chat.Title)
 	}
 }
@@ -1069,7 +1069,7 @@ func TestSharedContactAndPlaceRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	const chat = "c@s.whatsapp.net"
 	contact := model.Message{ID: "c1", ChatJID: chat, Timestamp: 1, Kind: "contact", Status: "received",
-		Body: "Adony Robles", ContactName: "Adony Robles", ContactPhone: "+57 311 2522689", ContactCount: 1}
+		Body: "Jamie Doe", ContactName: "Jamie Doe", ContactPhone: "+57 300 1234567", ContactCount: 1}
 	place := model.Message{ID: "l1", ChatJID: chat, Timestamp: 2, Kind: "location", Status: "received",
 		Body: "Bogotá", Latitude: 4.60971, Longitude: -74.08175}
 	for _, message := range []model.Message{contact, place} {
@@ -1084,7 +1084,7 @@ func TestSharedContactAndPlaceRoundTrip(t *testing.T) {
 	if len(page.Messages) != 2 {
 		t.Fatalf("unexpected page: %#v", page.Messages)
 	}
-	if page.Messages[0].ContactName != "Adony Robles" || page.Messages[0].ContactPhone != "+57 311 2522689" ||
+	if page.Messages[0].ContactName != "Jamie Doe" || page.Messages[0].ContactPhone != "+57 300 1234567" ||
 		page.Messages[0].ContactCount != 1 {
 		t.Fatalf("contact details lost: %#v", page.Messages[0])
 	}
@@ -1092,14 +1092,14 @@ func TestSharedContactAndPlaceRoundTrip(t *testing.T) {
 		t.Fatalf("coordinates lost: %#v", page.Messages[1])
 	}
 	// A repeat delivery without the details must not erase them.
-	if err := s.UpsertMessage(ctx, model.Message{ID: "c1", ChatJID: chat, Timestamp: 1, Kind: "contact", Status: "received", Body: "Adony Robles"}, "C", false); err != nil {
+	if err := s.UpsertMessage(ctx, model.Message{ID: "c1", ChatJID: chat, Timestamp: 1, Kind: "contact", Status: "received", Body: "Jamie Doe"}, "C", false); err != nil {
 		t.Fatal(err)
 	}
 	stored, err := s.GetMessage(ctx, chat, "c1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stored.ContactPhone != "+57 311 2522689" {
+	if stored.ContactPhone != "+57 300 1234567" {
 		t.Fatalf("repeat delivery cleared the contact: %#v", stored)
 	}
 }
@@ -1228,6 +1228,97 @@ func TestDeletedMessageStaysDeletedWhenHistoryRedeliversIt(t *testing.T) {
 	}
 	if len(page.Messages) != 1 || page.Messages[0].Body != "" {
 		t.Fatalf("deleted text is visible in the conversation: %#v", page.Messages)
+	}
+}
+
+func TestDeletedMessagePreviewReadsAsInTheConversation(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	for _, tc := range []struct {
+		chat   string
+		fromMe bool
+		want   string
+	}{
+		{"mine@s.whatsapp.net", true, "You deleted this message"},
+		{"theirs@s.whatsapp.net", false, "This message was deleted"},
+	} {
+		message := model.Message{ID: "m1", ChatJID: tc.chat, Timestamp: 10, Kind: "text",
+			Body: "the original text", Status: "read", FromMe: tc.fromMe}
+		if !tc.fromMe {
+			// A photo synced from history already deleted keeps its kind;
+			// the list still shows the no-entry mark, not the photo's.
+			message.Kind, message.Body, message.Revoked = "image", "", true
+		}
+		if err := s.UpsertMessage(ctx, message, "C", false); err != nil {
+			t.Fatal(err)
+		}
+		if tc.fromMe {
+			if err := s.MarkRevoked(ctx, tc.chat, "m1"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	chats, err := s.ListChats(ctx, 10, 0, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := 0
+	for _, chat := range chats {
+		for _, want := range []struct{ chat, preview string }{
+			{"mine@s.whatsapp.net", "You deleted this message"},
+			{"theirs@s.whatsapp.net", "This message was deleted"},
+		} {
+			if chat.JID == want.chat {
+				found++
+				if chat.LastMessagePreview != want.preview {
+					t.Errorf("%s reads %q, want %q", chat.JID, chat.LastMessagePreview, want.preview)
+				}
+				if chat.LastMessageKind != "revoked" {
+					t.Errorf("%s last message kind %q, want revoked", chat.JID, chat.LastMessageKind)
+				}
+			}
+		}
+	}
+	if found != 2 {
+		t.Fatalf("found %d of the two chats", found)
+	}
+}
+
+// A timer notice as the newest item reads in the chat list as it does when
+// it arrives, not as "Message".
+func TestTimerNoticePreviewInTheChatList(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	notices := map[string]model.Message{}
+	for i, tc := range []struct {
+		fromMe  bool
+		seconds int64
+	}{{true, 86400}, {true, 0}, {false, 604800}, {false, 0}} {
+		chat := fmt.Sprintf("1555000000%d@s.whatsapp.net", i+1)
+		notice := model.Message{ID: fmt.Sprintf("timer-%d", i), ChatJID: chat, Timestamp: 10, Kind: "timer",
+			FromMe: tc.fromMe, TimerSeconds: tc.seconds}
+		if err := s.UpsertMessage(ctx, notice, "C", false); err != nil {
+			t.Fatal(err)
+		}
+		notices[chat] = notice
+	}
+	chats, err := s.ListChats(ctx, 10, 0, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := 0
+	for _, chat := range chats {
+		notice, ok := notices[chat.JID]
+		if !ok {
+			continue
+		}
+		found++
+		if want := preview(notice); chat.LastMessagePreview != want || chat.LastMessageKind != "timer" {
+			t.Errorf("%s reads %q (%s), want %q (timer)", chat.JID, chat.LastMessagePreview, chat.LastMessageKind, want)
+		}
+	}
+	if found != len(notices) {
+		t.Fatalf("found %d of the %d chats", found, len(notices))
 	}
 }
 
@@ -1822,18 +1913,18 @@ func TestReplyPreviewDescribesTheQuotedMessage(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	text, sender, fromMe, ok := st.ReplyPreview(ctx, "chat@s.whatsapp.net", "quoted")
+	text, sender, _, fromMe, ok := st.ReplyPreview(ctx, "chat@s.whatsapp.net", "quoted")
 	if !ok || text != "the original" || sender != "Alice" || fromMe {
 		t.Fatalf("quoted text: %q sender %q fromMe %v ok %v", text, sender, fromMe, ok)
 	}
 
 	// A quoted picture has no words to show, so the kind is the preview.
-	text, _, fromMe, ok = st.ReplyPreview(ctx, "chat@s.whatsapp.net", "mine")
+	text, _, _, fromMe, ok = st.ReplyPreview(ctx, "chat@s.whatsapp.net", "mine")
 	if !ok || text != "Image" || !fromMe {
 		t.Fatalf("quoted image: %q fromMe %v ok %v", text, fromMe, ok)
 	}
 
-	if _, _, _, ok := st.ReplyPreview(ctx, "chat@s.whatsapp.net", "never-synced"); ok {
+	if _, _, _, _, ok := st.ReplyPreview(ctx, "chat@s.whatsapp.net", "never-synced"); ok {
 		t.Fatal("a message that is not in the database reported a preview")
 	}
 }
@@ -2183,5 +2274,184 @@ func TestEachGroupMemberKeepsHowFarTheyGotWithAMessage(t *testing.T) {
 	}
 	if left, err := s.MessageReceipts(ctx, group, msg.ID); err != nil || len(left) != 0 {
 		t.Fatalf("deleting the chat left receipts %+v, %v", left, err)
+	}
+}
+
+// "Delete for me" takes one message and what hangs off it out of this
+// account's copy; the rest of the conversation and the chat stay, and the
+// list's last line falls back to the message before it.
+func TestDeleteMessageForMeRemovesOnlyThatMessage(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	const chat = "c@s.whatsapp.net"
+	for _, m := range []model.Message{
+		{ID: "keep", ChatJID: chat, Timestamp: 10, Kind: "text", Body: "still here", Status: "read"},
+		{ID: "gone", ChatJID: chat, Timestamp: 20, Kind: "text", Body: "deleted for me", Status: "read"},
+	} {
+		if err := s.UpsertMessage(ctx, m, "C", false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.UpsertReaction(ctx, model.Reaction{ChatJID: chat, MessageID: "gone", SenderJID: "x@s.whatsapp.net", Emoji: "👍"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteMessageForMe(ctx, chat, "gone"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.GetMessage(ctx, chat, "gone"); err == nil {
+		t.Fatal("the deleted message is still stored")
+	}
+	if _, err := s.GetMessage(ctx, chat, "keep"); err != nil {
+		t.Fatalf("the other message went too: %v", err)
+	}
+	var reactions int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM reactions WHERE chat_jid=? AND message_id='gone'`, chat).Scan(&reactions); err != nil || reactions != 0 {
+		t.Fatalf("its reaction stayed (%d, %v)", reactions, err)
+	}
+	chats, err := s.ListChats(ctx, 10, 0, "")
+	if err != nil || len(chats) != 1 || chats[0].LastMessagePreview != "still here" {
+		t.Fatalf("the list reads %+v (%v)", chats, err)
+	}
+	if err := s.DeleteMessageForMe(ctx, chat, ""); err == nil {
+		t.Fatal("a delete without a message id was accepted")
+	}
+}
+
+// A reply to a message kept in another chat (a private reply to a group's
+// message, a status) shows the copy of the quote it carried, after a reload
+// too; a quote from this chat still shows the message itself.
+func TestAReplyKeepsItsCopyOfAQuoteFromElsewhere(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	const chat = "15550000001@s.whatsapp.net"
+	for _, message := range []model.Message{
+		{ID: "r1", ChatJID: chat, Timestamp: 10, Kind: "text", Body: "Privately yes", FromMe: true, Status: "sent",
+			ReplyTo: "group-plan", ReplyPreview: "Group plan", ReplySenderJID: "15550000003@s.whatsapp.net"},
+		{ID: "o1", ChatJID: chat, Timestamp: 11, Kind: "text", Body: "Original words", Status: "read"},
+		{ID: "r2", ChatJID: chat, Timestamp: 12, Kind: "text", Body: "Same chat", FromMe: true, Status: "sent",
+			ReplyTo: "o1", ReplyPreview: "an older copy"},
+		// A redelivery that carries no copy keeps the one stored.
+		{ID: "r1", ChatJID: chat, Timestamp: 10, Kind: "text", Body: "Privately yes", FromMe: true, Status: "delivered",
+			ReplyTo: "group-plan"},
+	} {
+		if err := s.UpsertMessage(ctx, message, "C", false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	page, err := s.ListMessages(ctx, chat, 0, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, m := range page.Messages {
+		got[m.ID] = m.ReplyPreview + "|" + m.ReplySenderJID
+	}
+	if got["r1"] != "Group plan|15550000003@s.whatsapp.net" || got["r2"][:len("Original words|")] != "Original words|" {
+		t.Fatalf("the list reads r1 %q, r2 %q", got["r1"], got["r2"])
+	}
+	detail, err := s.MessageDetail(ctx, chat, "r1")
+	if err != nil || detail.ReplyPreview != "Group plan" {
+		t.Fatalf("the detail reads %q (%v)", detail.ReplyPreview, err)
+	}
+}
+
+// A reply's copy of its quote keeps nothing of a message deleted for
+// everyone or of a view-once one, whenever that becomes known.
+func TestAReplysCopyKeepsNothingOfADeletedOrViewOnceQuote(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	const chat, group = "15550000001@s.whatsapp.net", "120363000000000001@g.us"
+	upsert := func(m model.Message) {
+		t.Helper()
+		if err := s.UpsertMessage(ctx, m, "C", false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reply := func(id, quotes, copy string, viewOnce bool) model.Message {
+		return model.Message{ID: id, ChatJID: chat, Timestamp: 20, Kind: "text", Body: "Privately", FromMe: true, Status: "sent",
+			ReplyTo: quotes, ReplyChatJID: group, ReplyPreview: copy, ReplySenderJID: "15550000003@s.whatsapp.net", ReplyViewOnce: viewOnce}
+	}
+	upsert(model.Message{ID: "g1", ChatJID: group, Timestamp: 10, Kind: "text", Body: "Plan A", SenderJID: "15550000003@s.whatsapp.net", Status: "read"})
+	upsert(reply("r1", "g1", "Plan A", false))
+	if err := s.MarkRevoked(ctx, group, "g1"); err != nil {
+		t.Fatal(err)
+	}
+	upsert(reply("r2", "g2", "Secret caption", false))
+	upsert(model.Message{ID: "g2", ChatJID: group, Timestamp: 11, Kind: "view_once", SenderJID: "15550000003@s.whatsapp.net", Status: "read"})
+	upsert(reply("r3", "x3", "Old words", false))
+	upsert(reply("r3", "x3", "", true))
+	// A copy redelivered after the deletion stays deleted.
+	upsert(reply("r1", "g1", "Plan A", false))
+	// A reply stored after its quote was deleted, or turned out view-once.
+	upsert(reply("r4", "g1", "Plan A", false))
+	upsert(reply("r5", "g2", "Secret caption", false))
+	// The same ID deleted in an unrelated chat leaves a copy alone.
+	upsert(reply("r6", "g6", "Kept words", false))
+	if err := s.MarkRevoked(ctx, "15550000009@s.whatsapp.net", "g6"); err != nil {
+		t.Fatal(err)
+	}
+	// A quote from this chat whose message is not stored here.
+	upsert(model.Message{ID: "r7", ChatJID: chat, Timestamp: 21, Kind: "text", Body: "Same chat", Status: "read",
+		ReplyTo: "n7", ReplyPreview: "Unloaded words", ReplySenderJID: chat})
+	if err := s.MarkRevoked(ctx, chat, "n7"); err != nil {
+		t.Fatal(err)
+	}
+	// Redelivered with its copy, the quote of a message never stored stays
+	// deleted too.
+	upsert(model.Message{ID: "r7", ChatJID: chat, Timestamp: 21, Kind: "text", Body: "Same chat", Status: "read",
+		ReplyTo: "n7", ReplyPreview: "Unloaded words", ReplySenderJID: chat})
+	page, err := s.ListMessages(ctx, chat, 0, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, m := range page.Messages {
+		got[m.ID] = m.ReplyPreview
+	}
+	want := map[string]string{"r1": "This message was deleted", "r2": "View once message", "r3": "View once message",
+		"r4": "This message was deleted", "r5": "View once message", "r6": "Kept words", "r7": "This message was deleted"}
+	for id, preview := range want {
+		if got[id] != preview {
+			t.Errorf("%s reads %q, want %q", id, got[id], preview)
+		}
+	}
+	var kept int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM messages WHERE reply_copy IN ('Plan A','Secret caption','Old words','Unloaded words')`).Scan(&kept); err != nil || kept != 0 {
+		t.Fatalf("%d copies kept the words (%v)", kept, err)
+	}
+}
+
+// A quote copy stored under one address of a person follows the merge of
+// their two addresses: a deletion known before or after it still reaches it.
+func TestAQuoteCopyFollowsAnAddressMerge(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	const phone, lid, chat = "15550000001@s.whatsapp.net", "10001@lid", "120363000000000001@g.us"
+	upsert := func(m model.Message) {
+		t.Helper()
+		if err := s.UpsertMessage(ctx, m, "C", false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Replies in a group quoting the person's one-to-one chat, stored under
+	// the phone number, which the merge folds into the LID.
+	for _, id := range []string{"r1", "r2"} {
+		upsert(model.Message{ID: id, ChatJID: chat, Timestamp: 20, Kind: "text", Body: "Quoted", Status: "read",
+			ReplyTo: "q" + id[1:], ReplyChatJID: phone, ReplyPreview: "Words " + id, ReplySenderJID: phone})
+	}
+	// q1 is deleted under the LID before the merge; q2 after it.
+	upsert(model.Message{ID: "q1", ChatJID: lid, Timestamp: 10, Kind: "text", Body: "Words r1", Status: "read"})
+	if err := s.MarkRevoked(ctx, lid, "q1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.LinkChatAliases(ctx, lid, phone); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkRevoked(ctx, phone, "q2"); err != nil {
+		t.Fatal(err)
+	}
+	var kept int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM messages WHERE reply_copy LIKE 'Words %'`).Scan(&kept); err != nil || kept != 0 {
+		t.Fatalf("%d copies kept the words after the merge (%v)", kept, err)
 	}
 }

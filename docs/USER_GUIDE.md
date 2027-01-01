@@ -7,14 +7,19 @@ existing v0.1.8 draft artifacts; rebuilding alone does not update a running app.
 ## Polls, invitations and community tools
 
 Choose **Poll** in the attachment menu to review a question and 2–12 distinct
-answers before sending. Received poll cards have **View poll**: select answers
-and explicitly **Save vote**, or deselect your answers to remove your vote.
+answers before sending. A poll is drawn in its message, as in WhatsApp's app:
+the question, whether one or several answers may be chosen, and each answer
+with its vote count and a bar measured against the answer with the most votes.
+A tap on an answer votes at once; a tap on a chosen answer takes that vote back.
+A poll that allows one answer moves your vote to the one you tap. The counts
+update when a vote arrives. **View votes** opens the poll in a dialog, where
+you can also refresh it or save several changes at once.
 Results reflect the votes this device has received, not a server-wide tally.
-The open poll refreshes periodically. Votes waiting for a decryption key are
-labelled, and old polls without saved details may need another history sync.
+Votes waiting for a decryption key are labelled in that dialog, and old polls
+without saved details may need another history sync.
 Unsupported poll variants report an error rather than accepting an invalid vote.
-If saving a vote fails, the selected choices remain available with an error so
-you can retry. Check the result before retrying an uncertain connection failure.
+If a vote fails, the poll shows the error under its answers; check the result
+before retrying an uncertain connection failure.
 
 Received **Event** cards open the name, dates, location and description, including
 a cancellation flag when present. RSVP, event creation and edits are unavailable.
@@ -171,6 +176,11 @@ unread total is shown on chat and navigation badges. Search above the list
 filters conversations; the search icon in the navigation rail opens and focuses
 chat search. The **Archived** row follows the filter strip.
 
+On a phone, search takes the whole screen: the title, the filters and the tab
+bar make way for the results, and a back arrow in the field ends the search.
+Opening a result closes the keyboard and briefly marks the message with a green
+band. Going back from that chat returns to the same search and results.
+
 Group previews show the latest sender's name (or **You**). Unsent text appears
 as **Draft:** in normal and archived chat lists, scoped to its account; search
 results still show the matching conversation preview. Drafts are kept for the
@@ -231,6 +241,11 @@ Disappearing-message timers do **not** automatically delete messages already
 stored by this app, hide them from local history/search, or expire stored
 attachments. The **Disappearing messages** setting changes the WhatsApp chat
 timer, not WhatsAppGo's local retention policy. This is intentional, not a bug.
+Messages WhatsAppGo sends in a chat with a timer carry it, as WhatsApp's apps
+do, so the other side's app removes them after that long. The timer shown is
+the latest one set from any device, whoever set it.
+Each change of the timer seen from then on leaves a note in the chat, saying
+who turned it on or off and for how long; tap the note to change the timer.
 Explicit deletion actions and message revocations remain separate; this policy
 does not change them or the 24-hour visibility of Status stories. See
 [Security and privacy](SECURITY.md) before relying on disappearing messages to
@@ -260,8 +275,14 @@ controls in this drawer are not yet implemented.
 
 **Starred messages** in Contact info shows stars from that conversation only.
 The main menu's **Starred messages** shows stars across the current account.
+On a phone, starred messages open as a page of their own, as in WhatsApp's app:
+each row says who wrote to whom ("You ▸ Ana") above the message. Tapping one
+opens its chat at that message, and Back returns to the page. The ⋮ menu has
+**Unstar all**, which asks first.
 
-Mute and archive changes are synchronized with WhatsApp. Calling, blocking,
+Muting a chat, from its menu or from Contact info, asks for how long: 8 hours,
+1 week or Always. Unmuting takes one tap. Mute and archive changes are
+synchronized with WhatsApp. Calling, blocking,
 reporting, and editing Favorites are not exposed
 reliably by the linked-device API, so the drawer identifies or omits those
 actions instead of displaying controls that would fail silently.
@@ -284,10 +305,27 @@ actions instead of displaying controls that would fail silently.
   see [file-picker setup](TROUBLESHOOTING.md#file-selection-does-not-use-the-system-picker).
 - The microphone records a voice note; stop it to send. Switching conversations
   or accounts cancels the recording without sending it.
+- On a phone the round green button beside the message box works as in
+  WhatsApp's app. Hold it to record and lift your finger to send. Slide left
+  to throw the recording away, or slide up onto the lock to keep recording
+  with your finger off. A tap also starts a recording that keeps going. A
+  recording that keeps going shows its time and waveform, a bin to throw it
+  away, Pause and Continue (Android 10 and later), and Send.
 - Right-click a message to copy, reply, react, edit eligible sent text, or
   delete an eligible sent message for everyone.
+- On a phone, hold a message to select it, as in WhatsApp's app. The top bar
+  shows the count with Reply, Star, Delete and Forward, and its menu has Info,
+  Copy, Copy image, Pin and Edit history where they apply; a message sent less
+  than 15 minutes ago has Edit in the bar, and Star moves into the menu. Reactions float above the message. Tap more messages to add
+  them; with several, the bar keeps Star, Delete and Forward. Tap a selected
+  message to let go of it; Back or the arrow ends the selection. Pull a
+  message to the right to reply to it.
 - Select text inside a bubble and copy it normally. HTTP and HTTPS links open
   in the system browser.
+- WhatsApp's formatting is shown as in its apps: `*bold*`, `_italic_`,
+  `~strikethrough~` and `` `code` `` lose their markers and take the style, a
+  block between ```` ``` ```` marks is monospace, and lines starting with `* ` or
+  `- ` are a bulleted list. Copying a message copies the markers too.
 
 When **Save** fails in the message editor, the correction remains in the open
 dialog with an error. Retry after addressing the error; saving disables further
@@ -803,11 +841,13 @@ discards the selection. Failed saves keep the preview for retry. **Remove profil
 photo** requires a separate confirmation. Switching accounts discards an unsaved
 selection; closing the dialog after Save does not undo an already-submitted change.
 
-**Privacy → Default message timer** offers Off, 24 hours, 7 days and 90 days.
-Select a duration, then Apply and confirm. The current account default cannot
-be read by this linked-device library, so the picker starts without an assumed
-value. This changes new-chat defaults only. **WhatsAppGo retains its local
-history even when disappearing messages are enabled.**
+**Privacy → Default message timer** offers 24 hours, 7 days, 90 days and Off.
+Tap a duration and confirm. The current account default cannot be read by this
+linked-device library, so only a choice applied here is marked. On a phone the
+chat's **Disappearing messages** page also has **Try a default message timer**,
+which opens the same page; Back returns to the chat's timer. This changes
+new-chat defaults only. **WhatsAppGo retains its local history even when
+disappearing messages are enabled.**
 
 **Chats → Photo upload quality** applies to attached and pasted JPEG/PNG photos:
 Standard uses JPEG quality 80 with a 1600-pixel maximum edge; HD uses quality 90
@@ -818,9 +858,10 @@ Documents, animations and videos are unchanged. These are WhatsAppGo's local
 resize presets, not a claim to reproduce WhatsApp's HD encoding or badge.
 
 **Chats → Spell check** enables offline Aspell checking in the main chat
-composer. Choose an installed dictionary, then right-click an underlined word
-for suggestions or Ignore word. Shift+F10 opens the same edit menu. Corrections
-support normal Undo. No draft text goes to a spelling service; URLs, addresses
+composer. It is not offered on Android, which has no Aspell. Choose an
+installed dictionary, then right-click an underlined word for suggestions or
+Ignore word. Shift+F10 opens the same edit menu. Corrections support normal
+Undo. No draft text goes to a spelling service; URLs, addresses
 and inline backtick code are skipped. Captions and message-edit dialogs are not
 spell-checked yet. The feature is off by default and requires Aspell plus a
 dictionary; no packages are installed automatically. Drafts over 20,000

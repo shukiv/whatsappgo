@@ -48,7 +48,8 @@ ThemedToolButton {
     iconSize: 20
     Accessible.name: qsTr("Switch account. Current account: %1").arg(displayName(currentProfile))
     Accessible.description: totalUnread > 0
-        ? qsTr("%1 unread messages across all accounts").arg(totalUnread)
+        ? (totalUnread === 1 ? qsTr("1 unread message across all accounts")
+           : qsTr("%1 unread messages across all accounts").arg(totalUnread))
         : qsTr("No unread messages")
     onClicked: accountMenu.toggleUnder(root)
 

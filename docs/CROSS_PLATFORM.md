@@ -199,7 +199,8 @@ phones with Android 9 or newer, signed with the project's release key (see
   on the account's socket, so nothing else in the window changes. Its log
   names chats and contacts, so like the desktop's it is thrown away unless
   asked for: `adb shell setprop debug.whatsappgo.logs 1` before the app starts
-  sends it to logcat under the tag `whatsappd`.
+  sends it to logcat under the tag `whatsappd`, with the WhatsApp library's
+  own log at INFO (its stdout goes nowhere on Android otherwise).
 - **What stays on the phone.** An account's files hold its linked-device keys,
   and a copy restored on another phone is the same device twice, which
   WhatsApp unlinks. `packaging/android/package/AndroidManifest.xml` turns off
@@ -209,9 +210,13 @@ phones with Android 9 or newer, signed with the project's release key (see
   window cannot post them: Qt stops its event loop while the app is in the
   background. So `android.go` sets the daemon's notifier to one that calls a
   function the app registers (`WhatsAppGoSetNotificationHandler`), which
-  posts through `Notifications.java` straight from the daemon's thread. It
-  posts nothing while the app is on screen, keeps one notification per chat,
-  opens the chat when tapped, and clears them all when the app is opened.
+  posts through `Notifications.java` straight from the daemon's thread. The
+  notification crosses as one JSON object (`cmd/whatsappd/android_payload.go`)
+  that also names the posting daemon's socket. It posts nothing while the app
+  is on screen, keeps one conversation notification per chat with its latest
+  unread messages, opens the chat when tapped, and clears them all when the
+  app is opened. Reply, Mark as read and Mute go from `NotificationActions.java`
+  to that daemon's socket directly, since Qt is not running then.
   `ConnectionService.java` is a foreground service that does nothing but keep
   the process, and the connection in it, from being frozen; it shows a
   "Connection" notification that its channel can hide. The first launch asks
@@ -248,16 +253,42 @@ phones with Android 9 or newer, signed with the project's release key (see
   background and has the daemon post a test notification
   (`debug.whatsappgo.notify_test`), checks that it shows, and that opening the
   app clears it while the connection service keeps running. It keeps the log
-  and the screenshots.
+  and the screenshots. For a release, a separate `sign` job signs the APK with
+  the release key, checks its certificate against the published one and
+  uploads it to the release.
+
+What a linked device cannot do, on a phone or a computer:
+
+- Settings > Account: changing the number, deleting the account, asking for
+  the account's information, two-step verification, passkeys and the email
+  address belong to the phone WhatsApp was registered on.
+- Linked devices: WhatsAppGo is one itself, and cannot link or list others.
+- Subscriptions, Parental controls, Accounts Center and live location, which
+  WhatsApp Web does not offer either.
+- The default message timer chosen on another device: WhatsAppGo can set the
+  account's default, but nothing tells it the current one.
 
 Not done yet:
 
+- Broadcast lists, events and "Invite a friend".
+- Calls. WhatsAppGo places and answers no calls on any system. The Calls
+  tab lists the call records WhatsApp synchronises, and an incoming call can
+  raise an alert; answer it on the phone that has WhatsApp.
+- A notification that stays. WhatsApp's own app wakes on a push from Google
+  or WhatsApp's servers; WhatsAppGo has no such push, so it holds its
+  connection open in a foreground service, and Android shows a notification
+  for every foreground service. Its "Connection" channel can be hidden in
+  Android's settings for the app.
 - Staying connected after the app is swiped away from the recent apps. Qt
   6.9's activity ends the process when it is destroyed (`System.exit` in
   `QtActivityBase.onDestroy`), daemon and service with it, so notifications
   stop until the app is opened again.
-- Release signing in CI. The key exists, but CI signs only with a key made for
-  the run, so no APK for phones is published.
+- Voice messages on Android 9. Qt's FFmpeg for Android has no Opus encoder,
+  so from Android 10 on, Android's own recorder (`VoiceRecording.java`)
+  writes the Ogg Opus WhatsApp's apps require. Android 9's recorder cannot,
+  and the daemon refuses a voice message that is not Ogg Opus, because
+  WhatsApp's apps drop it without a word.
 - libwebp for Android, so animated stickers show a still frame.
-- Trimming the permissions Qt Multimedia adds: camera, microphone, Bluetooth
-  and storage.
+- Trimming the permissions Qt Multimedia adds that the app does not use:
+  camera, Bluetooth and storage. The microphone is asked for before the first
+  voice message.

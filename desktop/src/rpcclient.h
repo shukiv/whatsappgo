@@ -36,6 +36,9 @@ class RpcClient final : public QObject
     Q_PROPERTY(QAbstractItemModel *archivedChatListModel READ archivedChatListModel CONSTANT)
     Q_PROPERTY(int archivedCount READ archivedCount NOTIFY archivedChatsChanged)
     Q_PROPERTY(QAbstractItemModel *messages READ messages CONSTANT)
+    // Nothing older is left to load for the open chat here. The phone may
+    // still send older messages; they move the start up when they come.
+    Q_PROPERTY(bool historyStartReached READ historyStartReached NOTIFY historyStartReachedChanged)
     Q_PROPERTY(QVariantMap selectedChat READ selectedChat NOTIFY selectedChatChanged)
     Q_PROPERTY(bool conversationActive READ conversationActive WRITE setConversationActive NOTIFY conversationActiveChanged)
     Q_PROPERTY(QVariantMap selectedPresence READ selectedPresence NOTIFY selectedPresenceChanged)
@@ -351,7 +354,13 @@ public:
     // after a reconnection, when anything that arrived meanwhile is missing.
     Q_INVOKABLE void refreshOpenMessages();
     Q_INVOKABLE bool canLoadOlderMessages() const;
-    Q_INVOKABLE void sendMessage(const QString &text, const QString &replyTo = {}, const QString &mentionText = {}, const QVariantList &mentions = {});
+    // For tests: how long to wait for the phone's older messages.
+    Q_INVOKABLE void setRemoteHistoryWait(int milliseconds) { m_remoteHistoryWaitMs = qMax(0, milliseconds); }
+    bool historyStartReached() const { return m_historyStartReached; }
+    // replyChatJid names the chat the quoted message is in when it is not
+    // this one: a private reply to a group's message.
+    Q_INVOKABLE void sendMessage(const QString &text, const QString &replyTo = {}, const QString &mentionText = {}, const QVariantList &mentions = {},
+                                 const QString &replyChatJid = {});
     Q_INVOKABLE void sendStatusReply(const QString &recipientJid, const QString &statusMessageId, const QString &text);
     Q_INVOKABLE void requestLinkPreview(const QString &text);
     Q_INVOKABLE void clearComposerLinkPreview();
@@ -361,6 +370,8 @@ public:
     bool conversationActive() const { return m_conversationActive; }
     void setConversationActive(bool active);
     Q_INVOKABLE void deleteMessage(const QString &messageId, const QString &senderJid = {});
+    // WhatsApp's "Delete for me": this account only, on every linked device.
+    Q_INVOKABLE void deleteMessageForMe(const QString &messageId);
     Q_INVOKABLE void reactMessage(const QString &messageId, const QString &senderJid, const QString &reaction);
     Q_INVOKABLE void pinMessage(const QString &messageId, const QString &senderJid, int durationSeconds);
     Q_INVOKABLE void starMessage(const QString &messageId, const QString &senderJid, bool fromMe, bool starred);
@@ -385,6 +396,11 @@ public:
     // chat header does; the sidebar keeps its own results elsewhere.
     Q_INVOKABLE void searchMessages(const QString &query);
     Q_INVOKABLE void loadStarredMessages(const QString &chatJid = {});
+    // Unstars every message on the loaded starred list (up to 100; the list
+    // reloads after and shows any left).
+    Q_INVOKABLE void unstarLoadedStarred();
+    // Only those of the given IDs that are in the loaded Starred list.
+    Q_INVOKABLE void unstarStarredMessages(const QStringList &ids);
     Q_INVOKABLE void openFile(const QString &path);
     Q_INVOKABLE bool openExternally(const QString &url);
     Q_INVOKABLE void downloadMedia(const QString &messageId);
@@ -405,6 +421,22 @@ public:
     // is sent is the one the preview was showing. Returns the original URL when
     // there is nothing to turn.
     Q_INVOKABLE QString rotatedImage(const QString &localUrl, int degrees);
+    // A file chosen in a picker, as an address this client and the daemon
+    // can read: Android's content:// addresses are copied into the cache.
+    // Empty when the file could not be read.
+    Q_INVOKABLE bool previewablePhoto(const QString &localUrl) const;
+    Q_INVOKABLE QString pickedFile(const QString &url);
+    // Android's own recorder, which writes the Ogg Opus WhatsApp's apps
+    // require; Qt's writes Ogg FLAC there. False where it is not available.
+    Q_INVOKABLE bool nativeVoiceAvailable() const;
+    Q_INVOKABLE bool debugLogging() const;
+    Q_INVOKABLE QVariantList anchorRanges(QObject *textEdit, const QStringList &prefixes) const;
+    Q_INVOKABLE bool startNativeVoice(const QString &path);
+    Q_INVOKABLE bool stopNativeVoice();
+    Q_INVOKABLE bool pauseNativeVoice();
+    Q_INVOKABLE bool resumeNativeVoice();
+    Q_INVOKABLE qreal nativeVoiceLevel();
+    Q_INVOKABLE void hapticTick();
     Q_INVOKABLE void sendClipboardImage(const QString &localUrl, const QString &caption = {}, const QString &replyTo = {}, const QString &photoQuality = QStringLiteral("original"));
     Q_INVOKABLE void discardClipboardImage(const QString &localUrl);
     Q_INVOKABLE void copyImage(const QString &messageId, const QString &path = {});
@@ -424,6 +456,7 @@ public:
 
 signals:
     void conversationActiveChanged();
+    void historyStartReachedChanged();
     void messageEditFinished(const QString &token, const QString &profile, const QString &chat,
                              const QString &messageId, bool success, const QString &error);
     void daemonConnectedChanged();
@@ -447,6 +480,9 @@ signals:
     void messageReceiptReported(const QString &chatJid, const QStringList &messageIds);
     void groupPhotoPrepared(const QString &token, const QString &preview, const QString &error);
     void interactiveFeatureFinished(const QString &token, const QVariantMap &result, const QString &error);
+    // A vote reached a poll, from anyone; a poll drawn in a bubble reads its
+    // totals again.
+    void pollUpdated(const QString &chatJid, const QString &messageId);
     void groupPhotoSaved(const QString &token, const QString &error);
     void groupJoinRequestReviewed(const QString &token, const QString &error);
     void groupCreationBusyChanged();
@@ -745,11 +781,21 @@ private:
     QString m_initialChat;
     bool m_loadingOlder = false;
     bool m_hasMore = false;
+    bool m_historyStartReached = true;
+    // Called after each change to the three flags canLoadOlderMessages reads.
+    void noteHistoryEdge();
+    void unstarStarredItem(const QVariantMap &item);
     qint64 m_nextBefore = 0;
     // Paired with m_nextBefore: messages sharing a timestamp are only ordered
     // by id, so the cursor needs both halves to page past them.
     QString m_nextBeforeId;
     QSet<QString> m_requestedHistoryBoundaries;
+    // The phone answers an on-demand history request only when it has older
+    // messages, so the wait for one ends after this long.
+    int m_remoteHistoryWaitMs = 20000;
+    quint64 m_remoteHistoryRequest = 0;
+    // The chat whose wait ended unanswered, so a late answer still loads.
+    QString m_lateHistoryChat;
     bool m_waitingRemoteHistory = false;
     QString m_pendingCopyImageId;
     QString m_pendingCopyImageChat;

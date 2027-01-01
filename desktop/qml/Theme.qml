@@ -42,39 +42,49 @@ QtObject {
     readonly property string mode: requestedMode || preferredMode
     readonly property bool dark: mode === "dark" || (mode === "system" && Application.styleHints.colorScheme === Qt.Dark)
 
+    // WhatsApp's Android app is darker than Web in the dark theme, and its
+    // green brighter; these are its values, measured off a phone. Not
+    // read-only so a test can be a phone.
+    property bool androidPalette: Qt.platform.os === "android"
+    readonly property bool androidDark: dark && androidPalette
+
     readonly property color brand: "#25D366"
     // The light tokens follow the current WhatsApp Web surfaces rather than
     // the older blue-grey/teal palette. Dark mode retains the familiar
     // high-contrast linked-device palette until it is measured independently.
-    readonly property color primary: dark ? "#00A884" : "#1DAA61"
+    readonly property color primary: dark ? "#21C063" : "#1DAA61"
     readonly property color primaryText: "#FFFFFF"
-    readonly property color primaryContainer: dark ? "#005C4B" : "#D9FDD3"
+    readonly property color primaryContainer: androidDark ? "#005C4B" : dark ? "#103529" : "#D9FDD3"
     // QML reserves onXxx names for signal handlers.
     readonly property color primaryContainerText: dark ? "#E9EDEF" : "#0A0A0A"
-    readonly property color navigation: dark ? "#111B21" : "#F7F5F3"
-    readonly property color navigationSelected: dark ? "#2A3942" : "#E4E2DF"
-    readonly property color navigationHover: dark ? "#26343C" : "#ECEAE7"
-    readonly property color navigationPressed: dark ? "#31414A" : "#DCDAD7"
-    readonly property color surface: dark ? "#111B21" : "#FFFFFF"
-    readonly property color surfaceRaised: dark ? "#202C33" : "#FFFFFF"
-    readonly property color surfaceMuted: dark ? "#2A3942" : "#F6F5F4"
-    readonly property color chatBackground: dark ? "#0B141A" : "#F5F1EB"
-    readonly property color emptyBackground: dark ? "#0B141A" : "#F7F5F3"
-    readonly property color composer: dark ? "#202C33" : "#FFFFFF"
-    readonly property color input: dark ? "#2A3942" : "#FFFFFF"
-    readonly property color text: dark ? "#E9EDEF" : "#0A0A0A"
-    readonly property color textMuted: dark ? "#8696A0" : "#54545A"
+    readonly property color navigation: androidDark ? "#0A1014" : dark ? "#1D1F1F" : "#F7F5F3"
+    readonly property color navigationSelected: androidDark ? "#2A3942" : dark ? "#343636" : "#E4E2DF"
+    readonly property color navigationHover: androidDark ? "#26343C" : dark ? "#2E2F2F" : "#ECEAE7"
+    readonly property color navigationPressed: androidDark ? "#31414A" : dark ? "#343636" : "#DCDAD7"
+    readonly property color surface: androidDark ? "#0A1014" : dark ? "#161717" : "#FFFFFF"
+    readonly property color surfaceRaised: androidDark ? "#20272B" : dark ? "#1D1F1F" : "#FFFFFF"
+    readonly property color surfaceMuted: androidDark ? "#2A3942" : dark ? "#2E2F2F" : "#F6F5F4"
+    readonly property color chatBackground: androidDark ? "#0A1014" : dark ? "#161717" : "#F5F1EB"
+    readonly property color emptyBackground: androidDark ? "#0A1014" : dark ? "#161717" : "#F7F5F3"
+    readonly property color composer: androidDark ? "#20272B" : dark ? "#242626" : "#FFFFFF"
+    readonly property color input: androidDark ? "#2A3942" : dark ? "#2E2F2F" : "#FFFFFF"
+    readonly property color text: androidDark ? "#E9EDEF" : dark ? "#FAFAFA" : "#0A0A0A"
+    readonly property color textMuted: androidDark ? "#8D9599" : dark ? "#ABACAC" : "#54545A"
     // The small marks along a chat row - pinned, muted, and the rest. WhatsApp
     // Web draws these a shade lighter than its secondary text.
-    readonly property color iconMuted: dark ? "#8696A0" : "#666666"
+    readonly property color iconMuted: androidDark ? "#8696A0" : dark ? "#A5A5A5" : "#666666"
     // The date pill between one day of a conversation and the next. WhatsApp
     // Web floats it over the wallpaper: white in the light theme, and the same
     // panel colour it uses for received bubbles in the dark one.
-    readonly property color daySeparator: dark ? "#202C33" : "#FFFFFF"
-    readonly property color unreadSeparator: dark ? "#202C33" : "#FFFFFF"
+    readonly property color daySeparator: androidDark ? "#12181C" : dark ? "#1D1F1F" : "#FFFFFF"
+    // The encryption notice at the top of a chat, sampled off the app.
+    readonly property color encryptionNotice: androidDark ? "#12181C" : androidLight ? "#FFF0D4" : daySeparator
+    readonly property color encryptionNoticeText: androidDark ? "#FFD279" : androidLight ? "#5B6368" : dark ? "#A5A5A5" : textMuted
+    readonly property color unreadSeparator: androidDark ? "#12181C" : dark ? "#1D1F1F" : "#FFFFFF"
+    readonly property color unreadSeparatorText: androidDark ? "#F7F8FA" : text
     readonly property color unreadSeparatorBand: dark ? "#33202C33" : "#08000000"
-    readonly property color border: dark ? "#2A3942" : "#DDDAD6"
-    readonly property color icon: dark ? "#AEBAC1" : "#54545A"
+    readonly property color border: androidDark ? "#2A3942" : dark ? "#343636" : "#DDDAD6"
+    readonly property color icon: androidDark ? "#AEBAC1" : dark ? "#A5A5A5" : "#54545A"
     readonly property color avatar: dark ? "#374248" : "#E7E5E2"
     readonly property color avatarText: dark ? "#DDE5EA" : "#54545A"
     // WhatsApp Web's default-avatar colours (light theme), picked by the last
@@ -113,13 +123,32 @@ QtObject {
         const colors = dark ? senderColorsDark : senderColorsLight
         return colors[hash % colors.length]
     }
-    readonly property color incomingBubble: dark ? "#202C33" : "#FFFFFF"
-    readonly property color outgoingBubble: dark ? "#005C4B" : "#D9FDD3"
+    readonly property color incomingBubble: androidDark ? "#20272B" : dark ? "#242626" : "#FFFFFF"
+    readonly property color outgoingBubble: dark ? "#144D37" : "#D9FDD3"
     readonly property color bubbleBorder: dark ? "#00000000" : "#14000000"
-    readonly property color replyBackground: dark ? "#111B21" : "#F0EFED"
+    readonly property color replyBackground: androidDark ? "#111B21" : dark ? "#1D1E1E" : "#F0EFED"
+    // The quoted message inside a bubble. WhatsApp's Android app, dark, gives
+    // each kind of bubble its own, measured off a phone; Web uses one.
+    // Quotes in the light theme, measured off WhatsApp Web and WhatsApp's
+    // Android app: "You" in Web's orange-red, the other person of a one-to-one
+    // chat in Web's blue; the app's own dark green and indigo.
+    readonly property bool androidLight: androidPalette && !dark
+    readonly property color replyBackgroundIncoming: androidDark ? "#1D2429" : dark ? "#1D1E1E" : "#F6F5F4"
+    readonly property color replyBackgroundOutgoing: androidDark ? "#134333" : androidLight ? "#D6F3CF" : dark ? "#103E2C" : replyBackground
+    readonly property color replyTextIncoming: androidLight ? "#5B6368" : androidDark ? textMuted : dark ? "#A5A5A5" : "#626262"
+    readonly property color replyTextOutgoing: androidDark ? "#A1B4AD" : androidLight ? "#4D5C56" : dark ? "#9FB2AB" : textMuted
+    readonly property color replyOwnName: androidDark ? "#A6E5C0" : androidLight ? "#144634" : dark ? "#FC9775" : "#C4532D"
+    readonly property color replyOwnBar: androidPalette ? primary : dark ? "#FC9775" : "#C4532D"
+    // The other person quoted in a one-to-one chat: purple on Android, dark.
+    readonly property color replyOtherName: androidDark ? "#DBD3FF" : androidLight ? "#28285A" : dark ? "#53BDEB" : "#027EB5"
+    readonly property color replyOtherBar: androidDark ? "#A791FF" : androidLight ? "#5E47DE" : dark ? "#53BDEB" : "#027EB5"
     // WhatsApp Web's `--icon-ack`, measured from the live client. It carries the
     // same value in both themes, which is why this one is not a light/dark pair.
-    readonly property color readReceipt: "#007BFC"
+    readonly property color readReceipt: dark && !androidPalette ? "#53BDEB" : "#007BFC"
+    // A bubble's time, "Edited" and unread ticks; Web's dark theme tints them
+    // to the bubble.
+    readonly property color bubbleTimeIncoming: dark && !androidPalette ? "#A7A8A8" : textMuted
+    readonly property color bubbleTimeOutgoing: dark && !androidPalette ? "#A1B8AF" : textMuted
     // The handle on a voice note: green until the recording has been listened
     // to, then blue. Both are read off the web client rather than chosen - its
     // green is brighter than the interface green, and its blue is lighter than
@@ -129,14 +158,44 @@ QtObject {
     readonly property color voicePlayed: "#4FC3F7"
     // A link inside a bubble is drawn a shade deeper than the accent green so it
     // stays legible on the outgoing bubble's pale fill.
-    readonly property color link: dark ? "#53BDEB" : "#1B8755"
+    readonly property color link: androidDark ? "#53BDEB" : dark ? "#21C063" : "#1B8755"
+    // A phone draws what a message names the way WhatsApp's app does: a link
+    // green and underlined, a number, an address or a date in the text's own
+    // colour with a dotted line under it. A desktop keeps Web's links. Not
+    // read-only so a test can be a phone.
+    property bool touchLinks: Qt.platform.os === "android" || Qt.platform.os === "ios"
+    readonly property color touchLink: dark ? "#21C063" : "#1B8755"
+    // WhatsApp's app tints a selected message's whole row green.
+    // The words a search matched in a message: green on the Web, bold in the
+    // text's own colour in WhatsApp's Android app.
+    readonly property color searchMatch: androidPalette ? text : primary
+    // Starred search in the app's dark theme boxes the match instead: dark
+    // letters on a light box, sampled off the phone.
+    readonly property color searchMatchBox: "#F7F8FA"
+    readonly property color searchMatchBoxText: "#0A1014"
+    // A chat's own search marks every match in the bubbles, sampled off the
+    // app: a light box in the dark theme, yellow in the light one.
+    readonly property color bubbleSearchMark: dark ? "#EAEDEE" : "#FFFF00"
+    readonly property color bubbleSearchMarkText: dark ? "#0A1014" : "#12181C"
+    // The phone's chat search is one rounded bar on the header.
+    // A poll in a sent bubble, sampled off the app: the muted line and empty
+    // rings; the bars' track and the divider are the bubble a shade lighter
+    // in the dark theme and darker in the light one, whichever bubble.
+    readonly property color pollMutedOutgoing: androidDark ? "#A1B8AF" : androidLight ? "#4E5F57" : textMuted
+    readonly property color pollTrack: dark ? "#1AFFFFFF" : "#17000000"
+    // Full-screen pages in the app (Disappearing messages), sampled: the
+    // rules between parts and an unchosen radio ring.
+    readonly property color pageRule: androidDark ? "#23282C" : androidLight ? "#E7E8E8" : border
+    readonly property color radioRing: androidDark ? "#3E474D" : androidLight ? "#8D9599" : textMuted
+    readonly property color conversationSearchPill: androidDark ? "#12181C" : androidLight ? "#F7F5F3" : surfaceMuted
+    readonly property color touchSelection: dark ? "#3321C063" : "#3325D366"
     // Chat-filter pills. The live client draws one hairline for every state and
     // marks the selected filter with the fill and a darker green label.
-    readonly property color filterChipBorder: dark ? "#3B4A54" : "#33000000"
-    readonly property color filterChipSelectedText: dark ? "#E9EDEF" : "#15603E"
-    readonly property color selectedRow: dark ? "#2A3942" : "#F6F5F4"
-    readonly property color hoverRow: dark ? "#26343C" : "#F7F5F3"
-    readonly property color pressedRow: dark ? "#31414A" : "#EEECE9"
+    readonly property color filterChipBorder: androidDark ? "#3B4A54" : dark ? "#2E2F2F" : "#33000000"
+    readonly property color filterChipSelectedText: androidDark ? "#E9EDEF" : dark ? "#D9FDD3" : "#15603E"
+    readonly property color selectedRow: androidDark ? "#2A3942" : dark ? "#2E2F2F" : "#F6F5F4"
+    readonly property color hoverRow: androidDark ? "#26343C" : dark ? "#2E2F2F" : "#F7F5F3"
+    readonly property color pressedRow: androidDark ? "#31414A" : dark ? "#343636" : "#EEECE9"
     readonly property color scrollbarHandle: dark ? "#667781" : "#8D8B88"
     readonly property color scrollbarHandleHover: dark ? "#AEBAC1" : "#666461"
     // WhatsApp Web keeps the light-theme doodles faint so the canvas reads as
@@ -186,6 +245,14 @@ QtObject {
             return decodeURIComponent(value)
         const path = decodeURIComponent(value.substring("file://".length))
         return /^\/[A-Za-z]:/.test(path) ? path.substring(1) : path
+    }
+
+    // A tooltip decides for itself whether its text is markup, so a name
+    // someone gave themselves, such as "<img src=...>", would be drawn as
+    // markup and could fetch a remote picture. A word joiner after each "<"
+    // and "&" keeps any style from reading it as markup and shows nothing.
+    function toolTipText(value) {
+        return String(value || "").replace(/[<&]/g, character => character + "\u2060")
     }
 
     function escapeHtml(value) {
@@ -259,6 +326,76 @@ QtObject {
     // linkColor and underlined let a surface that is not the chat background
     // ask for readable links: a status is drawn on solid teal, where the chat
     // link green is close to invisible.
+    // The numbers, addresses and dates in text that is not a link: a list
+    // of { start, end, kind, value }, in order, none overlapping. A sender
+    // writes this text, so every pattern here is bounded or anchored to a
+    // short token; none can backtrack across a long message.
+    function detectedItems(text) {
+        const found = []
+        // An address is a whole token, so it is checked on tokens only.
+        const tokens = /[^\s<>()"',;]+/g
+        let match
+        while ((match = tokens.exec(text)) !== null) {
+            let token = match[0]
+            if (token.length > 254 || token.indexOf("@") < 1)
+                continue
+            while (token.length > 0 && ".!?:".indexOf(token[token.length - 1]) >= 0)
+                token = token.slice(0, -1)
+            if (/^[A-Za-z0-9._%+\-]{1,64}@[A-Za-z0-9\-]{1,63}(?:\.[A-Za-z0-9\-]{1,63})*\.[A-Za-z]{2,24}$/.test(token))
+                found.push({ start: match.index, end: match.index + token.length, kind: "email", value: token })
+        }
+        if (touchLinks) {
+            const dates = /(^|[^\d])(\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[\/.\-]\d{1,2}[\/.\-](?:\d{4}|\d{2}))(?![\d\/.\-]\d)/g
+            while ((match = dates.exec(text)) !== null) {
+                const start = match.index + match[1].length
+                found.push({ start: start, end: start + match[2].length, kind: "date", value: match[2] })
+            }
+        }
+        // A number: digits with spaces, dashes, dots or brackets, 7 to 15
+        // digits in all, as WhatsApp Web links them.
+        const phones = /(^|[^\w+@\/])(\+?\(?\d[\d \-().\u00a0]{5,20}\d)(?!\d)/g
+        while ((match = phones.exec(text)) !== null) {
+            const value = match[2]
+            const digits = value.replace(/\D/g, "").length
+            // An address like 192.168.1.1 is not a number to call.
+            if (digits < 7 || digits > 15 || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(value))
+                continue
+            const start = match.index + match[1].length
+            found.push({ start: start, end: start + value.length, kind: "phone", value: value })
+        }
+        // Earliest first, then longest; a date beats a number on a tie.
+        const rank = { email: 0, date: 1, phone: 2 }
+        found.sort((a, b) => a.start - b.start || b.end - a.end || rank[a.kind] - rank[b.kind])
+        const kept = []
+        for (const item of found) {
+            if (!kept.length || item.start >= kept[kept.length - 1].end)
+                kept.push(item)
+        }
+        return kept
+    }
+
+    function detectedRichText(source, linkColor, underlined) {
+        const items = detectedItems(source)
+        if (!items.length)
+            return richTextSegment(source)
+        let rendered = ""
+        let cursor = 0
+        for (const item of items) {
+            rendered += richTextSegment(source.slice(cursor, item.start))
+            const href = item.kind === "email" ? "mailto:" + item.value
+                : item.kind === "phone" ? "tel:" + item.value.replace(/[^\d+]/g, "")
+                : "whatsappgo-date:"
+            // On a phone in the text's colour, with the dotted line drawn
+            // by the message; on a desktop a link like any other.
+            const color = touchLinks && !linkColor ? text : (linkColor || link)
+            const decoration = underlined ? "underline" : "none"
+            rendered += "<a href=\"" + escapeHtml(href) + "\" style=\"color:" + color + ";text-decoration:"
+                + decoration + "\">" + richTextSegment(item.value) + "</a>"
+            cursor = item.end
+        }
+        return rendered + richTextSegment(source.slice(cursor))
+    }
+
     function linkifiedLine(source, linkColor, underlined) {
         const urlPattern = /https?:\/\/[^\s<>\"']+/gi
         let rendered = ""
@@ -275,34 +412,153 @@ QtObject {
                 suffix = ")" + suffix
                 url = url.slice(0, -1)
             }
-            rendered += richTextSegment(source.slice(cursor, match.index))
-            const color = linkColor || link
-            const decoration = underlined ? "underline" : "none"
+            rendered += detectedRichText(source.slice(cursor, match.index), linkColor, underlined)
+            const color = linkColor || (touchLinks ? touchLink : link)
+            const decoration = underlined || touchLinks ? "underline" : "none"
             rendered += "<a href=\"" + escapeHtml(url) + "\" style=\"color:" + color + ";text-decoration:" + decoration + "\">" + richTextSegment(url) + "</a>"
-            rendered += richTextSegment(suffix)
+            rendered += detectedRichText(suffix, linkColor, underlined)
             cursor = match.index + match[0].length
         }
-        return rendered + richTextSegment(source.slice(cursor))
+        return rendered + detectedRichText(source.slice(cursor), linkColor, underlined)
     }
 
-    function messageRichText(value, linkColor, underlined) {
-        const lines = String(value || "").split("\n")
+    // WhatsApp's own formatting: *bold*, _italic_, ~strike~ and `code`. A
+    // marker opens at the start or after a space or punctuation, before a
+    // non-space, and closes after a non-space, before the end, a space or
+    // punctuation, so a_b_c and 2*3*4 stay as written. The markers are not
+    // shown. Each level is one pass, and a marker never nests in itself, so
+    // a long hostile text stays linear.
+    readonly property var formatTags: ({
+        "*": ["<b>", "</b>"], "_": ["<i>", "</i>"], "~": ["<s>", "</s>"],
+        "`": ["<code style=\"" + monoFamilies + inlineCodeStyle + "\">", "</code>"]
+    })
+    // WhatsApp Web draws `code` at about 85% of the 15 px body, and in the
+    // light theme muted on a faint box (measured #566153 on #d6f3cf in a
+    // sent bubble, #626262 on #f6f5f4 in a received one). Translucent colours
+    // give both.
+    // The phone keeps the app's box at the body's size.
+    readonly property string inlineCodeStyle: androidPalette
+        ? "background-color:" + (dark ? "#2a3237" : "#eceff1") + ";"
+        // Web's dark: #1d1e1e with #a5a5a5 in a received bubble, #103e2c
+        // with #9fb2ab in a sent one; black at 19% and white at 60% give both.
+        : dark ? "background-color:#30000000;color:#99ffffff;font-size:13px;"
+        : "background-color:#0a0b141a;color:#a60b141a;font-size:13px;"
+    // A ``` block is monospace on the bubble itself, without the inline box.
+    readonly property var blockTags: ["<code style=\"" + monoFamilies + "\">", "</code>"]
+    // Qt's <code> asks only for Courier New and courier, which Android does
+    // not have, so a phone drew code in a proportional font. Android's own
+    // fixed-pitch families follow; "monospace" is fontconfig's alias.
+    readonly property string monoFamilies: "font-family:'Courier New',courier,'Droid Sans Mono','Cutive Mono',monospace;"
+    function formatBoundary(character) {
+        return character === undefined || /[\s.,!?;:()\[\]{}"'“”‘’<>\-*_~`\/]/.test(character)
+    }
+    function formattedLine(source, linkColor, underlined, active) {
+        const text = String(source || "")
+        const nested = active || ""
+        // A link is kept whole: no marker in it opens or closes.
+        const inLink = new Uint8Array(text.length)
+        if (/https?:\/\//i.test(text)) {
+            const urlPattern = /https?:\/\/[^\s<>\"']+/gi
+            let link
+            while ((link = urlPattern.exec(text)) !== null)
+                inLink.fill(1, link.index, link.index + link[0].length)
+        }
+        // Where each marker can close, in order; an opener takes the first
+        // one past it.
+        const closers = {}
+        const next = {}
+        for (const marker of ["*", "_", "~", "`"]) {
+            closers[marker] = []
+            next[marker] = 0
+            if (nested.indexOf(marker) >= 0)
+                continue
+            for (let at = text.indexOf(marker, 1); at >= 0; at = text.indexOf(marker, at + 1)) {
+                if (!inLink[at] && !/\s/.test(text[at - 1]) && text[at - 1] !== marker && formatBoundary(text[at + 1]))
+                    closers[marker].push(at)
+            }
+        }
+        let html = ""
+        let plainFrom = 0
+        let at = 0
+        while (at < text.length) {
+            const marker = text[at]
+            const ends = closers[marker]
+            if (ends && ends.length && !inLink[at] && formatBoundary(at > 0 ? text[at - 1] : undefined)
+                    && at + 1 < text.length && !/\s/.test(text[at + 1]) && text[at + 1] !== marker) {
+                while (next[marker] < ends.length && ends[next[marker]] <= at + 1)
+                    ++next[marker]
+                if (next[marker] < ends.length) {
+                    const close = ends[next[marker]]
+                    const inner = text.slice(at + 1, close)
+                    html += linkifiedLine(text.slice(plainFrom, at), linkColor, underlined)
+                        + formatTags[marker][0]
+                        + (marker === "`" ? richTextSegment(inner)
+                                          : formattedLine(inner, linkColor, underlined, nested + marker))
+                        + formatTags[marker][1]
+                    at = close + 1
+                    plainFrom = at
+                    continue
+                }
+            }
+            ++at
+        }
+        return html + linkifiedLine(text.slice(plainFrom), linkColor, underlined)
+    }
+
+    // afterBlock and beforeBlock: the text runs on from or into a ``` block
+    // or a mention, so its first line does not start a line: an empty one is
+    // the block's own line break, and "- " there is no list.
+    function formattedLines(source, linkColor, underlined, afterBlock, beforeBlock) {
+        const lines = String(source || "").split("\n")
         const rendered = []
         for (let i = 0; i < lines.length; ++i) {
-            const quoted = lines[i].startsWith("▎") || /^\s*>\s?/.test(lines[i])
+            if (lines[i] === "" && ((afterBlock && i === 0) || (beforeBlock && i === lines.length - 1))) {
+                rendered.push("")
+                continue
+            }
+            const continues = afterBlock && i === 0
+            const quoted = !continues && (lines[i].startsWith("▎") || /^\s*>\s?/.test(lines[i]))
+            // "* item" and "- item" are a bulleted list.
+            const bulleted = !continues && !quoted && /^\s*[-*•]\s+\S/.test(lines[i])
             if (!quoted) {
-                rendered.push(linkifiedLine(lines[i], linkColor, underlined) || "&nbsp;")
+                rendered.push(bulleted
+                    ? "•&nbsp;" + formattedLine(lines[i].replace(/^\s*[-*•]\s+/, ""), linkColor, underlined)
+                    : formattedLine(lines[i], linkColor, underlined) || "&nbsp;")
                 continue
             }
             const content = lines[i].startsWith("▎")
                 ? lines[i].slice(1).replace(/^\s/, "")
                 : lines[i].replace(/^\s*>\s?/, "")
             rendered.push("<span style=\"color:" + primary + "\">▎</span>&nbsp;"
-                + (linkifiedLine(content, linkColor, underlined) || "&nbsp;"))
+                + (formattedLine(content, linkColor, underlined) || "&nbsp;"))
         }
         return rendered.join("<br>")
     }
 
+    // shortcut: formatting is read within each part between mentions, so a
+    // marker pair around a mention stays as written; join the parts first if
+    // that is ever reported.
+    // continued: the text follows a mention on the same line.
+    function messageRichText(value, linkColor, underlined, continued) {
+        // ```A block``` is monospace and kept as written, across lines.
+        const parts = String(value || "").split("```")
+        // An odd number of fences leaves the last one as written.
+        if (parts.length % 2 === 0) {
+            const last = parts.pop()
+            parts[parts.length - 1] += "```" + last
+        }
+        let html = ""
+        for (let i = 0; i < parts.length; ++i) {
+            if (i % 2 === 1) {
+                html += parts[i].trim().length > 0
+                    ? blockTags[0] + richTextSegment(parts[i].replace(/^\n/, "").replace(/\n$/, "")) + blockTags[1]
+                    : richTextSegment("```" + parts[i] + "```")
+            } else if (parts.length === 1 || parts[i] !== "") {
+                html += formattedLines(parts[i], linkColor, underlined, i > 0 || Boolean(continued), i < parts.length - 1)
+            }
+        }
+        return html
+    }
     // Work on plain-text spans, never replace inside HTML or a link's href.
     function mentionParts(value, mentions) {
         const text = String(value || "")
@@ -339,10 +595,20 @@ QtObject {
         return mentionParts(value, mentions).map(part => part.text).join("")
     }
 
+    // Text that is only a number: digits with spaces, +, -, dots or brackets.
+    // A text field takes the keyboard's direction for text without letters,
+    // and with a Hebrew keyboard "+57 300 1234567" read "1234567 300 57+".
+    function numberOnly(value) {
+        const text = String(value || "")
+        // Two linear checks and a cap: a sender controls a message's text,
+        // and one pattern with a digit between two runs backtracks on it.
+        return text.length <= 40 && /\d/.test(text) && !/[^\s\d+\-().\u00a0]/.test(text)
+    }
+
     function mentionRichText(value, mentions, focusedMention) {
         let index = 0
-        return mentionParts(value, mentions).map(part => {
-            if (!part.mention) return messageRichText(part.text)
+        return mentionParts(value, mentions).map((part, at) => {
+            if (!part.mention) return messageRichText(part.text, undefined, undefined, at > 0)
             const decoration = index++ === focusedMention ? "underline" : "none"
             return "<a href=\"whatsappgo-mention:" + part.jid + "\" style=\"color:" + primary
                 + ";font-weight:600;text-decoration:" + decoration + "\">" + richTextSegment(part.text) + "</a>"

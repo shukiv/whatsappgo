@@ -52,7 +52,8 @@ QVariantMap nextAudioAfter(const QVariantList &messages, const QString &messageI
     for (int row = index + 1; row < messages.size(); ++row) {
         const auto candidate = messages.at(row).toMap();
         const auto kind = candidate.value(QStringLiteral("kind")).toString();
-        if (candidate.value(QStringLiteral("revoked")).toBool() || kind == QStringLiteral("system"))
+        if (candidate.value(QStringLiteral("revoked")).toBool() || kind == QStringLiteral("system")
+                || kind == QStringLiteral("timer"))
             continue;
         if (kind == QStringLiteral("audio"))
             return candidate;
@@ -192,6 +193,18 @@ QDate dayOf(const QVariantMap &message)
         return {};
     return QDateTime::fromMSecsSinceEpoch(timestamp).date();
 }
+
+// runKey is who a row speaks for: this account, or in a chat the person who
+// wrote it. A notice speaks for nobody, so it ends a run.
+QString runKey(const QVariantMap &message)
+{
+    const auto kind = message.value(QStringLiteral("kind")).toString();
+    if (kind == QStringLiteral("system") || kind == QStringLiteral("timer"))
+        return {};
+    if (message.value(QStringLiteral("from_me")).toBool())
+        return QStringLiteral("me");
+    return QStringLiteral("them:") + message.value(QStringLiteral("sender_jid")).toString();
+}
 }
 
 void MessageListModel::refreshDayStarts(int first, int end)
@@ -201,14 +214,30 @@ void MessageListModel::refreshDayStarts(int first, int end)
     QDate previous;
     for (int row = first - 1; row >= 0 && !previous.isValid(); --row)
         previous = dayOf(m_messages.at(row).toMap());
+    QString previousWriter = first > 0 && first <= count() ? runKey(m_messages.at(first - 1).toMap()) : QString();
+    // On the desktop Web leaves 12 px under a timer notice; the row after one
+    // keeps that room itself.
+    bool previousNotice = first > 0 && first <= count()
+        && m_messages.at(first - 1).toMap().value(QStringLiteral("kind")).toString() == QStringLiteral("timer");
     for (int row = first; row < count(); ++row) {
         auto message = m_messages.at(row).toMap();
         const auto day = dayOf(message);
         const bool starts = day.isValid() && day != previous;
         if (day.isValid())
             previous = day;
-        if (message.value(QStringLiteral("starts_day")).toBool() != starts) {
+        // WhatsApp draws the tail only on the first bubble of a run from one
+        // writer; a new day starts a new run.
+        const auto writer = runKey(message);
+        const bool continues = !starts && !writer.isEmpty() && writer == previousWriter;
+        previousWriter = writer;
+        const bool followsNotice = !starts && previousNotice;
+        previousNotice = message.value(QStringLiteral("kind")).toString() == QStringLiteral("timer");
+        if (message.value(QStringLiteral("starts_day")).toBool() != starts
+                || message.value(QStringLiteral("continues_run")).toBool() != continues
+                || message.value(QStringLiteral("follows_notice")).toBool() != followsNotice) {
             message.insert(QStringLiteral("starts_day"), starts);
+            message.insert(QStringLiteral("continues_run"), continues);
+            message.insert(QStringLiteral("follows_notice"), followsNotice);
             m_messages[row] = message;
             const auto changed = index(count() - 1 - row, 0);
             emit dataChanged(changed, changed, {MessageRole});
@@ -231,6 +260,24 @@ void MessageListModel::reset(const QVariantList &messages)
     refreshDayStarts();
     endResetModel();
     emit countChanged();
+}
+
+void MessageListModel::remove(const QString &messageId)
+{
+    const auto found = m_rowById.constFind(messageId);
+    if (found == m_rowById.constEnd())
+        return;
+    const int row = found.value();
+    if (row < 0 || row >= count())
+        return;
+    const int viewRow = count() - 1 - row;
+    beginRemoveRows(QModelIndex(), viewRow, viewRow);
+    m_messages.removeAt(row);
+    rebuildIndex();
+    endRemoveRows();
+    emit countChanged();
+    // The message after it may now start a day or a run, or no longer.
+    refreshDayStarts(row, row + 1);
 }
 
 void MessageListModel::prepend(const QVariantList &olderPage)
@@ -278,8 +325,10 @@ void MessageListModel::upsert(const QVariantMap &message)
         // the date pill above that message with it.
         const auto stored = m_messages.at(row).toMap();
         auto merged = prepared;
-        if (stored.contains(QStringLiteral("starts_day")))
-            merged.insert(QStringLiteral("starts_day"), stored.value(QStringLiteral("starts_day")));
+        for (const auto &key : {QStringLiteral("starts_day"), QStringLiteral("continues_run"), QStringLiteral("follows_notice")}) {
+            if (stored.contains(key))
+                merged.insert(key, stored.value(key));
+        }
         if (stored == merged)
             return;
         m_messages[row] = merged;
@@ -359,6 +408,7 @@ void MessageListModel::noteUnreadMessage(const QVariantMap &message)
         || message.value(QStringLiteral("from_me")).toBool()
         || message.value(QStringLiteral("revoked")).toBool()
         || kind.isEmpty() || kind == QStringLiteral("system") || kind == QStringLiteral("unknown")
+        || kind == QStringLiteral("timer")
         || status == QStringLiteral("read") || status == QStringLiteral("played"))
         return;
     // Download/thumbnail events also use message.upsert. An old attachment

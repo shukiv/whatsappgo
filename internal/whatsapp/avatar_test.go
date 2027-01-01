@@ -143,7 +143,7 @@ func TestAvatarIsAskedForThePersonNotTheDevice(t *testing.T) {
 		asked string
 		want  string
 	}{
-		{"a status sender carries its device", "114916346343611:17@lid", "114916346343611@lid"},
+		{"a status sender carries its device", "100000000000077:17@lid", "100000000000077@lid"},
 		{"a phone number with a device", "972500000000:3@s.whatsapp.net", "972500000000@s.whatsapp.net"},
 		{"a plain contact is left alone", "972500000000@s.whatsapp.net", "972500000000@s.whatsapp.net"},
 		{"a group is left alone", "120363000000000000@g.us", "120363000000000000@g.us"},

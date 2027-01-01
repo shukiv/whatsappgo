@@ -145,10 +145,19 @@ jobs:
           keystore="${RUNNER_TEMP}/release.keystore"
           trap 'rm -f "${keystore}"' EXIT
           printf '%s' "${KEYSTORE_BASE64}" | base64 -d > "${keystore}"
-          apksigner="$(ls -d "${ANDROID_HOME}"/build-tools/* | sort -V | tail -n 1)/apksigner"
+          # The build-tools the apk job builds with, preinstalled on the runner.
+          # v0.1.34's sign step took the newest one there and stopped at the
+          # certificate check with nothing in the log.
+          apksigner="${ANDROID_HOME}/build-tools/35.0.0/apksigner"
+          echo "apksigner $("${apksigner}" --version)"
           "${apksigner}" sign --ks "${keystore}" --ks-key-alias whatsappgo \
                   --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEYSTORE_PASSWORD \
                   --out WhatsAppGo-android-arm64.apk apk/whatsappgo.apk
-          "${apksigner}" verify --print-certs WhatsAppGo-android-arm64.apk \
-                  | grep -qx "Signer #1 certificate SHA-256 digest: ${RELEASE_CERT_SHA256}"
+          # A certificate is public, so the one the APK carries is printed.
+          "${apksigner}" verify --print-certs WhatsAppGo-android-arm64.apk > certs.txt
+          grep -F "certificate SHA-256 digest" certs.txt
+          if ! grep -qF "certificate SHA-256 digest: ${RELEASE_CERT_SHA256}" certs.txt; then
+            echo "::error::the APK is not signed with the published release certificate ${RELEASE_CERT_SHA256}"
+            exit 1
+          fi
           gh release upload "${TAG}" WhatsAppGo-android-arm64.apk --repo "${GITHUB_REPOSITORY}" --clobber

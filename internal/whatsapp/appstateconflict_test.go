@@ -29,7 +29,7 @@ func conflict() error {
 
 func pinPatch(t *testing.T) appstate.PatchInfo {
 	t.Helper()
-	target, err := types.ParseJID("573112522689@s.whatsapp.net")
+	target, err := types.ParseJID("573001234567@s.whatsapp.net")
 	if err != nil {
 		t.Fatal(err)
 	}

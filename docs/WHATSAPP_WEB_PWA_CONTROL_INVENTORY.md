@@ -278,7 +278,8 @@ WhatsAppGo currently offers:
 - React
 - Pin
 - Edit for any outgoing non-revoked text
-- Delete for everyone for any outgoing non-revoked message
+- Delete for everyone for an outgoing non-revoked message up to two days old, as
+  WhatsApp's help allows; Delete for me for any message
 
 The popup now uses the measured `196 px` width, compact `36 px` rows, and a
 late-layout clamp so state-dependent final actions are not cut off near the

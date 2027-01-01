@@ -153,7 +153,7 @@ func New(ctx context.Context, deviceDB, mediaDir string, st *store.Store, media 
 		c.status.UserJID = wa.Store.ID.String()
 		c.status.UserName = wa.Store.PushName
 	}
-	c.status.UserPhone = ownPhone(c.status.UserJID)
+	c.status.UserPhone, c.status.UserLID = ownPhone(c.status.UserJID), c.ownLID(c.status.UserJID)
 	return c, nil
 }
 
@@ -196,7 +196,7 @@ func (c *Client) Status() model.ConnectionStatus { c.mu.RLock(); defer c.mu.RUnl
 func (c *Client) setStatus(change func(*model.ConnectionStatus)) {
 	c.mu.Lock()
 	change(&c.status)
-	c.status.UserPhone = ownPhone(c.status.UserJID)
+	c.status.UserPhone, c.status.UserLID = ownPhone(c.status.UserJID), c.ownLID(c.status.UserJID)
 	c.status.LastChange = model.NowMillis()
 	snapshot := c.status
 	c.mu.Unlock()
@@ -213,6 +213,12 @@ func (c *Client) Subscribe(fn func(gateway.Event)) func() {
 	return func() { once.Do(func() { c.mu.Lock(); delete(c.subs, id); c.mu.Unlock() }) }
 }
 func (c *Client) emit(evt gateway.Event) {
+	// A live group message names its sender as a listed one does.
+	if m, ok := evt.Data.(model.Message); ok && evt.Name == "message.upsert" {
+		named := []model.Message{m}
+		c.NameGroupSenders(context.Background(), named)
+		evt.Data = named[0]
+	}
 	c.mu.RLock()
 	fns := make([]func(gateway.Event), 0, len(c.subs))
 	for _, fn := range c.subs {
@@ -422,7 +428,17 @@ func (c *Client) SendText(ctx context.Context, req gateway.TextRequest) (model.M
 	if quoteChatJID == "" {
 		quoteChatJID = req.ChatJID
 	}
-	payload := textMessagePayload(req, c.replyContext(ctx, quoteChatJID, req.ReplyTo))
+	quote := c.replyContextIn(ctx, req.ChatJID, quoteChatJID, req.ReplyTo)
+	if quote == nil {
+		req.ReplyTo = ""
+	}
+	if quote != nil && quoteChatJID != req.ChatJID {
+		// A reply to another chat's message (a group's, privately, or a
+		// status) says which chat it quotes.
+		quote.RemoteJID = proto.String(quoteChatJID)
+	}
+	payload := textMessagePayload(req, quote)
+	c.stampExpiration(ctx, chat, payload)
 	resp, err := c.wa.SendMessage(ctx, chat, payload)
 	if err != nil {
 		return model.Message{}, err
@@ -433,7 +449,26 @@ func (c *Client) SendText(ctx context.Context, req gateway.TextRequest) (model.M
 	// received one does; without this the reader's own reply is the one bubble
 	// with nothing above it.
 	result = c.withReplyPreview(ctx, result)
+	if quote != nil && quoteChatJID != req.ChatJID && result.ReplyPreview == "" {
+		// The quoted message is in another chat: the reply shows the copy
+		// it carries, as a received one does.
+		withQuotedCopy(&result, quote)
+		result.ReplyChatJID = quoteChatJID
+	}
 	return c.withCachedOutgoingLinkPreview(result, req.Preview), nil
+}
+
+// withQuotedCopy fills a reply's preview from the copy of the quoted message
+// its context carries.
+func withQuotedCopy(m *model.Message, quote *waE2E.ContextInfo) {
+	m.ReplyPreview = quotedPreview(quote.GetQuotedMessage())
+	m.ReplyViewOnce = isViewOnce(quote.GetQuotedMessage())
+	if participant := quote.GetParticipant(); participant != "" {
+		m.ReplySender = displayJID(participant)
+		if jid, err := types.ParseJID(participant); err == nil {
+			m.ReplySenderJID = jid.ToNonAD().String()
+		}
+	}
 }
 
 // historyRequestWindow is how long one page request suppresses an identical
@@ -836,6 +871,19 @@ func (c *Client) SendMedia(ctx context.Context, req gateway.MediaRequest) (model
 		return model.Message{}, err
 	}
 	kind, mediaType := classifyMedia(mimeType, req.Document)
+	var voice voiceNote
+	if req.Voice {
+		if kind != "audio" {
+			return model.Message{}, errVoiceNotOpus
+		}
+		if voice, err = readVoiceNote(f); err != nil {
+			return model.Message{}, err
+		}
+		if _, err := f.Seek(0, io.SeekStart); err != nil {
+			return model.Message{}, err
+		}
+		mimeType = voiceNoteMIME
+	}
 	var stickerWidth, stickerHeight uint32
 	var animatedSticker bool
 	if req.GIF {
@@ -886,6 +934,15 @@ func (c *Client) SendMedia(ctx context.Context, req gateway.MediaRequest) (model
 		payload.VideoMessage.GifPlayback = proto.Bool(true)
 	}
 	duration := 0
+	var waveform []int
+	if req.Voice {
+		payload.AudioMessage.Seconds = proto.Uint32(voice.Seconds)
+		payload.AudioMessage.Waveform = voice.Waveform
+		duration = int(voice.Seconds)
+		for _, bar := range voice.Waveform {
+			waveform = append(waveform, int(bar))
+		}
+	}
 	if payload.VideoMessage != nil {
 		applyVideoPreview(payload.VideoMessage, req.Video)
 		duration = int(payload.VideoMessage.GetSeconds())
@@ -895,6 +952,7 @@ func (c *Client) SendMedia(ctx context.Context, req gateway.MediaRequest) (model
 		payload.StickerMessage.Height = &stickerHeight
 		payload.StickerMessage.IsAnimated = &animatedSticker
 	}
+	c.stampExpiration(ctx, chat, payload)
 	resp, err := c.wa.SendMessage(ctx, chat, payload)
 	if err != nil {
 		return model.Message{}, err
@@ -909,7 +967,7 @@ func (c *Client) SendMedia(ctx context.Context, req gateway.MediaRequest) (model
 			c.emit(gateway.Event{Name: "daemon.error", Data: map[string]string{"message": "store sent attachment: " + err.Error()}})
 		}
 	}
-	sent := model.Message{ID: string(resp.ID), ChatJID: chat.String(), SenderJID: c.selfJID(), Timestamp: resp.Timestamp.UnixMilli(), Kind: kind, Body: req.Caption, FromMe: true, Status: "sent", ReplyTo: req.ReplyTo, MediaMIME: mimeType, MediaName: filepath.Base(req.Path), MediaPath: localPath, MediaSize: stat.Size(), MediaDuration: duration, ForwardingScore: req.ForwardingScore, GIFPlayback: req.GIF}
+	sent := model.Message{ID: string(resp.ID), ChatJID: chat.String(), SenderJID: c.selfJID(), Timestamp: resp.Timestamp.UnixMilli(), Kind: kind, Body: req.Caption, FromMe: true, Status: "sent", ReplyTo: req.ReplyTo, MediaMIME: mimeType, MediaName: filepath.Base(req.Path), MediaPath: localPath, MediaSize: stat.Size(), MediaDuration: duration, AudioWaveform: waveform, ForwardingScore: req.ForwardingScore, GIFPlayback: req.GIF}
 	// The still sent with a video is kept here too, as a received one is: the
 	// device that sent the video otherwise drew it as an empty box.
 	return c.withReplyPreview(ctx, c.withCachedThumbnail(sent, payload)), nil
@@ -1125,7 +1183,7 @@ func (c *Client) RefreshAvatar(ctx context.Context, jidString string) (string, e
 }
 
 // avatarSubject names whose picture is being asked for. A picture belongs to a
-// person, not to one of their phones: asking for 114916346343611:17@lid is
+// person, not to one of their phones: asking for 100000000000077:17@lid is
 // answered with "400: bad-request", which the window then drew in red across
 // the conversation. Status senders arrive with the device still on them, so it
 // is dropped here rather than at each of the places that ask.
@@ -1401,13 +1459,26 @@ func (c *Client) selfJID() string {
 }
 
 func (c *Client) replyContext(ctx context.Context, chatJID, replyTo string) *waE2E.ContextInfo {
+	return c.replyContextIn(ctx, chatJID, chatJID, replyTo)
+}
+
+// replyContextIn quotes a message of chatJID in a reply sent to destination,
+// which differs for a private reply to a group's message or to a status.
+func (c *Client) replyContextIn(ctx context.Context, destination, chatJID, replyTo string) *waE2E.ContextInfo {
 	if replyTo == "" {
 		return nil
 	}
-	info := &waE2E.ContextInfo{StanzaID: proto.String(replyTo), RemoteJID: proto.String(chatJID)}
-	if quoted, err := c.store.GetMessage(ctx, chatJID, replyTo); err == nil {
-		if quoted.SenderJID != "" {
-			info.Participant = proto.String(quoted.SenderJID)
+	quoted, err := c.store.GetMessage(ctx, chatJID, replyTo)
+	// A timer notice is this app's own note, not a message WhatsApp knows.
+	if err == nil && quoted.Kind == "timer" {
+		return nil
+	}
+	// No RemoteJID: that names another chat the quote comes from, and a
+	// phone given this chat there took the quote for one from elsewhere.
+	info := &waE2E.ContextInfo{StanzaID: proto.String(replyTo)}
+	if err == nil {
+		if participant := c.quotedParticipant(ctx, destination, chatJID, quoted); participant != "" {
+			info.Participant = proto.String(participant)
 		}
 		if quoted.Kind == "view_once" {
 			// Quote only the protection marker, not the placeholder prose or
@@ -1430,6 +1501,50 @@ func (c *Client) replyContext(ctx context.Context, chatJID, replyTo string) *waE
 		}
 	}
 	return info
+}
+
+// quotedParticipant is the writer of a quoted message as WhatsApp's apps
+// name them in a reply: without the device it was written on, and one's own
+// message in the address space the chat uses. Given this device's address
+// in a chat kept by LID, the other phone did not know the writer and named
+// itself instead (G72).
+func (c *Client) quotedParticipant(ctx context.Context, destination, chatJID string, quoted model.Message) string {
+	chat, _ := types.ParseJID(chatJID)
+	if quoted.FromMe {
+		// The number stays out where either chat keeps it out.
+		hides := func(jid string) bool {
+			at, _ := types.ParseJID(jid)
+			return at.Server == types.HiddenUserServer ||
+				(at.Server == types.GroupServer && c.groupHidesNumbers(ctx, at, quoted.SenderJID))
+		}
+		if lid := c.wa.Store.GetLID(); !lid.IsEmpty() && (hides(chatJID) || (destination != chatJID && hides(destination))) {
+			return lid.ToNonAD().String()
+		}
+		if c.wa.Store.ID != nil {
+			return c.wa.Store.ID.ToNonAD().String()
+		}
+	}
+	if sender, err := types.ParseJID(quoted.SenderJID); err == nil && !sender.IsEmpty() {
+		return sender.ToNonAD().String()
+	}
+	// A one-to-one chat's other writer is the chat.
+	if !quoted.FromMe && (chat.Server == types.DefaultUserServer || chat.Server == types.HiddenUserServer) {
+		return chat.ToNonAD().String()
+	}
+	return ""
+}
+
+// groupHidesNumbers is whether a group names its members by LID, so that
+// one's own number must not be written into it. When that cannot be told,
+// it is taken to hide them: an LID gives nothing away.
+func (c *Client) groupHidesNumbers(ctx context.Context, group types.JID, ownSender string) bool {
+	if strings.HasSuffix(ownSender, "@"+types.HiddenUserServer) {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	info, err := c.readGroup(ctx, group.String())
+	return err != nil || info.AddressingMode != types.AddressingModePN
 }
 
 func detectMIME(f *os.File, path string) string {

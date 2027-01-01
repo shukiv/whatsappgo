@@ -215,7 +215,7 @@ Item {
                         Layout.minimumWidth: 0
                         // Message bodies come from other people and are drawn as
                         // rich text, so the markup helper escapes them first.
-                        text: SearchHighlight.markup(MessageSummary.body(item), root.query, Theme.primary)
+                        text: SearchHighlight.markup(MessageSummary.body(item), root.query, Theme.searchMatch)
                         textFormat: Text.StyledText
                         color: Theme.textMuted
                         font.pixelSize: 14

@@ -20,3 +20,16 @@ type InteractiveFeatures interface {
 type ChatNamer interface {
 	NameUnsavedChats(context.Context, []model.Chat)
 }
+
+// MessageForMeDeleter takes one message off this account only, as WhatsApp's
+// "Delete for me" does.
+type MessageForMeDeleter interface {
+	DeleteMessageForMe(ctx context.Context, chatJID, messageID string) error
+}
+
+// SenderNamer names the people writing in a group the way WhatsApp does:
+// by the name this phone saved them under, else by their own name and their
+// number. See model.Message.SenderContact.
+type SenderNamer interface {
+	NameGroupSenders(context.Context, []model.Message)
+}

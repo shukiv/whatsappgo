@@ -7,6 +7,9 @@ type ConnectionStatus struct {
 	LoggedIn  bool   `json:"logged_in"`
 	Connected bool   `json:"connected"`
 	UserJID   string `json:"user_jid,omitempty"`
+	// UserLID is this account's LID, which picks the colour of its default
+	// picture as WhatsApp Web picks it.
+	UserLID string `json:"user_lid,omitempty"`
 	// UserPhone is this account's number as WhatsApp writes it.
 	UserPhone  string `json:"user_phone,omitempty"`
 	UserName   string `json:"user_name,omitempty"`
@@ -64,14 +67,14 @@ type Chat struct {
 	ScheduledCount int `json:"scheduled_count,omitempty"`
 	// UnsavedNumber and PushName are set only for a direct chat with someone
 	// this phone has not saved and who is not a business. WhatsApp titles
-	// such a chat by the number, as UnsavedNumber writes it ("+57 310
-	// 8863302"), and shows the name they gave themselves as "~PushName".
+	// such a chat by the number, as UnsavedNumber writes it ("+57 300
+	// 7654321"), and shows the name they gave themselves as "~PushName".
 	// Title keeps the name it had, which callers that match chats by name
 	// rely on.
 	UnsavedNumber string `json:"unsaved_number,omitempty"`
 	PushName      string `json:"push_name,omitempty"`
 	// DisplayPhone is a direct chat's number as WhatsApp writes it, saved
-	// or not, when it is known ("+57 311 2000000").
+	// or not, when it is known ("+57 300 2000000").
 	DisplayPhone string `json:"display_phone,omitempty"`
 }
 
@@ -138,35 +141,54 @@ type ParticipantReceipt struct {
 }
 
 type Message struct {
-	ID              string    `json:"id"`
-	ChatJID         string    `json:"chat_jid"`
-	SenderJID       string    `json:"sender_jid,omitempty"`
-	SenderName      string    `json:"sender_name,omitempty"`
-	Timestamp       int64     `json:"timestamp"`
-	Kind            string    `json:"kind"`
-	Body            string    `json:"body,omitempty"`
-	Mentions        []Mention `json:"mentions,omitempty"`
-	FromMe          bool      `json:"from_me"`
-	Status          string    `json:"status"`
-	DeliveredAt     int64     `json:"delivered_at,omitempty"`
-	ReadAt          int64     `json:"read_at,omitempty"`
-	PlayedAt        int64     `json:"played_at,omitempty"`
-	Starred         bool      `json:"starred,omitempty"`
-	ChatTitle       string    `json:"chat_title,omitempty"`
-	ForwardingScore int       `json:"forwarding_score,omitempty"`
-	ReplyTo         string    `json:"reply_to,omitempty"`
-	ReplyPreview    string    `json:"reply_preview,omitempty"`
-	ReplySender     string    `json:"reply_sender,omitempty"`
-	ReplyFromMe     bool      `json:"reply_from_me,omitempty"`
-	ReplyViewOnce   bool      `json:"reply_view_once,omitempty"`
-	Edited          bool      `json:"edited"`
-	Revoked         bool      `json:"revoked"`
-	MediaMIME       string    `json:"media_mime,omitempty"`
-	MediaName       string    `json:"media_name,omitempty"`
-	MediaPath       string    `json:"media_path,omitempty"`
-	MediaThumbnail  string    `json:"media_thumbnail,omitempty"`
-	MediaSize       int64     `json:"media_size,omitempty"`
-	GIFPlayback     bool      `json:"gif_playback,omitempty"`
+	ID         string `json:"id"`
+	ChatJID    string `json:"chat_jid"`
+	SenderJID  string `json:"sender_jid,omitempty"`
+	SenderName string `json:"sender_name,omitempty"`
+	// In a group, the name this phone saved the sender under, or for someone
+	// it has not saved, their number as WhatsApp writes it. SenderName stays
+	// the name they gave themselves. See gateway.SenderNamer.
+	SenderContact string `json:"sender_contact,omitempty"`
+	SenderPhone   string `json:"sender_phone,omitempty"`
+	// In a group, the sender's picture when this computer has one.
+	SenderAvatarPath string    `json:"sender_avatar_path,omitempty"`
+	Timestamp        int64     `json:"timestamp"`
+	Kind             string    `json:"kind"`
+	Body             string    `json:"body,omitempty"`
+	Mentions         []Mention `json:"mentions,omitempty"`
+	FromMe           bool      `json:"from_me"`
+	Status           string    `json:"status"`
+	DeliveredAt      int64     `json:"delivered_at,omitempty"`
+	ReadAt           int64     `json:"read_at,omitempty"`
+	PlayedAt         int64     `json:"played_at,omitempty"`
+	Starred          bool      `json:"starred,omitempty"`
+	ChatTitle        string    `json:"chat_title,omitempty"`
+	ForwardingScore  int       `json:"forwarding_score,omitempty"`
+	ReplyTo          string    `json:"reply_to,omitempty"`
+	// The chat the quoted message is in, when it is not this one: a private
+	// reply to a group's message, or a reply to a status.
+	ReplyChatJID string `json:"reply_chat_jid,omitempty"`
+	ReplyPreview string `json:"reply_preview,omitempty"`
+	ReplySender  string `json:"reply_sender,omitempty"`
+	// Who wrote the quoted message, and in a group, as SenderContact and
+	// SenderPhone do for the writer: their saved name, or their number when
+	// this phone has not saved them.
+	ReplySenderJID     string `json:"reply_sender_jid,omitempty"`
+	ReplySenderContact string `json:"reply_sender_contact,omitempty"`
+	ReplySenderPhone   string `json:"reply_sender_phone,omitempty"`
+	ReplyFromMe        bool   `json:"reply_from_me,omitempty"`
+	ReplyViewOnce      bool   `json:"reply_view_once,omitempty"`
+	Edited             bool   `json:"edited"`
+	Revoked            bool   `json:"revoked"`
+	// A "timer" notice: the disappearing-message timer its writer set, in
+	// seconds; 0 turned it off.
+	TimerSeconds   int64  `json:"timer_seconds,omitempty"`
+	MediaMIME      string `json:"media_mime,omitempty"`
+	MediaName      string `json:"media_name,omitempty"`
+	MediaPath      string `json:"media_path,omitempty"`
+	MediaThumbnail string `json:"media_thumbnail,omitempty"`
+	MediaSize      int64  `json:"media_size,omitempty"`
+	GIFPlayback    bool   `json:"gif_playback,omitempty"`
 	// Display-only original retained beside the PNG sticker fallback.
 	StickerSource   string     `json:"sticker_source,omitempty"`
 	StickerAnimated bool       `json:"sticker_animated,omitempty"`

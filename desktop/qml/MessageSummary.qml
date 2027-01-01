@@ -3,7 +3,7 @@ import QtQuick
 
 QtObject {
     function body(item) {
-        if (item.revoked) return qsTr("This message was deleted")
+        if (item.revoked) return item.from_me ? qsTr("You deleted this message") : qsTr("This message was deleted")
         if (item.kind === "view_once") return qsTr("View once message")
         if (item.kind === "scheduled") return qsTr("Scheduled message")
         if (item.body) return String(item.body)

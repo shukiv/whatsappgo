@@ -107,8 +107,11 @@ ColumnLayout {
                     || root.client.profile !== root.targetProfile
                     || String(root.client.selectedChat.jid || "") !== root.targetChat) return
             root.sendError = ""
+            const picked = root.client.pickedFile(selectedFile.toString())
+            if (!picked)
+                return
             root.selected = { created: true }
-            maker.prepare(selectedFile.toString())
+            maker.prepare(picked)
         }
     }
     Timer {

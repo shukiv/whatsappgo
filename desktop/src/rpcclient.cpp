@@ -15,6 +15,7 @@
 #endif
 #include "profilemonitor.h"
 #ifdef Q_OS_ANDROID
+#include <QJniObject>
 // Exported by the daemon library; see cmd/whatsappd/android.go.
 extern "C" {
 int WhatsAppGoStartDaemon(char *profile, char *dataHome, char *cacheHome, char *runtimeDir);
@@ -52,7 +53,13 @@ int WhatsAppGoStopDaemon(char *profile, int timeoutMillis);
 #include <QUrl>
 #include <QUuid>
 
+#include <QTextBlock>
+#include <QTextDocument>
+#include <algorithm>
 #include <utility>
+#ifdef Q_OS_ANDROID
+#include <sys/system_properties.h>
+#endif
 #include <memory>
 
 namespace {
@@ -290,6 +297,41 @@ QString localFilePath(const QString &pathOrUrl)
 {
     const QUrl url(pathOrUrl);
     return url.isLocalFile() ? url.toLocalFile() : pathOrUrl;
+}
+
+// Android's pickers hand out content:// addresses. Qt opens them with QFile,
+// but neither the daemon nor a path-based API can.
+bool isContentUrl(const QString &url)
+{
+    return QUrl(url).scheme() == QLatin1String("content");
+}
+
+// Copies a file to a content:// address that Android handed out for saving.
+bool copyIntoContent(const QString &path, const QString &contentUrl)
+{
+    QFile source(path);
+    QFile target(contentUrl);
+    if (!source.open(QIODevice::ReadOnly) || !target.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        return false;
+    while (!source.atEnd()) {
+        const auto block = source.read(1024 * 1024);
+        if ((block.isEmpty() && source.error() != QFile::NoError) || target.write(block) != block.size())
+            return false;
+    }
+    return true;
+}
+
+// A new empty folder in the cache for one file on its way in or out.
+QString cacheStagingDir(const QString &purpose)
+{
+    const QDir root(QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + QLatin1Char('/') + purpose);
+    // A day on, a copy has long been sent or saved.
+    const auto now = QDateTime::currentDateTime();
+    for (const auto &old : root.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot))
+        if (old.lastModified().secsTo(now) > 24 * 60 * 60)
+            QDir(old.absoluteFilePath()).removeRecursively();
+    const auto dir = root.filePath(QUuid::createUuid().toString(QUuid::WithoutBraces));
+    return QDir().mkpath(dir) ? dir : QString();
 }
 }
 
@@ -574,7 +616,17 @@ void RpcClient::startBackendForProfile(const QString &profile)
     auto dataHome = qgetenv("XDG_DATA_HOME");
     auto cacheHome = qgetenv("XDG_CACHE_HOME");
     auto runtimeDir = qgetenv("XDG_RUNTIME_DIR");
-    if (WhatsAppGoStartDaemon(profileName.data(), dataHome.data(), cacheHome.data(), runtimeDir.data()) != 0) {
+    // Start-up checkpoints for the emulator smoke test, which once in a while
+    // sees nothing after "qt started"; they name no account. Only the first
+    // start: until the daemon listens, every failed dial starts it again.
+    static bool checkpointed = false;
+    if (!checkpointed)
+        qInfo("whatsappgo: starting the bundled daemon");
+    const int started = WhatsAppGoStartDaemon(profileName.data(), dataHome.data(), cacheHome.data(), runtimeDir.data());
+    if (!checkpointed)
+        qInfo("whatsappgo: the bundled daemon start returned %d", started);
+    checkpointed = true;
+    if (started != 0) {
         emit errorOccurred(tr("Could not start the bundled WhatsApp backend for account '%1'.").arg(profile));
         return;
     }
@@ -1060,6 +1112,16 @@ void RpcClient::processEvent(const QString &name, const QJsonValue &data)
         const auto payload = data.toObject();
         if (payload.value(QStringLiteral("chat_jid")).toString() == m_selectedChat.value(QStringLiteral("jid")).toString())
             refreshOneMessage(payload.value(QStringLiteral("message_id")).toString());
+        // A deleted or edited last message is the chat list's preview too.
+        if (name != QStringLiteral("message.reaction"))
+            refreshChats();
+    } else if (name == QStringLiteral("message.deleted")) {
+        // "Delete for me", from here or from the phone: the message leaves
+        // this account, and the list's last line may change with it.
+        const auto payload = data.toObject();
+        if (payload.value(QStringLiteral("chat_jid")).toString() == m_selectedChat.value(QStringLiteral("jid")).toString())
+            m_messages.remove(payload.value(QStringLiteral("message_id")).toString());
+        refreshChats();
     } else if (name == QStringLiteral("message.starred")) {
         // A star set on the phone reaches us only as this event, so the open
         // conversation has to answer to it as well as to our own action.
@@ -1082,6 +1144,9 @@ void RpcClient::processEvent(const QString &name, const QJsonValue &data)
             // has to be read again - not once per message in a bulk star.
             scheduleStarredRefresh();
         }
+    } else if (name == QStringLiteral("poll.updated")) {
+        const auto payload = data.toObject();
+        emit pollUpdated(payload.value(QStringLiteral("chat_jid")).toString(), payload.value(QStringLiteral("message_id")).toString());
     } else if (name == QStringLiteral("message.pinned")) {
         if (data.toObject().value(QStringLiteral("chat_jid")).toString() == m_selectedChat.value(QStringLiteral("jid")).toString())
             refreshChatInfo();
@@ -1109,14 +1174,21 @@ void RpcClient::processEvent(const QString &name, const QJsonValue &data)
         refreshStatuses();
         refreshCalls();
 		const auto syncedChats = data.toObject().value(QStringLiteral("chat_jids")).toArray();
+		bool openChatSynced = false;
 		for (const auto &chat : syncedChats) {
 			if (chat.toString() == m_selectedChat.value(QStringLiteral("jid")).toString()) {
 				refreshOpenMessages();
+				openChatSynced = true;
 				break;
 			}
 		}
-		if (m_waitingRemoteHistory && !m_selectedChat.isEmpty())
+		// Older messages for the open chat that came after the wait ended
+		// still load.
+		const bool late = openChatSynced && m_lateHistoryChat == m_selectedChat.value(QStringLiteral("jid")).toString();
+		if ((m_waitingRemoteHistory || late) && !m_selectedChat.isEmpty()) {
+			m_lateHistoryChat.clear();
 			loadRemoteHistoryPage();
+		}
     } else if (name == QStringLiteral("schedule.updated")) {
         refreshScheduledMessages();
         // The chat list says which conversations hold a message waiting to go,
@@ -1523,6 +1595,7 @@ void RpcClient::openChat(const QString &jid, const QString &title)
 		rememberMessages(previousJid, m_messages.items());
 	m_waitingRemoteHistory = false;
     m_loadingOlder = false;
+    noteHistoryEdge();
     m_mediaQueue.clear();
     m_requestedMedia.clear();
     clearChatInfo();
@@ -1541,6 +1614,7 @@ void RpcClient::openChat(const QString &jid, const QString &title)
     else
         m_messages.clear();
     m_hasMore = false;
+    noteHistoryEdge();
     m_nextBefore = 0;
     m_nextBeforeId.clear();
     emit selectedChatChanged();
@@ -1591,6 +1665,7 @@ void RpcClient::openChat(const QString &jid, const QString &title)
                     }
                     upgradeSmallLinkPreviews(loadedMessages);
                     m_hasMore = page.value(QStringLiteral("has_more")).toBool();
+                    noteHistoryEdge();
                     m_nextBefore = page.value(QStringLiteral("next_before")).toVariant().toLongLong();
                     m_nextBeforeId = page.value(QStringLiteral("next_before_id")).toString();
                     acknowledgeOpenConversation();
@@ -1772,8 +1847,16 @@ void RpcClient::setChatDisappearing(const QString &jid, int seconds)
 
 void RpcClient::exportChat(const QString &jid, const QString &destinationUrl)
 {
-    const auto path = QUrl(destinationUrl).isLocalFile()
-        ? QUrl(destinationUrl).toLocalFile()
+    // The daemon cannot write to Android's content:// address: it writes a
+    // copy in the cache, which goes there after.
+    const bool content = isContentUrl(destinationUrl);
+    const auto staging = content ? cacheStagingDir(QStringLiteral("export")) : QString();
+    if (content && staging.isEmpty()) {
+        emit errorOccurred(tr("Could not export the chat."));
+        return;
+    }
+    const auto path = content ? QDir(staging).filePath(QStringLiteral("chat.txt"))
+        : QUrl(destinationUrl).isLocalFile() ? QUrl(destinationUrl).toLocalFile()
         : destinationUrl;
     if (jid.isEmpty() || path.isEmpty())
         return;
@@ -1782,9 +1865,21 @@ void RpcClient::exportChat(const QString &jid, const QString &destinationUrl)
                  // The native save dialog has already asked about replacing an
                  // existing file, so this request may do it.
                  {QStringLiteral("replace"), true}},
-                [this, path](const QJsonValue &, const QJsonObject &error) {
+                [this, path, content, staging, destinationUrl](const QJsonValue &, const QJsonObject &error) {
                     if (!error.isEmpty()) {
+                        if (content)
+                            QDir(staging).removeRecursively();
                         emit errorOccurred(error.value(QStringLiteral("message")).toString());
+                        return;
+                    }
+                    if (content) {
+                        const bool copied = copyIntoContent(path, destinationUrl);
+                        QDir(staging).removeRecursively();
+                        if (!copied) {
+                            emit errorOccurred(tr("Could not export the chat."));
+                            return;
+                        }
+                        emit noticeOccurred(tr("Chat exported to %1").arg(QFileInfo(destinationUrl).fileName()));
                         return;
                     }
                     emit noticeOccurred(tr("Chat exported to %1").arg(path));
@@ -1793,6 +1888,12 @@ void RpcClient::exportChat(const QString &jid, const QString &destinationUrl)
 
 void RpcClient::exportProfile(const QString &destinationUrl, bool includeMedia, bool deactivate)
 {
+    // A move retires this copy once the file is written; a file that then
+    // failed to reach Android's content:// address would lose the account.
+    if (isContentUrl(destinationUrl)) {
+        emit errorOccurred(tr("Account files cannot be saved here."));
+        return;
+    }
     const auto path = QUrl(destinationUrl).isLocalFile()
         ? QUrl(destinationUrl).toLocalFile()
         : destinationUrl;
@@ -1853,6 +1954,7 @@ void RpcClient::closeChat()
 		rememberMessages(previousJid, m_messages.items());
 	m_waitingRemoteHistory = false;
     m_loadingOlder = false;
+    noteHistoryEdge();
     clearComposerLinkPreview();
     m_selectedChat.clear();
     m_selectedPresence.clear();
@@ -3128,6 +3230,7 @@ void RpcClient::loadOlderMessages()
 		return;
     }
     m_loadingOlder = true;
+    noteHistoryEdge();
     const auto chatJid = m_selectedChat.value(QStringLiteral("jid")).toString();
     sendRequest(QStringLiteral("messages.list"),
                 {{QStringLiteral("chat_jid"), chatJid},
@@ -3136,6 +3239,7 @@ void RpcClient::loadOlderMessages()
                     if (m_selectedChat.value(QStringLiteral("jid")).toString() != chatJid)
                         return;
                     m_loadingOlder = false;
+                    noteHistoryEdge();
                     if (!error.isEmpty())
                         return;
                     const auto page = result.toObject();
@@ -3143,6 +3247,7 @@ void RpcClient::loadOlderMessages()
                     m_messages.prepend(loadedMessages);
                     upgradeSmallLinkPreviews(loadedMessages);
                     m_hasMore = page.value(QStringLiteral("has_more")).toBool();
+                    noteHistoryEdge();
                     m_nextBefore = page.value(QStringLiteral("next_before")).toVariant().toLongLong();
                     m_nextBeforeId = page.value(QStringLiteral("next_before_id")).toString();
 					if (!m_hasMore)
@@ -3161,6 +3266,17 @@ bool RpcClient::canLoadOlderMessages() const
     return m_hasMore || m_loadingOlder || m_waitingRemoteHistory;
 }
 
+void RpcClient::noteHistoryEdge()
+{
+    // Not waiting for the phone: it may never answer, and the official app
+    // shows the chat's start at once. Older messages that do come move it up.
+    const bool reached = !m_hasMore && !m_loadingOlder;
+    if (reached == m_historyStartReached)
+        return;
+    m_historyStartReached = reached;
+    emit historyStartReachedChanged();
+}
+
 void RpcClient::requestRemoteHistory()
 {
 	if (m_waitingRemoteHistory || m_messages.isEmpty() || m_selectedChat.isEmpty())
@@ -3172,6 +3288,18 @@ void RpcClient::requestRemoteHistory()
 		return;
 	m_requestedHistoryBoundaries.insert(boundary);
 	m_waitingRemoteHistory = true;
+	noteHistoryEdge();
+	// With nothing older the phone never answers; without an end to the wait
+	// the chat's start, and its encryption notice, never showed.
+	const auto request = ++m_remoteHistoryRequest;
+	const auto chatJid = m_selectedChat.value(QStringLiteral("jid")).toString();
+	QTimer::singleShot(m_remoteHistoryWaitMs, this, [this, request, chatJid] {
+		if (request != m_remoteHistoryRequest || !m_waitingRemoteHistory)
+			return;
+		m_waitingRemoteHistory = false;
+		m_lateHistoryChat = chatJid;
+		noteHistoryEdge();
+	});
 	sendRequest(QStringLiteral("history.request"),
 		{{QStringLiteral("chat_jid"), m_selectedChat.value(QStringLiteral("jid")).toString()},
 		 {QStringLiteral("limit"), 50}},
@@ -3179,6 +3307,7 @@ void RpcClient::requestRemoteHistory()
 			if (!error.isEmpty()) {
 				m_requestedHistoryBoundaries.remove(boundary);
 				m_waitingRemoteHistory = false;
+				noteHistoryEdge();
 			}
 		},
 		// Nobody asked for this page: scrolling did. The daemon refuses one
@@ -3193,6 +3322,7 @@ void RpcClient::loadRemoteHistoryPage()
 	if (m_loadingOlder || m_selectedChat.isEmpty())
 		return;
 	m_loadingOlder = true;
+	noteHistoryEdge();
 	const auto chatJid = m_selectedChat.value(QStringLiteral("jid")).toString();
 	// Older than what is on screen. The cursor from the opening page is 0 when
 	// that page was empty, and a conversation that has since been written in
@@ -3206,6 +3336,7 @@ void RpcClient::loadRemoteHistoryPage()
 		[this, chatJid](const QJsonValue &result, const QJsonObject &error) {
 			m_loadingOlder = false;
 			m_waitingRemoteHistory = false;
+			noteHistoryEdge();
 			if (!error.isEmpty() || m_selectedChat.value(QStringLiteral("jid")).toString() != chatJid)
 				return;
 			const auto page = result.toObject();
@@ -3213,6 +3344,7 @@ void RpcClient::loadRemoteHistoryPage()
 			m_messages.prepend(loadedMessages);
 			upgradeSmallLinkPreviews(loadedMessages);
 			m_hasMore = page.value(QStringLiteral("has_more")).toBool();
+			noteHistoryEdge();
 			m_nextBefore = page.value(QStringLiteral("next_before")).toVariant().toLongLong();
 			m_nextBeforeId = page.value(QStringLiteral("next_before_id")).toString();
 		});
@@ -3238,6 +3370,7 @@ void RpcClient::refreshOpenMessages()
 			m_messages.reset(loadedMessages);
 			upgradeSmallLinkPreviews(loadedMessages);
 			m_hasMore = page.value(QStringLiteral("has_more")).toBool();
+			noteHistoryEdge();
 			m_nextBefore = page.value(QStringLiteral("next_before")).toVariant().toLongLong();
 			m_nextBeforeId = page.value(QStringLiteral("next_before_id")).toString();
 			// One page is all the daemon serves. A reader who had scrolled
@@ -3250,7 +3383,8 @@ void RpcClient::refreshOpenMessages()
 		});
 }
 
-void RpcClient::sendMessage(const QString &text, const QString &replyTo, const QString &mentionText, const QVariantList &mentions)
+void RpcClient::sendMessage(const QString &text, const QString &replyTo, const QString &mentionText, const QVariantList &mentions,
+                            const QString &replyChatJid)
 {
     if (text.trimmed().isEmpty() || m_selectedChat.isEmpty())
         return;
@@ -3276,6 +3410,8 @@ void RpcClient::sendMessage(const QString &text, const QString &replyTo, const Q
         {QStringLiteral("reply_to"), replyTo},
     };
     if (!mentions.isEmpty()) params.insert(QStringLiteral("mentions"), QJsonArray::fromVariantList(mentions));
+    if (!replyTo.isEmpty() && replyChatJid.endsWith(QStringLiteral("@g.us")) && replyChatJid != chatJid)
+        params.insert(QStringLiteral("reply_chat_jid"), replyChatJid);
     const auto previewURL = m_composerLinkPreview.value(QStringLiteral("url")).toString();
     if (!previewURL.isEmpty() && text.contains(previewURL)) {
         auto wirePreview = m_composerLinkPreview;
@@ -3635,6 +3771,15 @@ void RpcClient::deleteMessage(const QString &messageId, const QString &senderJid
                  {QStringLiteral("message_id"), messageId}, {QStringLiteral("sender_jid"), senderJid}});
 }
 
+void RpcClient::deleteMessageForMe(const QString &messageId)
+{
+    if (m_selectedChat.isEmpty() || messageId.isEmpty())
+        return;
+    sendRequest(QStringLiteral("message.delete_for_me"),
+                {{QStringLiteral("chat_jid"), m_selectedChat.value(QStringLiteral("jid")).toString()},
+                 {QStringLiteral("message_id"), messageId}});
+}
+
 void RpcClient::reactMessage(const QString &messageId, const QString &senderJid, const QString &reaction)
 {
     if (m_selectedChat.isEmpty())
@@ -3818,6 +3963,7 @@ void RpcClient::startPairing()
     m_pairingCode.clear();
 	m_requestedHistoryBoundaries.clear();
 	m_waitingRemoteHistory = false;
+	noteHistoryEdge();
     emit pairingCodeChanged();
     sendRequest(QStringLiteral("pairing.start"), {});
 }
@@ -4429,6 +4575,41 @@ void RpcClient::loadStarredMessages(const QString &chatJid)
                 });
 }
 
+void RpcClient::unstarLoadedStarred()
+{
+    // From the list this client loaded, not from a copy QML hands back, so
+    // only messages the daemon itself reported as starred are touched.
+    for (const auto &value : std::as_const(m_starredMessages))
+        unstarStarredItem(value.toMap());
+}
+
+void RpcClient::unstarStarredMessages(const QStringList &ids)
+{
+    for (const auto &value : std::as_const(m_starredMessages)) {
+        const auto item = value.toMap();
+        if (ids.contains(item.value(QStringLiteral("id")).toString()))
+            unstarStarredItem(item);
+    }
+}
+
+void RpcClient::unstarStarredItem(const QVariantMap &item)
+{
+    const auto id = item.value(QStringLiteral("id")).toString();
+    const auto chat = item.value(QStringLiteral("chat_jid")).toString();
+    if (id.isEmpty() || chat.isEmpty())
+        return;
+    sendRequest(QStringLiteral("message.star"),
+                {{QStringLiteral("chat_jid"), chat}, {QStringLiteral("message_id"), id},
+                 {QStringLiteral("sender_jid"), item.value(QStringLiteral("sender_jid")).toString()},
+                 {QStringLiteral("from_me"), item.value(QStringLiteral("from_me")).toBool()},
+                 {QStringLiteral("starred"), false}},
+                [this](const QJsonValue &, const QJsonObject &error) {
+                    // The message.starred events reload the list.
+                    if (!error.isEmpty())
+                        emit errorOccurred(error.value(QStringLiteral("message")).toString());
+                });
+}
+
 void RpcClient::openFile(const QString &path)
 {
     if (!path.isEmpty())
@@ -4726,6 +4907,162 @@ QString RpcClient::prepareClipboardImage()
 	return QUrl::fromLocalFile(path).toString();
 }
 
+// previewablePhoto says whether a picked file is a photo the preview can show
+// and turn. It reads the file's first bytes, not its name: a file picked on
+// Android is a copy whose name may have no extension.
+bool RpcClient::previewablePhoto(const QString &localUrl) const
+{
+    const QUrl url(localUrl);
+    QImageReader reader(url.isLocalFile() ? url.toLocalFile() : localUrl);
+    reader.setDecideFormatFromContent(true);
+    static const QList<QByteArray> formats { "jpeg", "png", "webp", "bmp" };
+    return reader.canRead() && formats.contains(reader.format());
+}
+
+QString RpcClient::pickedFile(const QString &url)
+{
+    if (!isContentUrl(url))
+        return url;
+    QFile source(url);
+    // The name is the one the app holding the file gives it, so it is
+    // untrusted: no separator in it survives, and it stays in the folder.
+    auto name = QFileInfo(url).fileName().replace(QLatin1Char('/'), QLatin1Char('_')).replace(QLatin1Char('\\'), QLatin1Char('_'));
+    if (name.isEmpty() || name == QLatin1String(".") || name == QLatin1String(".."))
+        name = QStringLiteral("file");
+    if (name.size() > 120)
+        name = name.right(120);
+    const auto dir = cacheStagingDir(QStringLiteral("picked"));
+    QFile copy(dir.isEmpty() ? QString() : QDir(dir).filePath(name));
+    bool copied = !dir.isEmpty() && source.open(QIODevice::ReadOnly) && copy.open(QIODevice::WriteOnly);
+    while (copied && !source.atEnd()) {
+        const auto block = source.read(1024 * 1024);
+        copied = !(block.isEmpty() && source.error() != QFile::NoError) && copy.write(block) == block.size();
+    }
+    if (!copied) {
+        copy.remove();
+        emit errorOccurred(tr("Could not read the chosen file."));
+        return {};
+    }
+    return QUrl::fromLocalFile(copy.fileName()).toString();
+}
+
+// anchorRanges lists where a message's links of the given kinds sit in its
+// text, as { start, end, href }. A phone draws a dotted line under numbers,
+// addresses and dates, which Qt's text cannot, so the message draws it.
+//
+// It takes the TextEdit itself and finds the document it owns, because the
+// tests that build this file link no Qt Quick.
+QVariantList RpcClient::anchorRanges(QObject *textEdit, const QStringList &prefixes) const
+{
+    QVariantList ranges;
+    QTextDocument *text = textEdit ? textEdit->findChild<QTextDocument *>() : nullptr;
+    if (!text)
+        return ranges;
+    for (QTextBlock block = text->begin(); block.isValid(); block = block.next()) {
+        for (auto fragmentIt = block.begin(); !fragmentIt.atEnd(); ++fragmentIt) {
+            const QTextFragment fragment = fragmentIt.fragment();
+            const QString href = fragment.isValid() ? fragment.charFormat().anchorHref() : QString();
+            if (href.isEmpty() || std::none_of(prefixes.cbegin(), prefixes.cend(),
+                                               [&href](const QString &prefix) { return href.startsWith(prefix); }))
+                continue;
+            const int start = fragment.position();
+            const int end = start + fragment.length();
+            // An emoji inside a link is a fragment of its own; one link is one range.
+            if (!ranges.isEmpty()) {
+                auto last = ranges.last().toMap();
+                if (last.value(QStringLiteral("end")).toInt() == start && last.value(QStringLiteral("href")).toString() == href) {
+                    last.insert(QStringLiteral("end"), end);
+                    ranges.last() = last;
+                    continue;
+                }
+            }
+            ranges.append(QVariantMap{{QStringLiteral("start"), start}, {QStringLiteral("end"), end},
+                                      {QStringLiteral("href"), href}});
+        }
+    }
+    return ranges;
+}
+
+// debugLogging is on with `adb shell setprop debug.whatsappgo.logs 1` on
+// Android, or WHATSAPPGO_DEBUG_LOGS=1 elsewhere. The window then logs what
+// cannot be watched from outside, such as each step of a pinch.
+bool RpcClient::debugLogging() const
+{
+#ifdef Q_OS_ANDROID
+    char value[PROP_VALUE_MAX] = {0};
+    return __system_property_get("debug.whatsappgo.logs", value) > 0 && value[0] == '1';
+#else
+    return qEnvironmentVariable("WHATSAPPGO_DEBUG_LOGS") == QLatin1String("1");
+#endif
+}
+
+bool RpcClient::nativeVoiceAvailable() const
+{
+#ifdef Q_OS_ANDROID
+    return QJniObject::callStaticMethod<jboolean>("org/whatsappgo/app/VoiceRecording", "available", "()Z");
+#else
+    return false;
+#endif
+}
+
+bool RpcClient::startNativeVoice(const QString &path)
+{
+#ifdef Q_OS_ANDROID
+    const QJniObject context = QNativeInterface::QAndroidApplication::context();
+    return QJniObject::callStaticMethod<jboolean>(
+        "org/whatsappgo/app/VoiceRecording", "start", "(Landroid/content/Context;Ljava/lang/String;)Z",
+        context.object(), QJniObject::fromString(localFilePath(path)).object<jstring>());
+#else
+    Q_UNUSED(path);
+    return false;
+#endif
+}
+
+bool RpcClient::stopNativeVoice()
+{
+#ifdef Q_OS_ANDROID
+    return QJniObject::callStaticMethod<jboolean>("org/whatsappgo/app/VoiceRecording", "stop", "()Z");
+#else
+    return false;
+#endif
+}
+
+bool RpcClient::pauseNativeVoice()
+{
+#ifdef Q_OS_ANDROID
+    return QJniObject::callStaticMethod<jboolean>("org/whatsappgo/app/VoiceRecording", "pause", "()Z");
+#else
+    return false;
+#endif
+}
+
+bool RpcClient::resumeNativeVoice()
+{
+#ifdef Q_OS_ANDROID
+    return QJniObject::callStaticMethod<jboolean>("org/whatsappgo/app/VoiceRecording", "resume", "()Z");
+#else
+    return false;
+#endif
+}
+
+qreal RpcClient::nativeVoiceLevel()
+{
+#ifdef Q_OS_ANDROID
+    return QJniObject::callStaticMethod<jfloat>("org/whatsappgo/app/VoiceRecording", "level", "()F");
+#else
+    return 0;
+#endif
+}
+
+void RpcClient::hapticTick()
+{
+#ifdef Q_OS_ANDROID
+    const QJniObject context = QNativeInterface::QAndroidApplication::context();
+    QJniObject::callStaticMethod<void>("org/whatsappgo/app/VoiceRecording", "haptic",
+                                       "(Landroid/content/Context;)V", context.object());
+#endif
+}
+
 // rotatedImage writes a turned copy of a picture. The preview turns what is on
 // screen, and the file was sent untouched: the picture arrived the way the
 // camera wrote it, with the turning the reader had asked for thrown away.
@@ -4789,6 +5126,15 @@ void RpcClient::saveImage(const QString &path, const QString &destination)
 	const auto destinationPath = localFilePath(destination);
 	if (sourcePath.isEmpty() || destinationPath.isEmpty()) {
 		emit errorOccurred(tr("Could not save this image."));
+		return;
+	}
+	// Android's save dialog gives a content:// address, which QSaveFile
+	// cannot replace by renaming.
+	if (isContentUrl(destination)) {
+		if (copyIntoContent(sourcePath, destination))
+			emit noticeOccurred(tr("Image saved"));
+		else
+			emit errorOccurred(tr("Could not save this image."));
 		return;
 	}
 	if (QFileInfo(sourcePath).absoluteFilePath() == QFileInfo(destinationPath).absoluteFilePath()) {

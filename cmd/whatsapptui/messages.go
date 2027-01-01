@@ -252,7 +252,8 @@ func (a *app) acknowledgeOpen() tea.Cmd {
 // to send receipts, and a message arriving after that stayed unread until the
 // conversation was opened again.
 func (a *app) acknowledgeIncoming(message model.Message) tea.Cmd {
-	if message.FromMe || message.ID == "" || !a.takesReceipts() {
+	// A timer notice is the daemon's own note, not something anyone sent.
+	if message.FromMe || message.ID == "" || message.Kind == "timer" || !a.takesReceipts() {
 		return nil
 	}
 	return a.quiet("chat.read", map[string]any{
@@ -713,7 +714,8 @@ func (a *app) who(message model.Message, group bool) string {
 	if message.FromMe {
 		return "You"
 	}
-	for _, candidate := range []string{message.SenderName, pick(group, "", a.open.Title), shortJID(message.SenderJID)} {
+	// The name the phone saved them under first, as the desktop names them.
+	for _, candidate := range []string{message.SenderContact, message.SenderName, pick(group, "", a.open.Title), shortJID(message.SenderJID)} {
 		if name := safeLine(candidate); name != "" {
 			return name
 		}
@@ -859,6 +861,14 @@ func mediaPlaceholder(message model.Message) string {
 		return bracket("scheduled message", "your phone shows it at its time", "")
 	case "system":
 		return ""
+	case "timer":
+		if message.TimerSeconds <= 0 {
+			return bracket("disappearing messages off", "")
+		}
+		if message.TimerSeconds%86400 == 0 && message.TimerSeconds > 86400 {
+			return bracket("disappearing messages on", "", plural(int(message.TimerSeconds/86400), "day", "days"))
+		}
+		return bracket("disappearing messages on", "", plural(int((message.TimerSeconds+3599)/3600), "hour", "hours"))
 	}
 	return bracket(safeLine(message.Kind), message.MediaName, humanSize(message.MediaSize))
 }

@@ -391,7 +391,11 @@ The sticker fields are display metadata, not upload paths accepted from a peer.
 | Method | Parameters | Result/action |
 | --- | --- | --- |
 | `rpc.discover` | `{}` | API metadata |
-| `status.get` | `{}` | Connection status: `user_jid` is the linked account and `user_phone` its number as WhatsApp writes it (`+57 311 2522689`). After WhatsApp logs the device out, `state` is `logged_out` and `last_error` carries WhatsApp's reason code, until the profile is linked again |
+<<<<<<< HEAD
+| `status.get` | `{}` | Connection status: `user_jid` is the linked account and `user_phone` its number as WhatsApp writes it (`+57 300 1234567`), `user_lid` its LID. After WhatsApp logs the device out, `state` is `logged_out` and `last_error` carries WhatsApp's reason code, until the profile is linked again |
+=======
+| `status.get` | `{}` | Connection status: `user_jid` is the linked account and `user_phone` its number as WhatsApp writes it (`+57 300 1234567`). After WhatsApp logs the device out, `state` is `logged_out` and `last_error` carries WhatsApp's reason code, until the profile is linked again |
+>>>>>>> privacy-numbers
 | `bugreport.environment` | `{}` | Safe environment `fields`, `rendered` text, fixed `program: "whatsappgo"`, intake `endpoint`, public `public_url`, and `authenticated_available` (local key present and readable, not server-validated) |
 | `bugreport.submit` | `subject`, `body` | Submit to Jabali Bugs Intake and return `{ "url": "..." }`; requires a daemon-side intake key. See [bug reporting](BUG_REPORTING.md) |
 | `update.status` | `{}` | The installed version, any newer release, and whether this build can install one |
@@ -402,7 +406,7 @@ The sticker fields are display metadata, not upload paths accepted from a peer.
 | `pairing.phone` | `phone` | Return a phone-pairing code. The daemon keeps watching for the phone to accept it, and reports `pairing.success` when it does |
 | `account.logout` | `{}` | Unlink the profile; destructive |
 | `profile.export` | `path`, `include_media` | Write the account to a portable archive; see [moving an account](#moving-an-account-to-another-machine). The archive carries the device credentials |
-| `chats.list` | `limit`, `offset`, `query`, `archived` | Chat array; optional `last_message_sender_jid` and `last_message_sender_name` identify the preview's sender. Group sender names prefer locally saved contact names (including PN/LID aliases), then the message's push name. `scheduled_count` is how many messages are written and waiting to go in that chat; a conversation with one is listed even when nothing has been said in it yet, and sorts by whichever is later, its last message or its most recent scheduling. A direct chat with someone the phone has not saved, and who is not a business, also has `unsaved_number`, the number as WhatsApp writes it (`+57 310 8863302`), and `push_name`, the name the person gave themselves: WhatsApp titles such a chat by the number and shows the name as `~name`. `title` keeps the name either way. `chats.search` and `chat.info`'s `chat` carry the same two fields, and `chats.search` also matches a chat's phone number when the chat is kept under its LID. |
+| `chats.list` | `limit`, `offset`, `query`, `archived` | Chat array; optional `last_message_sender_jid` and `last_message_sender_name` identify the preview's sender. Group sender names prefer locally saved contact names (including PN/LID aliases), then the message's push name. `scheduled_count` is how many messages are written and waiting to go in that chat; a conversation with one is listed even when nothing has been said in it yet, and sorts by whichever is later, its last message or its most recent scheduling. A direct chat with someone the phone has not saved, and who is not a business, also has `unsaved_number`, the number as WhatsApp writes it (`+57 300 7654321`), and `push_name`, the name the person gave themselves: WhatsApp titles such a chat by the number and shows the name as `~name`. `title` keeps the name either way. `chats.search` and `chat.info`'s `chat` carry the same two fields, and `chats.search` also matches a chat's phone number when the chat is kept under its LID. |
 | `chats.archived_count` | `{}` | Archived count |
 | `chats.unread_count` | `{}` | Exact unread-message total for the profile's visible chats |
 | `chat.info` | `chat_jid` | Contact/chat metadata, phone alias, exact shared-content counts, and a six-item preview |
@@ -429,7 +433,7 @@ The sticker fields are display metadata, not upload paths accepted from a peer.
 | `channels.list` | `{}` | Followed channels, each with its `role`, `avatar_path` (the channel's picture, when it has one), and the newest post kept here: `last_message_preview`, `last_message_at` and `unread_count` |
 | `communities.list` | `{}` | Joined communities |
 | `community.create` | `name` | Create a community and return its metadata; trimmed name 1–100 Unicode characters, no controls, requires a connected WhatsApp session |
-| `messages.list` | `chat_jid`, `before`, `before_id`, `limit` | Message page with pagination cursor; newest page also supplies `unread_count` and `first_unread_id` when available, for a stable unread divider |
+| `messages.list` | `chat_jid`, `before`, `before_id`, `limit` | Message page with pagination cursor; newest page also supplies `unread_count` and `first_unread_id` when available, for a stable unread divider. A group message from someone else also has `sender_contact`, the name this phone saved the sender under (found on the LID or the number), or, for someone not saved, `sender_phone`, their number as WhatsApp writes it; `sender_name` stays the name they gave themselves. `sender_avatar_path` is the sender's picture when this computer has one (the picture of their own chat); `chat.avatar` with the sender's address fetches a missing one. A reply also has `reply_sender_jid`, the quoted writer's address, and in a group `reply_sender_contact` or `reply_sender_phone`, named the same way. Live `message.upsert` events carry the same fields. Names are plain text, not markup. |
 | `messages.search` | `query`, `limit` | Local text-search results |
 | `messages.on_date` | `chat_jid`, `start`, `end` | First locally stored message in the half-open millisecond range `[start,end)`. Returns `chat_jid` and `message_id` (empty if none). Supply local midnight and the next local midnight to preserve DST days. Read-only; rejects invalid ranges or intervals longer than 26 hours. |
 | `link.preview` | `text` | Open Graph metadata and thumbnail bytes |
@@ -443,10 +447,11 @@ The sticker fields are display metadata, not upload paths accepted from a peer.
 | `message.pin` | `chat_jid`, `message_id`, `sender_jid`, `duration_seconds` | Pin for 86400, 604800, or 2592000 seconds |
 | `message.unpin` | `chat_jid`, `message_id`, `sender_jid` | Remove the chat's pinned message |
 | `message.star` | `chat_jid`, `message_id`, `sender_jid`, `from_me`, `starred` | Star or unstar for the whole account |
-| `messages.starred` | `limit`, optional `chat_jid` | Starred messages newest first; omit `chat_jid` or leave it empty for all chats. The chat filter resolves aliases and is applied before the limit. |
+| `messages.starred` | `limit`, optional `chat_jid` | Starred messages newest first; omit `chat_jid` or leave it empty for all chats. The chat filter resolves aliases and is applied before the limit. A group message from someone else has `sender_contact`, `sender_phone` and `sender_avatar_path`, as in `messages.list`. |
 | `message.forward` | `chat_jid`, `message_id`, `to_chat_jid` | Re-send into another chat, marked as forwarded. Media must be downloaded first; a missing attachment returns an error, never a caption-only text forward. |
 | `message.edit` | `chat_jid`, `message_id`, `text` | Edit eligible sent text |
 | `message.delete` | `chat_jid`, `message_id`, `sender_jid` | Delete an eligible message for everyone |
+| `message.delete_for_me` | `chat_jid`, `message_id` | Delete any stored message for this account only, on every linked device, as WhatsApp's "Delete for me" does; the others in the chat keep it. The message's key is read from the stored message. Emits `message.deleted` with `chat_jid` and `message_id`, which also arrives when the phone or another device deleted a message for this account. |
 | `message.revisions` | `chat_jid`, `message_id` | Every earlier version of one message, oldest first: `revision`, `body`, `kind`, `recorded_at` (when that version stopped being current) and `reason` (`edited` or `deleted`). A deleted message keeps its text here and nowhere else. Versions are kept from the moment this daemon version stores them, so a message corrected earlier returns an empty list. |
 | `message.receipts` | `chat_jid`, `message_id` | For a message you sent to a group: each member whose phone reported on it, with `jid`, `delivered_at`, `read_at` and `played_at` in Unix milliseconds (0 means not yet). Members who have not received it yet are not listed. Receipts are kept from the moment this daemon version stores them, so an older message returns an empty list. |
 | `contact.resolve` | `phone` | Validate number and return/create its chat |
@@ -462,7 +467,9 @@ zero if unknown), `creator`, `participant_count`, `participants`, `is_member`,
 send messages and this account is not an admin; WhatsApp refuses a message sent
 there, so clients offer no message box. Each member has `jid`, `aliases`, `name`,
 `phone` (without `+`) and `avatar_path` when available, `is_self`, `is_admin`,
-and `is_owner`. LID and phone aliases refer to the same person. An uncached avatar
+and `is_owner`. A member this phone saved also has `contact_name` and
+`contact_first_name`; `push_name` is the name they gave themselves, when known.
+LID and phone aliases refer to the same person. An uncached avatar
 can be requested using `chat.avatar`; group info does not download every photo.
 
 `group.set_info` requires the optional `gateway.GroupInfoEditor` capability.

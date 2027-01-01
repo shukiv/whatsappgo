@@ -491,8 +491,8 @@ func TestSyncDirectoryContactMergesPhoneAndLIDHistory(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	ctx := context.Background()
-	pn := types.NewJID("573112522689", types.DefaultUserServer)
-	lid := types.NewJID("201850896818405", types.HiddenUserServer)
+	pn := types.NewJID("573001234567", types.DefaultUserServer)
+	lid := types.NewJID("100000000000099", types.HiddenUserServer)
 	for _, message := range []model.Message{
 		{ID: "old-phone", ChatJID: pn.String(), Timestamp: 1, Kind: "text", Body: "older history", Status: "received"},
 		{ID: "new-lid", ChatJID: lid.String(), Timestamp: 2, Kind: "text", Body: "newer history", Status: "received"},
@@ -525,7 +525,7 @@ func TestAuthoritativeContactNameDoesNotUsePushName(t *testing.T) {
 	if got := authoritativeContactName(types.ContactInfo{PushName: "zone yalo"}); got != "" {
 		t.Fatalf("push-only contact name was treated as authoritative: %q", got)
 	}
-	if got := authoritativeContactName(types.ContactInfo{FullName: "Adony Robles Lopez", PushName: "zone yalo"}); got != "Adony Robles Lopez" {
+	if got := authoritativeContactName(types.ContactInfo{FullName: "Jamie Doe Lopez", PushName: "zone yalo"}); got != "Jamie Doe Lopez" {
 		t.Fatalf("full contact name was not preferred: %q", got)
 	}
 }
@@ -651,7 +651,7 @@ func TestHistorySyncDoesNotReplaceResolvedContactNameWithPushName(t *testing.T) 
 	t.Cleanup(func() { _ = st.Close() })
 	ctx := context.Background()
 	const jid = "alice@s.whatsapp.net"
-	if err := st.UpsertChat(ctx, model.Chat{JID: jid, Title: "Adony Robles Lopez"}); err != nil {
+	if err := st.UpsertChat(ctx, model.Chat{JID: jid, Title: "Jamie Doe Lopez"}); err != nil {
 		t.Fatal(err)
 	}
 	c := &Client{store: st}
@@ -666,7 +666,7 @@ func TestHistorySyncDoesNotReplaceResolvedContactNameWithPushName(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if chat.Title != "Adony Robles Lopez" {
+	if chat.Title != "Jamie Doe Lopez" {
 		t.Fatalf("history push name replaced resolved contact name: %q", chat.Title)
 	}
 }
@@ -773,12 +773,12 @@ func TestCachedLinkPreviewStoresSenderPicture(t *testing.T) {
 }
 
 func TestVCardParsing(t *testing.T) {
-	const card = "BEGIN:VCARD\r\nVERSION:3.0\r\nN:Robles;Adony;;;\r\nFN:Adony Robles\r\n" +
-		"TEL;type=CELL;type=VOICE;waid=573112522689:+57 311 2522689\r\nEND:VCARD"
-	if got := phoneFromVCard(card); got != "+57 311 2522689" {
+	const card = "BEGIN:VCARD\r\nVERSION:3.0\r\nN:Doe;Jamie;;;\r\nFN:Jamie Doe\r\n" +
+		"TEL;type=CELL;type=VOICE;waid=573001234567:+57 300 1234567\r\nEND:VCARD"
+	if got := phoneFromVCard(card); got != "+57 300 1234567" {
 		t.Fatalf("phone = %q", got)
 	}
-	if got := nameFromVCard(card); got != "Adony Robles" {
+	if got := nameFromVCard(card); got != "Jamie Doe" {
 		t.Fatalf("name = %q", got)
 	}
 	if phoneFromVCard("BEGIN:VCARD\r\nFN:No Number\r\nEND:VCARD") != "" {
@@ -861,12 +861,12 @@ func TestMessageFromEventReadsSharedContact(t *testing.T) {
 	evt := &waEvents.Message{
 		Info: types.MessageInfo{MessageSource: types.MessageSource{Chat: types.NewJID("1", types.DefaultUserServer)}, ID: "c1", Timestamp: time.Unix(1, 0)},
 		Message: &waE2E.Message{ContactMessage: &waE2E.ContactMessage{
-			DisplayName: proto.String("Adony Robles"),
-			Vcard:       proto.String("BEGIN:VCARD\r\nFN:Adony Robles\r\nTEL;waid=573112522689:+57 311 2522689\r\nEND:VCARD"),
+			DisplayName: proto.String("Jamie Doe"),
+			Vcard:       proto.String("BEGIN:VCARD\r\nFN:Jamie Doe\r\nTEL;waid=573001234567:+57 300 1234567\r\nEND:VCARD"),
 		}},
 	}
 	m := messageFromEvent(evt)
-	if m.Kind != "contact" || m.ContactName != "Adony Robles" || m.ContactPhone != "+57 311 2522689" || m.ContactCount != 1 {
+	if m.Kind != "contact" || m.ContactName != "Jamie Doe" || m.ContactPhone != "+57 300 1234567" || m.ContactCount != 1 {
 		t.Fatalf("shared contact not read: %#v", m)
 	}
 }
@@ -2022,5 +2022,185 @@ func TestStatusUpdatesFromBeforeLinkingAreKept(t *testing.T) {
 	if len(groups) != 1 || len(groups[0].Items) != 1 || groups[0].Items[0].Body != "Feliz Navidad" ||
 		groups[0].SenderJID != "573000000001@s.whatsapp.net" {
 		t.Fatalf("status groups = %+v, want George's one update", groups)
+	}
+}
+
+// Android's conversation notification names each message's writer beside
+// it, so the notifier gets the writer and the message apart, not only the
+// "Writer: message" line the desktop shows.
+func TestAGroupNotificationCarriesItsWriterApart(t *testing.T) {
+	st, err := localstore.OpenMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	ctx := context.Background()
+	group := types.NewJID("120363000000000001", types.GroupServer)
+	writer := types.NewJID("573001234567", types.DefaultUserServer)
+	// Pictures on file keep the notifications from fetching them.
+	for _, chat := range []model.Chat{
+		{JID: group.String(), Title: "Book club", AvatarPath: "/nonexistent/group.jpg"},
+		{JID: writer.String(), Title: "Carl", AvatarPath: "/nonexistent/carl.jpg"},
+	} {
+		if err := st.UpsertChat(ctx, chat); err != nil {
+			t.Fatal(err)
+		}
+	}
+	notifier := &recordingNotifier{got: make(chan notify.Message, 2)}
+	c := &Client{store: st, baseCtx: ctx, notifier: notifier, subs: make(map[uint64]func(gateway.Event))}
+	receive := func(chat types.JID, isGroup bool, id string) notify.Message {
+		c.handleMessage(&waEvents.Message{
+			Info: types.MessageInfo{MessageSource: types.MessageSource{Chat: chat, Sender: writer, IsGroup: isGroup},
+				ID: id, PushName: "Carl", Timestamp: time.UnixMilli(5)},
+			Message: &waE2E.Message{Conversation: proto.String("see you at eight")},
+		})
+		select {
+		case shown := <-notifier.got:
+			return shown
+		case <-time.After(2 * time.Second):
+			t.Fatalf("no notification for %s", id)
+			return notify.Message{}
+		}
+	}
+	inGroup := receive(group, true, "group-1")
+	if inGroup.Body != "Carl: see you at eight" || inGroup.Sender != "Carl" || inGroup.SenderJID == "" || inGroup.Text != "see you at eight" || !inGroup.Group {
+		t.Fatalf("a group's notification: %#v", inGroup)
+	}
+	direct := receive(writer, false, "direct-1")
+	if direct.Body != "see you at eight" || direct.Sender != "" || direct.SenderJID != "" || direct.Text != "see you at eight" || direct.Group {
+		t.Fatalf("a one-to-one notification: %#v", direct)
+	}
+}
+
+// WhatsApp shows an edited message at the time it was sent, with "Edited"
+// beside it. Taking the edit's own time moved the message and showed when it
+// was corrected instead.
+func TestAnEditKeepsTheTimeTheMessageWasSent(t *testing.T) {
+	st, err := localstore.OpenMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	ctx := context.Background()
+	chat := types.NewJID("573001234567", types.DefaultUserServer)
+	sent := time.Now().Add(-time.Hour).Truncate(time.Second)
+	if err := st.UpsertMessage(ctx, model.Message{ID: "original", ChatJID: chat.String(), SenderJID: chat.String(), Timestamp: sent.UnixMilli(), Kind: "text", Body: "first words", Status: "received"}, "Karen", false); err != nil {
+		t.Fatal(err)
+	}
+	c := &Client{store: st}
+	c.handleMessage(&waEvents.Message{
+		Info:   types.MessageInfo{MessageSource: types.MessageSource{Chat: chat, Sender: chat}, ID: "edit-stanza", Timestamp: sent.Add(2 * time.Minute)},
+		IsEdit: true,
+		Message: &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{
+			Type:          waE2E.ProtocolMessage_MESSAGE_EDIT.Enum(),
+			Key:           &waCommon.MessageKey{ID: proto.String("original")},
+			EditedMessage: &waE2E.Message{Conversation: proto.String("better words")},
+		}},
+	})
+	got, err := st.GetMessage(ctx, chat.String(), "original")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Body != "better words" || !got.Edited || got.Timestamp != sent.UnixMilli() {
+		t.Fatalf("the edited message: body %q edited %v at %v, sent at %v", got.Body, got.Edited, time.UnixMilli(got.Timestamp), sent)
+	}
+}
+
+// Only the writer may edit a message, as in WhatsApp's apps. Anyone in a group
+// could otherwise send an edit keyed to another member's message and put their
+// own words into it.
+func TestOnlyTheWriterCanEditTheirMessageInAGroup(t *testing.T) {
+	st, err := localstore.OpenMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	ctx := context.Background()
+	group := types.NewJID("120363000000000001", types.GroupServer)
+	writer := types.NewJID("573001110001", types.DefaultUserServer)
+	other := types.NewJID("573001110002", types.DefaultUserServer)
+	sent := time.Now().Add(-time.Hour).Truncate(time.Second)
+	if err := st.UpsertMessage(ctx, model.Message{ID: "original", ChatJID: group.String(), SenderJID: writer.String(), Timestamp: sent.UnixMilli(), Kind: "text", Body: "what I wrote", Status: "received"}, "", false); err != nil {
+		t.Fatal(err)
+	}
+	c := &Client{store: st}
+	edit := func(id string, from types.JID, text string) {
+		c.handleMessage(&waEvents.Message{
+			Info:   types.MessageInfo{MessageSource: types.MessageSource{Chat: group, Sender: from, IsGroup: true}, ID: types.MessageID("edit-" + text), PushName: "Ana", Timestamp: sent.Add(time.Minute)},
+			IsEdit: true,
+			Message: &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{
+				Type:          waE2E.ProtocolMessage_MESSAGE_EDIT.Enum(),
+				Key:           &waCommon.MessageKey{ID: proto.String(id)},
+				EditedMessage: &waE2E.Message{Conversation: proto.String(text)},
+			}},
+		})
+	}
+	edit("original", other, "words put in my mouth")
+	if got, _ := st.GetMessage(ctx, group.String(), "original"); got.Body != "what I wrote" || got.Edited {
+		t.Fatalf("another member's edit was taken: %q edited %v", got.Body, got.Edited)
+	}
+	onAnotherDevice := writer
+	onAnotherDevice.Device = 5
+	edit("original", onAnotherDevice, "what I meant")
+	if got, _ := st.GetMessage(ctx, group.String(), "original"); got.Body != "what I meant" || !got.Edited {
+		t.Fatalf("the writer's own edit was refused: %q edited %v", got.Body, got.Edited)
+	}
+	edit("never-seen", other, "a message nobody wrote")
+	if got, err := st.GetMessage(ctx, group.String(), "never-seen"); err == nil {
+		t.Fatalf("an edit for a message not stored here became one: %#v", got)
+	}
+}
+
+// A message is kept by its chat and ID, so one sent again under another
+// writer's ID must not replace theirs: not as a plain message in a group, and
+// not as an edit of somebody else's status.
+func TestAnotherWriterCannotReuseAMessageID(t *testing.T) {
+	st, err := localstore.OpenMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	ctx := context.Background()
+	group := types.NewJID("120363000000000001", types.GroupServer)
+	writer := types.NewJID("573001110001", types.DefaultUserServer)
+	other := types.NewJID("573001110002", types.DefaultUserServer)
+	sent := time.Now().Add(-time.Hour).Truncate(time.Second)
+	for _, chat := range []types.JID{group, types.StatusBroadcastJID} {
+		if err := st.UpsertMessage(ctx, model.Message{ID: "original", ChatJID: chat.String(), SenderJID: writer.String(), Timestamp: sent.UnixMilli(), Kind: "text", Body: "what I wrote", Status: "received"}, "", false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := &Client{store: st}
+	c.handleMessage(&waEvents.Message{
+		Info:    types.MessageInfo{MessageSource: types.MessageSource{Chat: group, Sender: other, IsGroup: true}, ID: "original", PushName: "Ana", Timestamp: sent.Add(time.Minute)},
+		Message: &waE2E.Message{Conversation: proto.String("a message under your ID")},
+	})
+	c.handleMessage(&waEvents.Message{
+		Info:   types.MessageInfo{MessageSource: types.MessageSource{Chat: types.StatusBroadcastJID, Sender: other}, ID: "status-edit", PushName: "Ana", Timestamp: sent.Add(time.Minute)},
+		IsEdit: true,
+		Message: &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{
+			Type:          waE2E.ProtocolMessage_MESSAGE_EDIT.Enum(),
+			Key:           &waCommon.MessageKey{ID: proto.String("original")},
+			EditedMessage: &waE2E.Message{Conversation: proto.String("words in your status")},
+		}},
+	})
+	for _, chat := range []types.JID{group, types.StatusBroadcastJID} {
+		if got, _ := st.GetMessage(ctx, chat.String(), "original"); got.Body != "what I wrote" || got.SenderJID != writer.String() {
+			t.Fatalf("in %s another writer replaced the message: %q from %s", chat, got.Body, got.SenderJID)
+		}
+	}
+}
+
+// A private reply to a group's message shows the copy its context carries,
+// the writer named without their device.
+func TestWithQuotedCopyReadsTheQuoteItCarries(t *testing.T) {
+	var m model.Message
+	withQuotedCopy(&m, &waE2E.ContextInfo{
+		StanzaID:      proto.String("3EB0AAAA"),
+		Participant:   proto.String("15550000001:3@s.whatsapp.net"),
+		QuotedMessage: &waE2E.Message{Conversation: proto.String("Group plan")},
+	})
+	if m.ReplyPreview != "Group plan" || m.ReplySenderJID != "15550000001@s.whatsapp.net" || m.ReplySender == "" {
+		t.Fatalf("preview %q, sender %q (%q)", m.ReplyPreview, m.ReplySender, m.ReplySenderJID)
 	}
 }

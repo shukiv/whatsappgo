@@ -144,10 +144,11 @@ covers it.
 
 - [ ] `media.shared` — Page media, documents or links across every chat
 
-## message (19)
+## message (20)
 
 - [ ] `message.answer_prompt` — Press one of the answers a received question offered; the choice must be one that question carried
 - [x] `message.delete` — Delete a message for everyone
+- [ ] `message.delete_for_me` — Delete a message for this account only, on every linked device; the others in the chat keep it
 - [ ] `message.download` — Download and cache message media
 - [x] `message.edit` — Edit a sent text message
 - [x] `message.forward` — Forward a message into another conversation

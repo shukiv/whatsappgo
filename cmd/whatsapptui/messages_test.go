@@ -241,6 +241,30 @@ func TestMediaIsNamedRatherThanDrawn(t *testing.T) {
 	}
 }
 
+// A change of the conversation's timer is named, with how long messages now
+// last, and being the daemon's own note it is never acknowledged.
+func TestATimerChangeIsNamedAndNotAcknowledged(t *testing.T) {
+	fake := newFakeDaemon().answer("messages.list", aliceMessages())
+	current := driveFake(t, fake, aliceChat(), press("enter"))
+	fake.forget()
+	for _, change := range []model.Message{
+		{ID: "timer-1", ChatJID: alice, SenderJID: alice, Timestamp: noon + 60_000, Kind: "timer", TimerSeconds: 86400},
+		{ID: "timer-2", ChatJID: alice, SenderJID: alice, Timestamp: noon + 120_000, Kind: "timer", TimerSeconds: 7776000},
+		{ID: "timer-3", ChatJID: alice, SenderJID: alice, Timestamp: noon + 180_000, Kind: "timer"},
+	} {
+		current = pump(t, current, eventMsg(rpc.Event{Event: "message.upsert", Data: change}))
+	}
+	view := current.View()
+	for _, wanted := range []string{"[disappearing messages on · 24 hours]", "[disappearing messages on · 90 days]", "[disappearing messages off]"} {
+		if !strings.Contains(view, wanted) {
+			t.Fatalf("the conversation does not name %q:\n%s", wanted, view)
+		}
+	}
+	if sent := fake.calls("chat.read"); len(sent) != 0 {
+		t.Fatalf("a timer notice was acknowledged: %v", sent)
+	}
+}
+
 // Every one of these fields was written by somebody else, and a terminal obeys
 // some characters instead of printing them. Not one of them may carry an
 // escape sequence through to the terminal.
@@ -302,5 +326,19 @@ func TestMovingTheCursorThroughTheListAsksForNothing(t *testing.T) {
 	}), press("j"), press("j"), press("k"))
 	if asked := fake.calls(""); len(asked) != 0 {
 		t.Fatalf("moving the cursor asked the daemon for %v", asked)
+	}
+}
+
+// A group sender goes by the name the phone saved them under, as on the
+// desktop, and by their own name only when there is none.
+func TestGroupSenderGoesByTheSavedName(t *testing.T) {
+	a := &app{}
+	saved := model.Message{SenderJID: "100000000000098@lid", SenderName: "Bob", SenderContact: "Roberto Díaz"}
+	unsaved := model.Message{SenderJID: "100000000000099@lid", SenderName: "NIGHTOWL"}
+	if got := a.who(saved, true); got != "Roberto Díaz" {
+		t.Fatalf("saved sender reads %q", got)
+	}
+	if got := a.who(unsaved, true); got != "NIGHTOWL" {
+		t.Fatalf("unsaved sender reads %q", got)
 	}
 }

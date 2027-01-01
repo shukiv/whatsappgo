@@ -13,6 +13,7 @@ import (
 	"github.com/shukiv/whatsappgo/internal/model"
 	"go.mau.fi/whatsmeow"
 	waE2E "go.mau.fi/whatsmeow/proto/waE2E"
+	waStore "go.mau.fi/whatsmeow/store"
 	"go.mau.fi/whatsmeow/types"
 	"google.golang.org/protobuf/proto"
 )
@@ -369,11 +370,11 @@ func TestAPersonsAboutIsRead(t *testing.T) {
 		asked = append(asked, jids...)
 		filed := jids[0]
 		if filed.Server == types.HiddenUserServer {
-			filed = types.NewJID("573108863302", types.DefaultUserServer)
+			filed = types.NewJID("573007654321", types.DefaultUserServer)
 		}
 		return map[types.JID]types.UserInfo{filed: {Status: "Out walking the dog"}}, nil
 	}
-	for _, address := range []string{"573108863302@s.whatsapp.net", "114916346343611:17@lid"} {
+	for _, address := range []string{"573007654321@s.whatsapp.net", "100000000000077:17@lid"} {
 		about, err := c.ContactAbout(context.Background(), address)
 		if err != nil || about != "Out walking the dog" {
 			t.Fatalf("%s: About %q, %v", address, about, err)
@@ -437,8 +438,8 @@ func TestTheAddressBookListsSavedPeopleOnce(t *testing.T) {
 
 func TestTheStatusCarriesThisAccountsNumberAsWhatsAppWritesIt(t *testing.T) {
 	for jid, want := range map[string]string{
-		"573112522689:3@s.whatsapp.net": "+57 311 2522689",
-		"573112522689@s.whatsapp.net":   "+57 311 2522689",
+		"573001234567:3@s.whatsapp.net": "+57 300 1234567",
+		"573001234567@s.whatsapp.net":   "+57 300 1234567",
 		"100000000000001@lid":           "",
 		"":                              "",
 	} {
@@ -447,8 +448,14 @@ func TestTheStatusCarriesThisAccountsNumberAsWhatsAppWritesIt(t *testing.T) {
 		}
 	}
 	c := newConflictClient(t)
-	c.setStatus(func(s *model.ConnectionStatus) { s.UserJID = "573112522689:3@s.whatsapp.net" })
-	if got := c.Status().UserPhone; got != "+57 311 2522689" {
-		t.Fatalf("the status gives the number as %q", got)
+	c.wa = &whatsmeow.Client{Store: &waStore.Device{LID: types.NewJID("100000000000001", types.HiddenUserServer)}}
+	c.setStatus(func(s *model.ConnectionStatus) { s.UserJID = "573001234567:3@s.whatsapp.net" })
+	if got := c.Status(); got.UserPhone != "+57 300 1234567" || got.UserLID != "100000000000001@lid" {
+		t.Fatalf("the status gives the number as %q and the LID as %q", got.UserPhone, got.UserLID)
+	}
+	// Logged out, neither is kept.
+	c.setStatus(func(s *model.ConnectionStatus) { s.UserJID = "" })
+	if got := c.Status(); got.UserPhone != "" || got.UserLID != "" {
+		t.Fatalf("logged out, the status still gives %q and %q", got.UserPhone, got.UserLID)
 	}
 }

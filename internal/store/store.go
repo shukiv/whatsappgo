@@ -213,6 +213,11 @@ CREATE TABLE IF NOT EXISTS metadata (
 	if err := s.ensureColumn(ctx, "chats", "disappearing_seconds", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
+	// When the timer was set, in Unix seconds as WhatsApp stamps it; 0 when
+	// unknown. A setting older than the kept one does not replace it.
+	if err := s.ensureColumn(ctx, "chats", "disappearing_set_at", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
 	if err := s.ensureColumn(ctx, "chats", "favorite", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
@@ -247,6 +252,18 @@ CREATE TABLE IF NOT EXISTS metadata (
 	if _, err := s.db.ExecContext(ctx,
 		`CREATE INDEX IF NOT EXISTS idx_messages_media_sha ON messages(media_sha) WHERE media_sha <> ''`); err != nil {
 		return err
+	}
+	// A timer-change notice's new timer, in seconds (0 turned it off).
+	if err := s.ensureColumn(ctx, "messages", "timer_seconds", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
+	// A reply's own copy of what it quotes, and who wrote that: shown when
+	// the quoted message is not in this chat here (a private reply to a
+	// group's message, a status, or history not loaded).
+	for _, column := range []string{"reply_copy", "reply_copy_sender", "reply_copy_chat"} {
+		if err := s.ensureColumn(ctx, "messages", column, "TEXT NOT NULL DEFAULT ''"); err != nil {
+			return err
+		}
 	}
 	if err := s.ensureColumn(ctx, "messages", "media_duration", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
@@ -468,8 +485,8 @@ func (s *Store) LinkChatAliases(ctx context.Context, canonicalJID, aliasJID stri
 	}
 	defer tx.Rollback()
 	if _, err := tx.ExecContext(ctx, `INSERT INTO chats
-	 (jid,title,local_title,avatar_path,last_message_id,last_message_at,last_message_preview,unread_count,read_through_at,muted_until,pinned,pinned_at,pin_action_at,favorite,archived,is_group,last_seen)
-	 SELECT ?,title,local_title,avatar_path,last_message_id,last_message_at,last_message_preview,unread_count,read_through_at,muted_until,pinned,pinned_at,pin_action_at,favorite,archived,is_group,last_seen
+	 (jid,title,local_title,avatar_path,last_message_id,last_message_at,last_message_preview,unread_count,read_through_at,muted_until,pinned,pinned_at,pin_action_at,favorite,archived,is_group,last_seen,disappearing_seconds,disappearing_set_at)
+	 SELECT ?,title,local_title,avatar_path,last_message_id,last_message_at,last_message_preview,unread_count,read_through_at,muted_until,pinned,pinned_at,pin_action_at,favorite,archived,is_group,last_seen,disappearing_seconds,disappearing_set_at
 	 FROM chats WHERE jid=? ON CONFLICT(jid) DO NOTHING`, canonicalJID, aliasJID); err != nil {
 		return err
 	}
@@ -487,14 +504,27 @@ func (s *Store) LinkChatAliases(ctx context.Context, canonicalJID, aliasJID stri
 	 read_through_at=MAX(read_through_at,COALESCE((SELECT read_through_at FROM chats WHERE jid=?),0)),
 	 muted_until=MAX(muted_until,COALESCE((SELECT muted_until FROM chats WHERE jid=?),0)),
 	 favorite=MAX(favorite,COALESCE((SELECT favorite FROM chats WHERE jid=?),0)),
+	 disappearing_seconds=CASE WHEN COALESCE((SELECT disappearing_set_at FROM chats WHERE jid=?),0)>disappearing_set_at
+	  OR (disappearing_set_at=0 AND disappearing_seconds=0)
+	  THEN COALESCE((SELECT disappearing_seconds FROM chats WHERE jid=?),disappearing_seconds) ELSE disappearing_seconds END,
+	 disappearing_set_at=MAX(disappearing_set_at,COALESCE((SELECT disappearing_set_at FROM chats WHERE jid=?),0)),
 	 archived=MIN(archived,COALESCE((SELECT archived FROM chats WHERE jid=?),archived)),
 	 is_group=MAX(is_group,COALESCE((SELECT is_group FROM chats WHERE jid=?),0)),
 	 last_seen=MAX(last_seen,COALESCE((SELECT last_seen FROM chats WHERE jid=?),0))
 	 WHERE jid=?`, aliasJID, aliasJID, aliasJID, aliasJID, aliasJID, aliasJID, aliasJID,
-		aliasJID, aliasJID, aliasJID, aliasJID, aliasJID, aliasJID, aliasJID, aliasJID, canonicalJID); err != nil {
+		aliasJID, aliasJID, aliasJID, aliasJID, aliasJID, aliasJID, aliasJID, aliasJID, aliasJID, aliasJID, aliasJID, canonicalJID); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, mergeAliasMessagesSQL, canonicalJID, aliasJID); err != nil {
+		return err
+	}
+	// Quote copies name their chat by the address they were stored under;
+	// they follow the merge, and a deletion already known there reaches them.
+	if _, err := tx.ExecContext(ctx, `UPDATE messages SET reply_copy_chat=? WHERE reply_copy_chat=?`, canonicalJID, aliasJID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE messages SET reply_copy=? WHERE reply_copy<>'' AND reply_copy_chat=?
+ AND reply_to IN (SELECT id FROM messages WHERE chat_jid=? AND revoked=1)`, replyCopyDeleted, canonicalJID, canonicalJID); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO media_payloads(chat_jid,message_id,payload)
@@ -545,11 +575,13 @@ const mergeAliasMessagesSQL = `INSERT INTO messages
  (id,chat_jid,sender_jid,sender_name,timestamp,kind,body,from_me,status,reply_to,edited,revoked,
  media_mime,media_name,media_path,media_thumbnail,media_size,delivered_at,read_at,played_at,
  link_url,link_title,link_description,link_thumbnail,media_duration,audio_waveform,starred,
- forwarding_score,contact_name,contact_phone,contact_count,latitude,longitude,gif_playback,reply_view_once,mentions,prompt)
+ forwarding_score,contact_name,contact_phone,contact_count,latitude,longitude,gif_playback,reply_view_once,mentions,prompt,timer_seconds,
+ reply_copy,reply_copy_sender,reply_copy_chat)
  SELECT id,?,sender_jid,sender_name,timestamp,kind,body,from_me,status,reply_to,edited,revoked,
  media_mime,media_name,media_path,media_thumbnail,media_size,delivered_at,read_at,played_at,
  link_url,link_title,link_description,link_thumbnail,media_duration,audio_waveform,starred,
- forwarding_score,contact_name,contact_phone,contact_count,latitude,longitude,gif_playback,reply_view_once,mentions,prompt
+ forwarding_score,contact_name,contact_phone,contact_count,latitude,longitude,gif_playback,reply_view_once,mentions,prompt,timer_seconds,
+ reply_copy,reply_copy_sender,reply_copy_chat
  FROM messages WHERE chat_jid=?
  ON CONFLICT(chat_jid,id) DO UPDATE SET
  sender_jid=COALESCE(NULLIF(messages.sender_jid,''),excluded.sender_jid),
@@ -576,12 +608,19 @@ const mergeAliasMessagesSQL = `INSERT INTO messages
    WHEN messages.status='delivered' OR excluded.status='delivered' THEN 'delivered'
    WHEN messages.status='sent' OR excluded.status='sent' THEN 'sent' ELSE messages.status END,
  reply_to=COALESCE(NULLIF(messages.reply_to,''),excluded.reply_to),
+ reply_copy=CASE WHEN messages.reply_view_once OR excluded.reply_view_once THEN ''
+   WHEN 'This message was deleted' IN (messages.reply_copy,excluded.reply_copy) THEN 'This message was deleted'
+   ELSE COALESCE(NULLIF(messages.reply_copy,''),excluded.reply_copy) END,
+ reply_copy_sender=CASE WHEN messages.reply_view_once OR excluded.reply_view_once THEN ''
+   ELSE COALESCE(NULLIF(messages.reply_copy_sender,''),excluded.reply_copy_sender) END,
+ reply_copy_chat=COALESCE(NULLIF(messages.reply_copy_chat,''),excluded.reply_copy_chat),
  media_mime=COALESCE(NULLIF(messages.media_mime,''),excluded.media_mime),
  media_name=COALESCE(NULLIF(messages.media_name,''),excluded.media_name),
  media_path=COALESCE(NULLIF(messages.media_path,''),excluded.media_path),
  media_thumbnail=COALESCE(NULLIF(messages.media_thumbnail,''),excluded.media_thumbnail),
  media_size=MAX(messages.media_size,excluded.media_size),
  media_duration=MAX(messages.media_duration,excluded.media_duration),
+ timer_seconds=MAX(messages.timer_seconds,excluded.timer_seconds),
  gif_playback=MAX(messages.gif_playback,excluded.gif_playback),
  reply_view_once=MAX(messages.reply_view_once,excluded.reply_view_once),
  audio_waveform=COALESCE(messages.audio_waveform,excluded.audio_waveform),
@@ -616,12 +655,37 @@ func (s *Store) UpsertMessage(ctx context.Context, msg model.Message, chatTitle 
 	if msg.Revoked {
 		msg.Mentions = nil
 	}
+	// What a reply quotes, as it carried it, for when the quoted message is
+	// not stored in this chat.
+	var replyCopy, replyCopySender, replyCopyChat string
+	if msg.ReplyTo != "" && !msg.ReplyViewOnce {
+		replyCopy, replyCopySender = msg.ReplyPreview, msg.ReplySenderJID
+		replyCopyChat = msg.ChatJID
+		if msg.ReplyChatJID != "" {
+			replyCopyChat = s.canonicalChatJID(ctx, msg.ReplyChatJID)
+		}
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 	isGroup := strings.HasSuffix(msg.ChatJID, "@g.us")
+	if replyCopy != "" {
+		// What is already known of the quoted message wins over the copy:
+		// deleted for everyone, or view-once.
+		var quotedRevoked bool
+		var quotedKind string
+		if tx.QueryRowContext(ctx, `SELECT revoked,kind FROM messages WHERE chat_jid=? AND id=?`, replyCopyChat, msg.ReplyTo).
+			Scan(&quotedRevoked, &quotedKind) == nil {
+			switch {
+			case quotedKind == "view_once":
+				replyCopy, replyCopySender, msg.ReplyViewOnce = "", "", true
+			case quotedRevoked:
+				replyCopy = replyCopyDeleted
+			}
+		}
+	}
 	var alreadyExists bool
 	var existingKind string
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM messages WHERE chat_jid=? AND id=?),
@@ -656,8 +720,8 @@ func (s *Store) UpsertMessage(ctx context.Context, msg model.Message, chatTitle 
 		return err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO messages
-	 (id,chat_jid,sender_jid,sender_name,timestamp,kind,body,from_me,status,reply_to,edited,revoked,media_mime,media_name,media_path,media_thumbnail,media_size,link_url,link_title,link_description,link_thumbnail,media_duration,audio_waveform,contact_name,contact_phone,contact_count,latitude,longitude,delivered_at,read_at,played_at,forwarding_score,gif_playback,reply_view_once,mentions,prompt)
-	 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+	 (id,chat_jid,sender_jid,sender_name,timestamp,kind,body,from_me,status,reply_to,edited,revoked,media_mime,media_name,media_path,media_thumbnail,media_size,link_url,link_title,link_description,link_thumbnail,media_duration,audio_waveform,contact_name,contact_phone,contact_count,latitude,longitude,delivered_at,read_at,played_at,forwarding_score,gif_playback,reply_view_once,mentions,prompt,timer_seconds,reply_copy,reply_copy_sender,reply_copy_chat)
+	 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
  ON CONFLICT(chat_jid,id) DO UPDATE SET
   sender_jid=excluded.sender_jid,sender_name=excluded.sender_name,timestamp=excluded.timestamp,
 	  -- A deletion is a tombstone. History synchronisation redelivers the
@@ -712,6 +776,16 @@ func (s *Store) UpsertMessage(ctx context.Context, msg model.Message, chatTitle 
    WHEN excluded.link_url<>'' AND excluded.link_url<>messages.link_url THEN excluded.link_thumbnail
    WHEN excluded.link_thumbnail<>'' THEN excluded.link_thumbnail ELSE messages.link_thumbnail END,
   media_duration=CASE WHEN excluded.media_duration>0 THEN excluded.media_duration ELSE messages.media_duration END,
+  timer_seconds=excluded.timer_seconds,
+  -- A quote of a view-once message keeps no copy, whichever side knew it.
+  reply_copy=CASE WHEN messages.reply_view_once OR excluded.reply_view_once THEN ''
+    -- A deletion is a tombstone here too: a redelivered copy does not bring
+    -- the words back.
+    WHEN messages.reply_copy='This message was deleted' THEN messages.reply_copy
+    WHEN excluded.reply_copy<>'' THEN excluded.reply_copy ELSE messages.reply_copy END,
+  reply_copy_sender=CASE WHEN messages.reply_view_once OR excluded.reply_view_once THEN ''
+    WHEN excluded.reply_copy_sender<>'' THEN excluded.reply_copy_sender ELSE messages.reply_copy_sender END,
+  reply_copy_chat=CASE WHEN excluded.reply_copy_chat<>'' THEN excluded.reply_copy_chat ELSE messages.reply_copy_chat END,
   gif_playback=MAX(messages.gif_playback,excluded.gif_playback),
   reply_view_once=MAX(messages.reply_view_once,excluded.reply_view_once),
   audio_waveform=CASE WHEN excluded.audio_waveform IS NOT NULL THEN excluded.audio_waveform ELSE messages.audio_waveform END,
@@ -729,7 +803,7 @@ func (s *Store) UpsertMessage(ctx context.Context, msg model.Message, chatTitle 
 		msg.LinkURL, msg.LinkTitle, msg.LinkDescription, msg.LinkThumbnail, msg.MediaDuration, packWaveform(msg.AudioWaveform),
 		msg.ContactName, msg.ContactPhone, msg.ContactCount, msg.Latitude, msg.Longitude,
 		msg.DeliveredAt, msg.ReadAt, msg.PlayedAt, msg.ForwardingScore, msg.GIFPlayback, msg.ReplyViewOnce,
-		packMentions(msg.Mentions), packPrompt(msg.Prompt))
+		packMentions(msg.Mentions), packPrompt(msg.Prompt), msg.TimerSeconds, replyCopy, replyCopySender, replyCopyChat)
 	if err != nil {
 		return err
 	}
@@ -814,8 +888,13 @@ func (s *Store) listChats(ctx context.Context, limit, offset int, query string, 
  c.avatar_path,COALESCE(m.id,''),COALESCE(m.timestamp,c.last_message_at),
  CASE
 	  WHEN m.id IS NULL THEN ''
-  WHEN m.revoked=1 THEN 'Message deleted'
+  WHEN m.revoked=1 AND m.from_me=1 THEN 'You deleted this message'
+  WHEN m.revoked=1 THEN 'This message was deleted'
   WHEN m.kind='view_once' THEN 'View once message'
+  WHEN m.kind='timer' AND m.from_me=1 AND m.timer_seconds>0 THEN 'You turned on disappearing messages'
+  WHEN m.kind='timer' AND m.from_me=1 THEN 'You turned off disappearing messages'
+  WHEN m.kind='timer' AND m.timer_seconds>0 THEN 'Disappearing messages were turned on'
+  WHEN m.kind='timer' THEN 'Disappearing messages were turned off'
   WHEN TRIM(m.body)<>'' THEN TRIM(m.body)
   WHEN m.kind='image' THEN 'Image'
   WHEN m.kind='video' THEN 'Video'
@@ -824,7 +903,7 @@ func (s *Store) listChats(ctx context.Context, limit, offset int, query string, 
   WHEN m.kind='sticker' THEN 'Sticker'
   ELSE 'Message'
  END,
- COALESCE(m.kind,''),COALESCE(m.from_me,0),COALESCE(m.status,''),COALESCE(m.media_duration,0),
+ CASE WHEN m.revoked=1 THEN 'revoked' ELSE COALESCE(m.kind,'') END,COALESCE(m.from_me,0),COALESCE(m.status,''),COALESCE(m.media_duration,0),
  COALESCE((SELECT GROUP_CONCAT(cl.label_id) FROM chat_labels cl WHERE cl.chat_jid=c.jid),''),
  c.unread_count,c.muted_until,c.pinned,c.pinned_at,c.favorite,c.archived,c.is_group,c.disappearing_seconds,COALESCE(m.mentions,''),
  COALESCE(m.sender_jid,''),COALESCE(m.sender_name,''),pending.count
@@ -1202,7 +1281,7 @@ func (s *Store) ListMessagesBefore(ctx context.Context, chatJID string, before i
 		// unread total to locate the boundary, excluding outgoing messages and
 		// protocol rows. Do not invent a boundary if that history is not local.
 		err := tx.QueryRowContext(ctx, `SELECT unread_count, COALESCE(CASE WHEN unread_count>0 THEN (
-		 SELECT id FROM messages WHERE chat_jid=? AND from_me=0 AND kind NOT IN ('unknown','system','')
+		 SELECT id FROM messages WHERE chat_jid=? AND from_me=0 AND kind NOT IN ('unknown','system','timer','')
 		 ORDER BY timestamp DESC,id DESC LIMIT 1 OFFSET
 		 (SELECT MAX(unread_count-1,0) FROM chats WHERE jid=?)
 		) END,'') FROM chats WHERE jid=?`, chatJID, chatJID, chatJID).Scan(&page.UnreadCount, &page.FirstUnreadID)
@@ -1217,7 +1296,8 @@ func (s *Store) ListMessagesBefore(ctx context.Context, chatJID string, before i
  m.reply_to,m.edited,m.revoked,m.media_mime,m.media_name,m.media_path,m.media_thumbnail,m.media_size,
  m.link_url,m.link_title,m.link_description,m.link_thumbnail,m.media_duration,m.audio_waveform,
  m.contact_name,m.contact_phone,m.contact_count,m.latitude,m.longitude,m.delivered_at,m.read_at,m.played_at,m.starred,m.forwarding_score,
- COALESCE(q.body,''),COALESCE(q.kind,''),COALESCE(q.sender_name,''),COALESCE(q.from_me,0),m.gif_playback,m.reply_view_once,m.mentions,m.prompt
+ COALESCE(q.body,''),COALESCE(q.kind,''),COALESCE(q.sender_name,''),COALESCE(q.sender_jid,''),COALESCE(q.from_me,0),m.gif_playback,m.reply_view_once,m.mentions,m.prompt,m.timer_seconds,
+ m.reply_copy,m.reply_copy_sender
  FROM messages m LEFT JOIN messages q ON q.chat_jid=m.chat_jid AND q.id=m.reply_to
  WHERE m.chat_jid=? AND (m.timestamp,m.id)<(?,?) AND m.kind NOT IN ('unknown','')
  AND NOT (m.kind='system' AND m.body='' AND m.revoked=0) ORDER BY m.timestamp DESC,m.id DESC LIMIT ?`, chatJID, before, beforeID, limit+1)
@@ -1228,21 +1308,27 @@ func (s *Store) ListMessagesBefore(ctx context.Context, chatJID string, before i
 	items := make([]model.Message, 0, limit+1)
 	for rows.Next() {
 		var m model.Message
-		var quotedBody, quotedKind, mentions, prompt string
+		var quotedBody, quotedKind, mentions, prompt, replyCopy, replyCopySender string
 		var waveform []byte
 		if err := rows.Scan(&m.ID, &m.ChatJID, &m.SenderJID, &m.SenderName, &m.Timestamp, &m.Kind, &m.Body, &m.FromMe,
 			&m.Status, &m.ReplyTo, &m.Edited, &m.Revoked, &m.MediaMIME, &m.MediaName, &m.MediaPath, &m.MediaThumbnail, &m.MediaSize,
 			&m.LinkURL, &m.LinkTitle, &m.LinkDescription, &m.LinkThumbnail, &m.MediaDuration, &waveform,
 			&m.ContactName, &m.ContactPhone, &m.ContactCount, &m.Latitude, &m.Longitude,
 			&m.DeliveredAt, &m.ReadAt, &m.PlayedAt, &m.Starred, &m.ForwardingScore,
-			&quotedBody, &quotedKind, &m.ReplySender, &m.ReplyFromMe, &m.GIFPlayback, &m.ReplyViewOnce, &mentions, &prompt); err != nil {
+			&quotedBody, &quotedKind, &m.ReplySender, &m.ReplySenderJID, &m.ReplyFromMe, &m.GIFPlayback, &m.ReplyViewOnce, &mentions, &prompt, &m.TimerSeconds,
+			&replyCopy, &replyCopySender); err != nil {
 			return model.MessagePage{}, err
 		}
 		m.AudioWaveform = unpackWaveform(waveform)
 		m.Mentions = unpackMentions(mentions)
 		m.Prompt = unpackPrompt(prompt)
 		if m.ReplyTo != "" {
-			m.ReplyPreview = preview(model.Message{Kind: quotedKind, Body: quotedBody})
+			if quotedKind == "" && replyCopy != "" {
+				// Not quoted from this chat's stored messages: the reply's own copy.
+				m.ReplyPreview, m.ReplySenderJID = replyCopy, replyCopySender
+			} else {
+				m.ReplyPreview = preview(model.Message{Kind: quotedKind, Body: quotedBody})
+			}
 			m.ReplyViewOnce = m.ReplyViewOnce || quotedKind == "view_once"
 			if m.ReplyViewOnce {
 				m.ReplyPreview = "View once message"
@@ -1340,10 +1426,17 @@ func (s *Store) GetMessage(ctx context.Context, chatJID, messageID string) (mode
 	err := s.db.QueryRowContext(ctx, `SELECT id,chat_jid,sender_jid,sender_name,timestamp,kind,body,from_me,status,
  reply_to,edited,revoked,media_mime,media_name,media_path,media_thumbnail,media_size,
  link_url,link_title,link_description,link_thumbnail,media_duration,audio_waveform,
- contact_name,contact_phone,contact_count,latitude,longitude,delivered_at,read_at,played_at,starred,forwarding_score,gif_playback,reply_view_once,mentions,prompt
+ contact_name,contact_phone,contact_count,latitude,longitude,delivered_at,read_at,played_at,starred,forwarding_score,gif_playback,reply_view_once,mentions,prompt,timer_seconds,
+ reply_copy,reply_copy_sender
  FROM messages WHERE chat_jid=? AND id=?`, chatJID, messageID).Scan(&m.ID, &m.ChatJID, &m.SenderJID, &m.SenderName, &m.Timestamp, &m.Kind, &m.Body, &m.FromMe, &m.Status, &m.ReplyTo, &m.Edited, &m.Revoked, &m.MediaMIME, &m.MediaName, &m.MediaPath, &m.MediaThumbnail, &m.MediaSize, &m.LinkURL, &m.LinkTitle, &m.LinkDescription, &m.LinkThumbnail, &m.MediaDuration, &waveform,
 		&m.ContactName, &m.ContactPhone, &m.ContactCount, &m.Latitude, &m.Longitude,
-		&m.DeliveredAt, &m.ReadAt, &m.PlayedAt, &m.Starred, &m.ForwardingScore, &m.GIFPlayback, &m.ReplyViewOnce, &mentions, &prompt)
+		&m.DeliveredAt, &m.ReadAt, &m.PlayedAt, &m.Starred, &m.ForwardingScore, &m.GIFPlayback, &m.ReplyViewOnce, &mentions, &prompt, &m.TimerSeconds,
+		&m.ReplyPreview, &m.ReplySenderJID)
+	if m.ReplyTo == "" {
+		// The copy belongs to a reply; MessageDetail prefers the quoted
+		// message itself where it is stored.
+		m.ReplyPreview, m.ReplySenderJID = "", ""
+	}
 	m.AudioWaveform = unpackWaveform(waveform)
 	m.Mentions = unpackMentions(mentions)
 	m.Prompt = unpackPrompt(prompt)
@@ -1366,9 +1459,10 @@ func (s *Store) MessageDetail(ctx context.Context, chatJID, messageID string) (m
 		return model.Message{}, err
 	}
 	if message.ReplyTo != "" {
-		if text, sender, fromMe, ok := s.ReplyPreview(ctx, message.ChatJID, message.ReplyTo); ok {
+		if text, sender, senderJID, fromMe, ok := s.ReplyPreview(ctx, message.ChatJID, message.ReplyTo); ok {
 			message.ReplyPreview = text
 			message.ReplySender = sender
+			message.ReplySenderJID = senderJID
 			message.ReplyFromMe = fromMe
 			if !message.ReplyViewOnce && text == "View once message" {
 				quoted, _ := s.GetMessage(ctx, message.ChatJID, message.ReplyTo)
@@ -1390,20 +1484,20 @@ func (s *Store) MessageDetail(ctx context.Context, chatJID, messageID string) (m
 // wrote it and a line of what it said. ok is false when the quoted message is
 // not in this database - history older than this device, most often - and the
 // caller then has only the copy WhatsApp puts in the reply's context.
-func (s *Store) ReplyPreview(ctx context.Context, chatJID, messageID string) (text, sender string, fromMe, ok bool) {
+func (s *Store) ReplyPreview(ctx context.Context, chatJID, messageID string) (text, sender, senderJID string, fromMe, ok bool) {
 	if chatJID == "" || messageID == "" {
-		return "", "", false, false
+		return "", "", "", false, false
 	}
 	chatJID = s.canonicalChatJID(ctx, chatJID)
-	var body, kind, senderName string
+	var body, kind, senderName, senderAddress string
 	var quotedFromMe, revoked bool
-	err := s.db.QueryRowContext(ctx, `SELECT body,kind,COALESCE(sender_name,''),from_me,revoked
+	err := s.db.QueryRowContext(ctx, `SELECT body,kind,COALESCE(sender_name,''),COALESCE(sender_jid,''),from_me,revoked
  FROM messages WHERE chat_jid=? AND id=?`, chatJID, messageID).
-		Scan(&body, &kind, &senderName, &quotedFromMe, &revoked)
+		Scan(&body, &kind, &senderName, &senderAddress, &quotedFromMe, &revoked)
 	if err != nil {
-		return "", "", false, false
+		return "", "", "", false, false
 	}
-	return preview(model.Message{Kind: kind, Body: body, Revoked: revoked}), senderName, quotedFromMe, true
+	return preview(model.Message{Kind: kind, Body: body, Revoked: revoked}), senderName, senderAddress, quotedFromMe, true
 }
 
 func (s *Store) OldestMessage(ctx context.Context, chatJID string) (model.Message, error) {
@@ -1411,19 +1505,21 @@ func (s *Store) OldestMessage(ctx context.Context, chatJID string) (model.Messag
 	var m model.Message
 	err := s.db.QueryRowContext(ctx, `SELECT id,chat_jid,sender_jid,sender_name,timestamp,kind,body,from_me,status,
  reply_to,edited,revoked,media_mime,media_name,media_path,media_thumbnail,media_size
- FROM messages WHERE chat_jid=? AND kind NOT IN ('unknown','') ORDER BY timestamp ASC,id ASC LIMIT 1`, chatJID).Scan(
+ FROM messages WHERE chat_jid=? AND kind NOT IN ('unknown','timer','') ORDER BY timestamp ASC,id ASC LIMIT 1`, chatJID).Scan(
 		&m.ID, &m.ChatJID, &m.SenderJID, &m.SenderName, &m.Timestamp, &m.Kind, &m.Body, &m.FromMe, &m.Status,
 		&m.ReplyTo, &m.Edited, &m.Revoked, &m.MediaMIME, &m.MediaName, &m.MediaPath, &m.MediaThumbnail, &m.MediaSize)
 	return m, err
 }
 
 // NewestMessage is the anchor WhatsApp wants when a conversation is archived
-// or marked read: its app-state patches carry the last message's key.
+// or marked read: its app-state patches carry the last message's key. A timer
+// notice is this app's own note and its key is not WhatsApp's, so it is never
+// an anchor; nor for OldestMessage, the anchor of a history request.
 func (s *Store) NewestMessage(ctx context.Context, chatJID string) (model.Message, error) {
 	chatJID = s.canonicalChatJID(ctx, chatJID)
 	var m model.Message
 	err := s.db.QueryRowContext(ctx, `SELECT id,chat_jid,sender_jid,timestamp,from_me
- FROM messages WHERE chat_jid=? AND kind NOT IN ('unknown','') ORDER BY timestamp DESC,id DESC LIMIT 1`, chatJID).Scan(
+ FROM messages WHERE chat_jid=? AND kind NOT IN ('unknown','timer','') ORDER BY timestamp DESC,id DESC LIMIT 1`, chatJID).Scan(
 		&m.ID, &m.ChatJID, &m.SenderJID, &m.Timestamp, &m.FromMe)
 	return m, err
 }
@@ -1784,7 +1880,7 @@ func (s *Store) MarkChatReadThrough(ctx context.Context, chatJID string, through
 	 unread_count=CASE
 	  WHEN EXISTS(SELECT 1 FROM messages r WHERE r.chat_jid=chats.jid AND r.from_me=0 AND r.status IN ('read','played'))
 	  THEN (SELECT COUNT(*) FROM messages m WHERE m.chat_jid=chats.jid AND m.from_me=0
-	        AND m.kind NOT IN ('unknown','system','') AND m.timestamp>(
+	        AND m.kind NOT IN ('unknown','system','timer','') AND m.timestamp>(
 	          SELECT MAX(r.timestamp) FROM messages r WHERE r.chat_jid=chats.jid AND r.from_me=0 AND r.status IN ('read','played')))
 	  WHEN last_message_at<=? THEN 0 ELSE unread_count END,
 	 read_through_at=MAX(read_through_at,?)
@@ -1815,7 +1911,7 @@ func (s *Store) ApplyHistoryReadState(ctx context.Context, chatJID string, unrea
 	// An empty answer means this device holds fewer messages than the phone
 	// counts as unread, so there is nothing here that was read.
 	err := s.db.QueryRowContext(ctx, `SELECT timestamp FROM messages
-	 WHERE chat_jid=? AND from_me=0 AND kind NOT IN ('unknown','system','') AND timestamp<=?
+	 WHERE chat_jid=? AND from_me=0 AND kind NOT IN ('unknown','system','timer','') AND timestamp<=?
 	 ORDER BY timestamp DESC LIMIT 1 OFFSET ?`, chatJID, through, unreadCount).Scan(&boundary)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
@@ -1832,7 +1928,7 @@ func (s *Store) ApplyHistoryReadState(ctx context.Context, chatJID string, unrea
 func (s *Store) RecalculateUnreadCounts(ctx context.Context) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE chats SET unread_count=(
 	 SELECT COUNT(*) FROM messages m WHERE m.chat_jid=chats.jid AND m.from_me=0
-	 AND m.kind NOT IN ('unknown','system','') AND m.timestamp>(
+	 AND m.kind NOT IN ('unknown','system','timer','') AND m.timestamp>(
 	  SELECT MAX(r.timestamp) FROM messages r WHERE r.chat_jid=chats.jid AND r.from_me=0 AND r.status IN ('read','played')))
 	 WHERE EXISTS(SELECT 1 FROM messages r WHERE r.chat_jid=chats.jid AND r.from_me=0 AND r.status IN ('read','played'))`)
 	return err
@@ -1842,7 +1938,7 @@ func (s *Store) RecalculateChatUnread(ctx context.Context, chatJID string) error
 	chatJID = s.canonicalChatJID(ctx, chatJID)
 	_, err := s.db.ExecContext(ctx, `UPDATE chats SET unread_count=(
 	 SELECT COUNT(*) FROM messages m WHERE m.chat_jid=chats.jid AND m.from_me=0
-	 AND m.kind NOT IN ('unknown','system','') AND m.timestamp>(
+	 AND m.kind NOT IN ('unknown','system','timer','') AND m.timestamp>(
 	  SELECT MAX(r.timestamp) FROM messages r WHERE r.chat_jid=chats.jid AND r.from_me=0 AND r.status IN ('read','played')))
 	 WHERE jid=? AND EXISTS(SELECT 1 FROM messages r WHERE r.chat_jid=chats.jid AND r.from_me=0 AND r.status IN ('read','played'))`, chatJID)
 	return err
@@ -2086,13 +2182,57 @@ func (s *Store) ExportChatTranscript(ctx context.Context, chatJID string, write 
 	return rows.Err()
 }
 
-// SetChatDisappearing records the disappearing-message timer WhatsApp is
-// keeping for a conversation, in seconds; zero means the feature is off.
-func (s *Store) SetChatDisappearing(ctx context.Context, chatJID string, seconds int64) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO chats(jid,title,disappearing_seconds) VALUES(?,?,?)
-	 ON CONFLICT(jid) DO UPDATE SET disappearing_seconds=excluded.disappearing_seconds`,
-		chatJID, displayJID(chatJID), seconds)
+// SetChatDisappearing records the disappearing-message timer this account
+// has just set for a conversation, in seconds (zero is off), and when. The
+// owner's own change is kept whatever was kept before.
+func (s *Store) SetChatDisappearing(ctx context.Context, chatJID string, seconds, setAt int64) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO chats(jid,title,disappearing_seconds,disappearing_set_at) VALUES(?,?,?,?)
+	 ON CONFLICT(jid) DO UPDATE SET disappearing_seconds=excluded.disappearing_seconds,disappearing_set_at=excluded.disappearing_set_at`,
+		chatJID, displayJID(chatJID), seconds, setAt)
 	return err
+}
+
+// ChatDisappearing returns a conversation's disappearing-message timer in
+// seconds and when it was set (Unix seconds, 0 when unknown). A chat not
+// stored yet has none.
+func (s *Store) ChatDisappearing(ctx context.Context, chatJID string) (seconds, setAt int64, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT disappearing_seconds,disappearing_set_at FROM chats WHERE jid=?`, chatJID).Scan(&seconds, &setAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, 0, nil
+	}
+	return seconds, setAt, err
+}
+
+// SetChatDisappearingAt records a timer set at setAt (Unix seconds) unless
+// the kept one was set later, as WhatsApp's apps settle two changes that
+// cross. A setting with no time (0) is taken as it comes. It reports
+// whether the timer now differs from before.
+func (s *Store) SetChatDisappearingAt(ctx context.Context, chatJID string, seconds, setAt int64) (bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	var oldSeconds, oldSetAt int64
+	err = tx.QueryRowContext(ctx, `SELECT disappearing_seconds,disappearing_set_at FROM chats WHERE jid=?`, chatJID).Scan(&oldSeconds, &oldSetAt)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return false, err
+	}
+	if setAt != 0 && setAt < oldSetAt {
+		return false, nil
+	}
+	if setAt == 0 {
+		setAt = oldSetAt
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO chats(jid,title,disappearing_seconds,disappearing_set_at) VALUES(?,?,?,?)
+	 ON CONFLICT(jid) DO UPDATE SET disappearing_seconds=excluded.disappearing_seconds,disappearing_set_at=excluded.disappearing_set_at`,
+		chatJID, displayJID(chatJID), seconds, setAt); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return seconds != oldSeconds, nil
 }
 
 // FavoriteChatJIDs lists the chats currently marked favourite. WhatsApp carries
@@ -2113,6 +2253,38 @@ func (s *Store) FavoriteChatJIDs(ctx context.Context) ([]string, error) {
 		jids = append(jids, jid)
 	}
 	return jids, rows.Err()
+}
+
+// DeleteMessageForMe removes one message from this account's copy of the
+// conversation, which is what WhatsApp's "Delete for me" does: the others in
+// the chat keep theirs. What hangs off the message goes with it.
+func (s *Store) DeleteMessageForMe(ctx context.Context, chatJID, messageID string) error {
+	chatJID = s.canonicalChatJID(ctx, chatJID)
+	if strings.TrimSpace(chatJID) == "" || strings.TrimSpace(messageID) == "" {
+		return errors.New("chat_jid and message_id are required")
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, statement := range []string{
+		`DELETE FROM poll_votes WHERE chat_jid=? AND poll_id=?`,
+		`DELETE FROM reactions WHERE chat_jid=? AND message_id=?`,
+		`DELETE FROM message_pins WHERE chat_jid=? AND message_id=?`,
+		`DELETE FROM media_payloads WHERE chat_jid=? AND message_id=?`,
+		`DELETE FROM message_revisions WHERE chat_jid=? AND message_id=?`,
+		`DELETE FROM message_receipts WHERE chat_jid=? AND message_id=?`,
+		`DELETE FROM prompt_choices WHERE chat_jid=? AND message_id=?`,
+		`DELETE FROM messages WHERE chat_jid=? AND id=?`,
+		// The list reads its last line from the messages that are left.
+		`UPDATE chats SET last_message_id='' WHERE jid=? AND last_message_id=?`,
+	} {
+		if _, err := tx.ExecContext(ctx, statement, chatJID, messageID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // ClearChatMessages empties a conversation without removing it, which is what
@@ -2445,6 +2617,10 @@ func (s *Store) ListMessageRevisions(ctx context.Context, chatJID, messageID str
 // MarkRevoked records what the message said before deleting it for everyone.
 // The row keeps only the tombstone afterwards, so the recorded version is the
 // one way back to the text.
+// replyCopyDeleted stands for a reply's copy of a quote deleted for
+// everyone; the SQL above spells it out too.
+const replyCopyDeleted = "This message was deleted"
+
 func (s *Store) MarkRevoked(ctx context.Context, chatJID, messageID string) error {
 	chatJID = s.canonicalChatJID(ctx, chatJID)
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -2456,6 +2632,14 @@ func (s *Store) MarkRevoked(ctx context.Context, chatJID, messageID string) erro
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE messages SET revoked=1,body='',mentions='',kind=CASE WHEN kind='view_once' THEN kind ELSE 'revoked' END WHERE chat_jid=? AND id=?`, chatJID, messageID); err != nil {
+		return err
+	}
+	// Replies that carry a copy of it, here or in another chat (a private
+	// reply to a group's message), stop showing its words. Only copies of a
+	// message of this chat: an ID is not unique across chats.
+	// A copy that does not say its chat is taken to be of this one.
+	if _, err := tx.ExecContext(ctx, `UPDATE messages SET reply_copy=?
+ WHERE reply_to=? AND reply_copy<>'' AND reply_copy_chat IN (?,'')`, replyCopyDeleted, messageID, chatJID); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -2641,14 +2825,32 @@ func (s *Store) SearchContacts(ctx context.Context, query string, limit int) ([]
 }
 
 func preview(m model.Message) string {
+	// As WhatsApp's apps word it, and as the conversation shows it.
 	if m.Revoked {
-		return "Message deleted"
+		if m.FromMe {
+			return "You deleted this message"
+		}
+		return "This message was deleted"
 	}
 	if m.Kind == "view_once" {
 		return "View once message"
 	}
 	if m.Kind == "scheduled" {
 		return "Scheduled message"
+	}
+	if m.Kind == "timer" {
+		// As the notice itself says it; the window names the other person.
+		// ListChats says the same in SQL.
+		switch {
+		case m.FromMe && m.TimerSeconds > 0:
+			return "You turned on disappearing messages"
+		case m.FromMe:
+			return "You turned off disappearing messages"
+		case m.TimerSeconds > 0:
+			return "Disappearing messages were turned on"
+		default:
+			return "Disappearing messages were turned off"
+		}
 	}
 	if strings.TrimSpace(m.Body) != "" {
 		return strings.TrimSpace(model.MentionDisplayText(m.Body, m.Mentions))

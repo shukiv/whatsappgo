@@ -130,12 +130,18 @@ func (c *Client) SetChatDisappearing(ctx context.Context, chatJID string, second
 	if seconds < 0 {
 		return errors.New("a disappearing-message timer cannot be negative")
 	}
-	if err := c.wa.SetDisappearingTimer(ctx, target, time.Duration(seconds)*time.Second, time.Now()); err != nil {
+	// One moment for the change and its record, so a later report of an
+	// older setting cannot undo it here.
+	settingTS := time.Now()
+	if err := c.wa.SetDisappearingTimer(ctx, target, time.Duration(seconds)*time.Second, settingTS); err != nil {
 		return err
 	}
-	if err := c.store.SetChatDisappearing(ctx, chatJID, seconds); err != nil {
+	if err := c.store.SetChatDisappearing(ctx, c.store.CanonicalChatJID(ctx, chatJID), seconds, settingTS.Unix()); err != nil {
 		return err
 	}
+	// Nothing comes back for the owner's own change, so its notice is made here.
+	c.recordTimerNotice(ctx, model.Message{ID: timerNoticeID(settingTS, seconds), ChatJID: chatJID, FromMe: true,
+		Status: "sent", Timestamp: settingTS.UnixMilli()}, seconds)
 	c.emit(gateway.Event{Name: "chat.updated", Data: map[string]any{"jid": chatJID, "disappearing_seconds": seconds}})
 	return nil
 }
@@ -243,7 +249,11 @@ func (c *Client) SetChatMuted(ctx context.Context, chatJID string, muted bool, d
 	if err != nil {
 		return err
 	}
-	if duration <= 0 {
+	if !muted {
+		// An unmute carries no end time. Sent with one, it came back from the
+		// server as a mute until then, and the chat could not be unmuted.
+		duration = 0
+	} else if duration <= 0 {
 		duration = mutedForever
 	}
 	if err := c.sendAppStatePatch(ctx, appstate.BuildMute(target, muted, duration)); err != nil {
@@ -503,6 +513,62 @@ func (c *Client) SetMessageStarred(ctx context.Context, chatJID, messageID, send
 	return nil
 }
 
+// deleteForMePatch is WhatsApp's "Delete for me" for one message. The key
+// names the message as the star's does; its version is 3, as WhatsApp's
+// clients send it (Baileys' chat-utils.ts), and the time is in seconds.
+func deleteForMePatch(m model.Message) (appstate.PatchInfo, error) {
+	target, err := types.ParseJID(m.ChatJID)
+	if err != nil {
+		return appstate.PatchInfo{}, err
+	}
+	fromMe, participant := "0", "0"
+	if m.FromMe {
+		fromMe = "1"
+	} else if target.Server == types.GroupServer && strings.TrimSpace(m.SenderJID) != "" {
+		sender, err := types.ParseJID(m.SenderJID)
+		if err != nil {
+			return appstate.PatchInfo{}, err
+		}
+		participant = sender.ToNonAD().String()
+	}
+	return appstate.PatchInfo{
+		Type: appstate.WAPatchRegularHigh,
+		Mutations: []appstate.MutationInfo{{
+			Index:   []string{appstate.IndexDeleteMessageForMe, target.String(), m.ID, fromMe, participant},
+			Version: 3,
+			Value: &waSyncAction.SyncActionValue{
+				DeleteMessageForMeAction: &waSyncAction.DeleteMessageForMeAction{
+					DeleteMedia:      proto.Bool(false),
+					MessageTimestamp: proto.Int64(m.Timestamp / 1000),
+				},
+			},
+		}},
+	}, nil
+}
+
+// DeleteMessageForMe takes one message off this account, on every linked
+// device, as WhatsApp's "Delete for me" does; the others in the chat keep
+// it. The message's key is read from the stored message, never taken from
+// the caller.
+func (c *Client) DeleteMessageForMe(ctx context.Context, chatJID, messageID string) error {
+	m, err := c.store.GetMessage(ctx, chatJID, messageID)
+	if err != nil {
+		return err
+	}
+	patch, err := deleteForMePatch(m)
+	if err != nil {
+		return err
+	}
+	if err := c.sendAppStatePatch(ctx, patch); err != nil {
+		return err
+	}
+	if err := c.store.DeleteMessageForMe(ctx, m.ChatJID, m.ID); err != nil {
+		return err
+	}
+	c.emit(gateway.Event{Name: "message.deleted", Data: map[string]any{"chat_jid": m.ChatJID, "message_id": m.ID}})
+	return nil
+}
+
 // ForwardMessage re-sends an existing message into another conversation.
 //
 // WhatsApp has no "forward" operation on the wire: a forward is an ordinary
@@ -562,6 +628,7 @@ func (c *Client) ForwardMessage(ctx context.Context, fromChatJID, messageID, toC
 			ForwardingScore: proto.Uint32(uint32(original.ForwardingScore) + 1),
 		},
 	}}
+	c.stampExpiration(ctx, chat, payload)
 	resp, err := c.wa.SendMessage(ctx, chat, payload)
 	if err != nil {
 		return model.Message{}, err

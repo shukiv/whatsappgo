@@ -70,6 +70,7 @@ func (c *Client) createPoll(ctx context.Context, p featureParams) (any, error) {
 		count = 0
 	}
 	raw := c.wa.BuildPollCreation(p.Question, p.Options, count)
+	c.stampExpiration(ctx, chat, raw)
 	resp, err := c.wa.SendMessage(ctx, chat, raw)
 	if err != nil {
 		return nil, err

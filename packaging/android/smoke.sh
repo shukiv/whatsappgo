@@ -11,6 +11,13 @@ out="${2:-android-smoke}"
 package=org.whatsappgo.app
 mkdir -p "${out}"
 
+# Whether the text in $1 contains $2. Not "... | grep -q": grep stops at the
+# first match, the writer then fails on the closed pipe, and pipefail turns
+# that into "not found" exactly when it was found.
+contains() {
+    [[ "$1" == *"$2"* ]]
+}
+
 adb wait-for-device
 # An x86_64 emulator runs the arm64 app only if it lists arm64-v8a here.
 echo "Device ABIs: $(adb shell getprop ro.product.cpu.abilist)"
@@ -27,12 +34,26 @@ adb shell am start -W -n "${package}/org.whatsappgo.app.WhatsAppGoActivity"
 
 listening=0
 for _ in $(seq 90); do
-    if adb logcat -d -s whatsappd:I | grep -q 'listening on'; then
+    if contains "$(adb logcat -d -s whatsappd:I)" 'listening on'; then
         listening=1
         break
     fi
     sleep 1
 done
+# Where every thread of the app stands when the daemon never came up: twice
+# the window stayed blank with nothing logged after "qt started". A
+# google_apis emulator lets adb run as root, which debuggerd needs.
+# How far start-up got: the window's and the daemon's checkpoints.
+adb logcat -d | grep -E 'main entered|application made|whatsappgo: |start requested|qt started' | head -20 || true
+if [ "${listening}" -ne 1 ]; then
+    hung=$(adb shell pidof "${package}" || true)
+    if [ -n "${hung}" ]; then
+        adb root >/dev/null 2>&1 || true
+        adb wait-for-device
+        adb shell debuggerd -b "${hung}" > "${out}/stacks.txt" 2>&1 || true
+        adb shell debuggerd -j "${hung}" > "${out}/stacks-java.txt" 2>&1 || true
+    fi
+fi
 # Long enough for the window to dial the daemon and ask for a pairing code.
 # An emulator runs the arm64 app through translation, which is slow, so the
 # screen is kept twice.
@@ -62,7 +83,7 @@ done
 # The foreground service keeps the process, and so the connection that new
 # messages and their notifications come over, alive in the background.
 service=0
-if adb shell dumpsys activity services "${package}" | grep -q 'ConnectionService'; then
+if contains "$(adb shell dumpsys activity services "${package}")" 'ConnectionService'; then
     service=1
 fi
 
@@ -74,21 +95,32 @@ adb shell input keyevent KEYCODE_HOME
 sleep 3
 adb shell setprop debug.whatsappgo.notify_test 1
 posted=0
+conversation=0
 for _ in $(seq 20); do
-    if adb shell dumpsys notification --noredact | grep -qF "${test_key}"; then
+    dump=$(adb shell dumpsys notification --noredact)
+    if contains "${dump}" "${test_key}"; then
         posted=1
-        break
+        # A conversation, as WhatsApp's: the record from its key to the next.
+        # Read from the same dump, and again until it shows: the first dump
+        # to name the key can come before the record is complete.
+        record=$(awk -v key="${test_key}" 'index($0, key) { on = 1 } on && /NotificationRecord\(/ && !index($0, key) { exit } on' <<<"${dump}")
+        if contains "${record}" 'Notification$MessagingStyle'; then
+            conversation=1
+            break
+        fi
     fi
     sleep 1
 done
 adb shell setprop debug.whatsappgo.notify_test 0
+# What the checks above read, for when one of them fails.
+adb shell dumpsys notification --noredact > "${out}/notifications.txt" 2>&1 || true
 adb shell am start -W -n "${package}/org.whatsappgo.app.WhatsAppGoActivity" >/dev/null
 sleep 3
 cleared=0
-if ! adb shell dumpsys notification --noredact | grep -qF "${test_key}"; then
+if ! contains "$(adb shell dumpsys notification --noredact)" "${test_key}"; then
     cleared=1
 fi
-if ! adb shell dumpsys activity services "${package}" | grep -q 'ConnectionService'; then
+if ! contains "$(adb shell dumpsys activity services "${package}")" 'ConnectionService'; then
     service=0
 fi
 
@@ -110,6 +142,10 @@ if [ "${service}" -ne 1 ]; then
 fi
 if [ "${posted}" -ne 1 ]; then
     echo "The daemon's test notification never showed; see ${out}/logcat.txt" >&2
+    exit 1
+fi
+if [ "${conversation}" -ne 1 ]; then
+    echo "The daemon's test notification is not a conversation (MessagingStyle); see ${out}/logcat.txt" >&2
     exit 1
 fi
 if [ "${cleared}" -ne 1 ]; then

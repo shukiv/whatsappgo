@@ -203,6 +203,14 @@ func (c *Client) handleEvent(raw any) {
 				"chat_jid": evt.ChatJID.String(), "message_id": evt.MessageID, "starred": evt.Action.GetStarred(),
 			}})
 		}
+	case *waEvents.DeleteForMe:
+		// "Delete for me" on the phone or another linked device reaches us
+		// only as this app-state event; the message stayed here otherwise.
+		if err := c.store.DeleteMessageForMe(context.Background(), evt.ChatJID.String(), evt.MessageID); err == nil {
+			c.emit(gateway.Event{Name: "message.deleted", Data: map[string]any{
+				"chat_jid": evt.ChatJID.String(), "message_id": evt.MessageID,
+			}})
+		}
 	case *waEvents.MarkChatAsRead:
 		if evt.Action != nil {
 			// A full app-state snapshot contains the last explicit
@@ -229,7 +237,13 @@ func (c *Client) handleEvent(raw any) {
 		}
 	case *waEvents.Mute:
 		if evt.Action != nil {
-			_ = c.store.UpdateChatMuted(context.Background(), evt.JID.String(), normalizeMuteTime(uint64(evt.Action.GetMuteEndTimestamp())))
+			// "Not muted" wins over any end time beside it: this app's own
+			// unmutes carried one, and the chat stayed muted until then.
+			var until int64
+			if evt.Action.GetMuted() {
+				until = normalizeMuteTime(uint64(evt.Action.GetMuteEndTimestamp()))
+			}
+			_ = c.store.UpdateChatMuted(context.Background(), evt.JID.String(), until)
 			c.emit(gateway.Event{Name: "chat.updated", Data: map[string]string{"jid": evt.JID.String()}})
 		}
 	case *waEvents.Archive:
@@ -242,6 +256,20 @@ func (c *Client) handleEvent(raw any) {
 		c.emit(gateway.Event{Name: "chat.updated", Data: map[string]string{"jid": evt.JID.String(), "title": evt.Name}})
 	case *waEvents.GroupInfo:
 		c.emit(gateway.Event{Name: "group.updated", Data: map[string]string{"jid": evt.JID.String()}})
+		if evt.Ephemeral != nil {
+			seconds := int64(0)
+			if evt.Ephemeral.IsEphemeral {
+				seconds = int64(evt.Ephemeral.DisappearingTimer)
+			}
+			if c.adoptTimer(context.Background(), evt.JID, seconds, evt.Timestamp.Unix(), evt.Timestamp) {
+				notice := model.Message{ID: timerNoticeID(evt.Timestamp, seconds), ChatJID: evt.JID.String(), Timestamp: evt.Timestamp.UnixMilli()}
+				if evt.Sender != nil {
+					notice.SenderJID = evt.Sender.ToNonAD().String()
+					notice.FromMe = c.isOwnIdentity(*evt.Sender)
+				}
+				c.recordTimerNotice(context.Background(), notice, seconds)
+			}
+		}
 		if evt.Name != nil {
 			_ = c.store.UpdateChatTitle(context.Background(), evt.JID.String(), evt.Name.Name)
 			c.emit(gateway.Event{Name: "chat.updated", Data: map[string]string{"jid": evt.JID.String(), "title": evt.Name.Name}})
@@ -722,6 +750,54 @@ func (c *Client) mappedIdentity(ctx context.Context, jid types.JID) types.JID {
 	return other
 }
 
+// sameWriter reports whether a message arriving under the ID of a stored one,
+// an edit or a copy of it, comes from whoever wrote the stored message.
+// WhatsApp's apps ignore anything else; taking it let anyone in a group or
+// among a status's viewers put words into another person's message.
+func (c *Client) sameWriter(ctx context.Context, info types.MessageInfo, previous model.Message) bool {
+	if previous.FromMe || info.IsFromMe {
+		return previous.FromMe == info.IsFromMe
+	}
+	// shortcut: a row that never recorded its writer is not checked; such rows predate sender_jid.
+	if oneWriter(info.Chat) || previous.SenderJID == "" {
+		return true
+	}
+	wrote, err := types.ParseJID(previous.SenderJID)
+	if err != nil {
+		return false
+	}
+	wrote = wrote.ToNonAD()
+	// The message may be filed under the writer's other address.
+	var other types.JID
+	if c.wa != nil && c.wa.Store != nil && c.wa.Store.LIDs != nil {
+		if wrote.Server == types.HiddenUserServer {
+			other, _ = c.wa.Store.LIDs.GetPNForLID(ctx, wrote)
+		} else {
+			other, _ = c.wa.Store.LIDs.GetLIDForPN(ctx, wrote)
+		}
+	}
+	for _, sender := range []types.JID{info.Sender, info.SenderAlt} {
+		if sender.IsEmpty() {
+			continue
+		}
+		if sender = sender.ToNonAD(); sender == wrote || (!other.IsEmpty() && sender == other.ToNonAD()) {
+			return true
+		}
+	}
+	return false
+}
+
+// oneWriter reports whether only one other party writes to this account in a
+// chat: a one-to-one chat, or a channel, whose posts are all in its own name.
+// Groups and status updates have many writers.
+func oneWriter(chat types.JID) bool {
+	switch chat.Server {
+	case types.DefaultUserServer, types.HiddenUserServer, types.NewsletterServer:
+		return true
+	}
+	return false
+}
+
 // messageAltAddress picks the other address of the person at the far end: for
 // a message this account sent that is the recipient's, otherwise the sender's.
 func messageAltAddress(evt *waEvents.Message) types.JID {
@@ -865,6 +941,20 @@ func (c *Client) handleMessage(evt *waEvents.Message) {
 		}
 		return
 	}
+	if protocol := evt.Message.GetProtocolMessage(); protocol != nil && protocol.GetType() == waE2E.ProtocolMessage_EPHEMERAL_SETTING {
+		// Either person in a one-to-one chat may set its timer this way; in a
+		// group the group's own settings do, so a member's message is not taken.
+		if oneToOne(evt.Info.Chat) {
+			c.linkChatIdentity(context.Background(), evt.Info.Chat, messageAltAddress(evt))
+			seconds := int64(protocol.GetEphemeralExpiration())
+			if c.adoptTimer(context.Background(), evt.Info.Chat, seconds, protocol.GetEphemeralSettingTimestamp(), evt.Info.Timestamp) {
+				notice := model.Message{ID: string(evt.Info.ID), ChatJID: evt.Info.Chat.String(), SenderJID: evt.Info.Sender.ToNonAD().String(),
+					SenderName: evt.Info.PushName, FromMe: evt.Info.IsFromMe, Timestamp: evt.Info.Timestamp.UnixMilli()}
+				c.recordTimerNotice(context.Background(), notice, seconds)
+			}
+		}
+		return
+	}
 	if protocol := evt.Message.GetProtocolMessage(); protocol != nil && protocol.GetType() == waE2E.ProtocolMessage_REVOKE {
 		target := protocol.GetKey().GetID()
 		_ = c.store.MarkRevoked(context.Background(), evt.Info.Chat.String(), target)
@@ -895,10 +985,24 @@ func (c *Client) handleMessage(evt *waEvents.Message) {
 	// until the conversation was opened again from the list.
 	msg.ChatJID = c.store.CanonicalChatJID(context.Background(), msg.ChatJID)
 	previous, previousErr := c.store.GetMessage(context.Background(), msg.ChatJID, msg.ID)
+	// Only the writer may edit a message or send it again. Where many
+	// people write, an edit for a message not stored here cannot be checked,
+	// so it is not taken.
+	if previousErr == nil && !c.sameWriter(context.Background(), evt.Info, previous) {
+		return
+	}
+	if previousErr != nil && messageIsEdit(evt) && !oneWriter(evt.Info.Chat) {
+		return
+	}
 	if messageIsEdit(evt) && previousErr == nil && previous.Body != "" && previous.Body != msg.Body {
 		// Keep the version being replaced before the upsert overwrites it, so
 		// the reader can still see what the message said before.
 		_ = c.store.RecordMessageRevision(context.Background(), msg.ChatJID, msg.ID, msg.Timestamp)
+	}
+	if messageIsEdit(evt) && previousErr == nil && previous.Timestamp > 0 {
+		// WhatsApp shows an edited message at the time it was sent, with
+		// "Edited" beside it. The edit's own time stays with the revision.
+		msg.Timestamp = previous.Timestamp
 	}
 	if previous.Kind == "view_once" {
 		msg = model.ViewOncePlaceholder(msg)
@@ -909,6 +1013,11 @@ func (c *Client) handleMessage(evt *waEvents.Message) {
 	title := evt.Info.PushName
 	if evt.Info.IsGroup {
 		title = ""
+	}
+	// Every message in a timed chat carries the timer and when it was set,
+	// so a change made while this device was away still reaches it.
+	if info := messageContextInfo(evt.Message, false); info != nil && info.GetEphemeralSettingTimestamp() > 0 && oneToOne(evt.Info.Chat) {
+		c.adoptTimer(context.Background(), evt.Info.Chat, int64(info.GetExpiration()), info.GetEphemeralSettingTimestamp(), evt.Info.Timestamp)
 	}
 	if err := c.store.UpsertMessage(context.Background(), msg, title, !msg.FromMe); err != nil {
 		c.emit(gateway.Event{Name: "daemon.error", Data: map[string]string{"message": "save message: " + err.Error()}})
@@ -974,8 +1083,14 @@ func (c *Client) handleMessage(evt *waEvents.Message) {
 		// A failed preference read must not leak a preview that was disabled.
 		if !muted && preferenceErr == nil && preferences[category] {
 			body := notificationBody(msg, evt.Info.IsGroup)
+			text := notificationBody(msg, false)
 			if !preferences["previews"] {
 				body = "New message"
+				text = body
+			}
+			sender, senderJID := "", ""
+			if evt.Info.IsGroup {
+				sender, senderJID = msg.SenderName, msg.SenderJID
 			}
 			// handled tells the desktop client whether this daemon already put
 			// the message on screen. On Linux the freedesktop service does it
@@ -1006,7 +1121,8 @@ func (c *Client) handleMessage(evt *waEvents.Message) {
 					log.Printf("deliver desktop notification: %v", err)
 					c.notificationFailed(notification)
 				}
-			}(notify.Message{ChatJID: msg.ChatJID, Title: notifyTitle, Body: body, IconPath: chatInfo.AvatarPath, Silent: !preferences["sounds"] || !preferences[category+"_sound"]})
+			}(notify.Message{ChatJID: msg.ChatJID, Title: notifyTitle, Body: body, IconPath: chatInfo.AvatarPath,
+				Silent: !preferences["sounds"] || !preferences[category+"_sound"], Sender: sender, SenderJID: senderJID, Text: text, Group: evt.Info.IsGroup})
 		}
 	}
 	if downloadable := downloadableFromMessage(evt.Message); downloadable != nil && !evt.IsViewOnce {
@@ -1110,6 +1226,10 @@ func (c *Client) handleHistorySync(evt *waEvents.HistorySync) {
 	if evt.Data == nil {
 		return
 	}
+	// Counts only: whether the phone sent any history is the first question
+	// when a newly linked device shows no chats.
+	log.Printf("whatsapp: history sync %s: %d conversations, %d status updates",
+		evt.Data.GetSyncType(), len(evt.Data.GetConversations()), len(evt.Data.GetStatusV3Messages()))
 	if evt.Data.GetSyncType() == waHistorySync.HistorySync_PUSH_NAME {
 		c.applyHistoryPushNames(evt.Data.GetPushnames())
 	}
@@ -1153,6 +1273,10 @@ func (c *Client) handleHistorySync(evt *waEvents.HistorySync) {
 			c.emit(gateway.Event{Name: "daemon.error", Data: map[string]string{"message": "save conversation: " + err.Error()}})
 			continue
 		}
+		// The phone's record of the chat's timer; a newer one kept here stays.
+		if setAt := conversation.GetEphemeralSettingTimestamp(); setAt > 0 || conversation.GetEphemeralExpiration() > 0 {
+			c.adoptTimer(context.Background(), chatJID, int64(conversation.GetEphemeralExpiration()), setAt, time.Time{})
+		}
 		for _, historyMessage := range conversation.GetMessages() {
 			parsed, err := c.wa.ParseWebMessage(chatJID, historyMessage.GetMessage())
 			if err != nil {
@@ -1167,6 +1291,13 @@ func (c *Client) handleHistorySync(evt *waEvents.HistorySync) {
 				continue
 			}
 			if previous, err := c.store.GetMessage(context.Background(), msg.ChatJID, msg.ID); err == nil {
+				// History comes from this account's own phone, which already
+				// applied WhatsApp's rules on who may edit, and its edits can come
+				// before the messages they correct. So an edit for a message not
+				// stored yet is kept here, unlike on the live path.
+				if !c.sameWriter(context.Background(), parsed.Info, previous) {
+					continue
+				}
 				if previous.Kind == "view_once" {
 					msg = model.ViewOncePlaceholder(msg)
 				}
@@ -1175,6 +1306,9 @@ func (c *Client) handleHistorySync(evt *waEvents.HistorySync) {
 					// it was made. Keep the version it replaces, exactly as the
 					// live path does.
 					_ = c.store.RecordMessageRevision(context.Background(), msg.ChatJID, msg.ID, msg.Timestamp)
+				}
+				if messageIsEdit(parsed) && previous.Timestamp > 0 {
+					msg.Timestamp = previous.Timestamp
 				}
 			}
 			msg = c.withCachedThumbnail(msg, parsed.Message)
@@ -1534,9 +1668,12 @@ func (c *Client) withReplyPreview(ctx context.Context, m model.Message) model.Me
 	if m.ReplyTo == "" {
 		return m
 	}
-	text, sender, fromMe, ok := c.store.ReplyPreview(ctx, m.ChatJID, m.ReplyTo)
+	text, sender, senderJID, fromMe, ok := c.store.ReplyPreview(ctx, m.ChatJID, m.ReplyTo)
 	if !ok {
 		return m
+	}
+	if senderJID != "" {
+		m.ReplySenderJID = senderJID
 	}
 	m.ReplyPreview = text
 	if m.ReplyViewOnce {
@@ -1998,14 +2135,13 @@ func applyContext(m *model.Message, ctx *waE2E.ContextInfo) {
 			}
 		}
 		m.ReplyTo = ctx.GetStanzaID()
+		if remote := ctx.GetRemoteJID(); remote != "" && remote != m.ChatJID {
+			m.ReplyChatJID = remote
+		}
 		// A reply carries its own copy of what it answers, which is what the
 		// preview shows until - and unless - the quoted message itself is
 		// found in this device's history.
-		m.ReplyPreview = quotedPreview(ctx.GetQuotedMessage())
-		m.ReplyViewOnce = isViewOnce(ctx.GetQuotedMessage())
-		if participant := ctx.GetParticipant(); participant != "" {
-			m.ReplySender = displayJID(participant)
-		}
+		withQuotedCopy(m, ctx)
 		// A forward chain carries its length in the context. WhatsApp marks
 		// the message as forwarded without a score for the first hop, so the
 		// flag alone still has to count as one.

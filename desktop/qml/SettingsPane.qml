@@ -57,14 +57,20 @@ ColumnLayout {
     signal logoutRequested()
     signal saveAccountFileRequested()
     signal shortcutsRequested()
-    signal appearanceRequested()
+    // In Web's order.
+    readonly property var themeModes: ["light", "dark", "system"]
+    readonly property var themeLabels: [qsTr("Light"), qsTr("Dark"), qsTr("System default")]
     signal bugReportRequested()
     signal appSettingsRequested()
     signal addAccountRequested()
     signal backRequested()
 
     function goBack() {
-        if (openSection === "blocked") openSection = "privacy"
+        if (openSection === "default_timer" && defaultTimerLeaves) {
+            openSection = ""
+            backRequested()
+        }
+        else if (openSection === "blocked") openSection = "privacy"
         else if (openSection === "default_timer" || openSection === "status_audience") openSection = "privacy"
         else if (openSection === "security") openSection = "account"
         else if (openSection === "auto_download") openSection = "chats"
@@ -88,9 +94,15 @@ ColumnLayout {
         showCancel: false
     }
     property string pendingTimer: ""
+    // The default applied from here, in seconds; -1 until one is. WhatsApp
+    // gives a linked device no way to read the account's.
+    property int appliedTimer: -1
+    // Opened from a chat's timer page: Back returns there, not to Privacy.
+    property bool defaultTimerLeaves: false
     property bool aboutEdited: false
     WhatsAppDialog {
         id: timerConfirmation
+        objectName: "defaultTimerConfirmation"
         title: qsTr("Change default message timer?")
         subtitle: qsTr("Applies to new chats on your WhatsApp account. Existing chat timers are unchanged. WhatsAppGo still retains its local history; this does not erase local copies.")
         acceptText: qsTr("Apply")
@@ -214,12 +226,14 @@ ColumnLayout {
     onOpenSectionChanged: {
         if (settingsScroll) settingsScroll.contentY = 0
         pendingTimer = ""
+        if (openSection !== "default_timer")
+            defaultTimerLeaves = false
         refreshSettings()
     }
     Connections {
         target: backend
         function onDaemonConnectedChanged() { root.refreshSettings() }
-        function onProfileChanged() { root.aboutEdited = false; aboutField.clear(); root.refreshSettings() }
+        function onProfileChanged() { root.aboutEdited = false; root.appliedTimer = -1; aboutField.clear(); root.refreshSettings() }
         function onStatusChanged() { root.refreshSettings() }
         function onOwnProfileChanged() {
             const saved = String(backend.ownProfile.about || "")
@@ -228,7 +242,11 @@ ColumnLayout {
                 root.aboutEdited = false
             }
         }
-        function onDefaultTimerSaved() { root.pendingTimer = "" }
+        function onDefaultTimerSaved() {
+            if (root.pendingTimer !== "")
+                root.appliedTimer = Number(root.pendingTimer)
+            root.pendingTimer = ""
+        }
     }
 
     Rectangle {
@@ -242,7 +260,9 @@ ColumnLayout {
             spacing: 12
             ThemedToolButton {
                 objectName: "settingsBackButton"
-                visible: !root.tabRoot || root.openSection !== "" || settingsSearch.text !== ""
+                // As on WhatsApp Web, the top page has no way back: the rail
+                // goes elsewhere.
+                visible: root.openSection !== "" || settingsSearch.text !== ""
                 Layout.preferredWidth: 40
                 Layout.preferredHeight: 40
                 iconSource: Qt.resolvedUrl("icons/back.svg")
@@ -254,8 +274,9 @@ ColumnLayout {
             Label {
                 objectName: "settingsTitle"
                 Layout.fillWidth: true
+                // WhatsApp Web titles the top page with the account's name.
                 text: root.openSection !== "" ? root.sectionTitle(root.openSection)
-                    : root.tabRoot ? qsTr("You") : qsTr("Settings")
+                    : root.tabRoot ? qsTr("You") : (backend.status.user_name || qsTr("Settings"))
                 color: Theme.text
                 font.pixelSize: 19
                 font.weight: Font.Medium
@@ -286,14 +307,42 @@ ColumnLayout {
         }
     }
 
-    DialogTextField {
-        id: settingsSearch
-        objectName: "settingsSearch"
+    // A pill with a magnifier, like the chat list's search.
+    Rectangle {
+        objectName: "settingsSearchPill"
         Layout.fillWidth: true
-        Layout.margins: 20
+        Layout.leftMargin: 22
+        Layout.rightMargin: 22
+        Layout.topMargin: 12
+        Layout.bottomMargin: 12
+        Layout.preferredHeight: 40
         visible: root.openSection === ""
-        placeholderText: qsTr("Search settings")
-        Accessible.name: qsTr("Search settings")
+        radius: height / 2
+        color: Theme.surfaceMuted
+        border.width: settingsSearch.activeFocus ? 2 : 0
+        border.color: Theme.primary
+        TintedIcon {
+            anchors.left: parent.left
+            anchors.leftMargin: 13
+            anchors.verticalCenter: parent.verticalCenter
+            width: 18
+            height: 18
+            source: Qt.resolvedUrl("icons/search.svg")
+            tint: Theme.icon
+        }
+        TextField {
+            id: settingsSearch
+            objectName: "settingsSearch"
+            anchors.fill: parent
+            leftPadding: 42
+            rightPadding: 16
+            placeholderText: qsTr("Search")
+            color: Theme.text
+            font.pixelSize: 14
+            Accessible.name: qsTr("Search settings")
+            Keys.onEscapePressed: text = ""
+            background: Item {}
+        }
     }
 
     Flickable {
@@ -317,7 +366,27 @@ ColumnLayout {
                 visible: root.openSection === ""
                 spacing: 0
 
+                // WhatsApp Web shows only a big picture here; the name is the
+                // title. A tap opens the profile.
+                Avatar {
+                    objectName: "settingsProfilePicture"
+                    visible: !root.tabRoot
+                    Layout.alignment: Qt.AlignHCenter
+                    Layout.topMargin: 16
+                    Layout.bottomMargin: 20
+                    Layout.preferredWidth: 120
+                    Layout.preferredHeight: 120
+                    diameter: 120
+                    title: backend.status.user_name || backend.profile
+                    // The own photo; without one, Web's default picture in
+                    // the account's colour rather than a letter.
+                    source: Theme.fileUrl(backend.ownProfile.avatar_path || "")
+                    jid: String(backend.status.user_lid || "")
+                    fallbackIdentity: true
+                    TapHandler { onTapped: root.openSection = "profile" }
+                }
                 RowLayout {
+                    visible: root.tabRoot
                     Layout.fillWidth: true
                     Layout.margins: 22
                     spacing: 16
@@ -326,6 +395,9 @@ ColumnLayout {
                         Layout.preferredHeight: 64
                         diameter: 64
                         title: backend.status.user_name || backend.profile
+                        source: Theme.fileUrl(backend.ownProfile.avatar_path || "")
+                        jid: String(backend.status.user_lid || "")
+                        fallbackIdentity: true
                     }
                     ColumnLayout {
                         Layout.fillWidth: true
@@ -348,12 +420,12 @@ ColumnLayout {
                 Repeater {
                     model: [
                         { key: "profile", label: qsTr("Profile"), description: qsTr("Name, phone number and About"), icon: "user.svg" },
-                        { key: "account", label: qsTr("Account"), description: qsTr("Security notifications and account information"), icon: "lock.svg" },
-                        { key: "privacy", label: qsTr("Privacy"), description: qsTr("Personal information, blocked contacts and disappearing messages"), icon: "shield.svg" },
+                        { key: "account", label: qsTr("Account"), description: qsTr("Security notifications and account information"), icon: "key.svg" },
+                        { key: "privacy", label: qsTr("Privacy"), description: qsTr("Personal information, blocked contacts and disappearing messages"), icon: "lock.svg" },
                         { key: "chats", label: qsTr("Chats"), description: qsTr("Theme, wallpaper and composer preferences"), icon: "chats.svg" },
                         { key: "notifications", label: qsTr("Notifications"), description: qsTr("Messages, groups, previews and sounds"), icon: "bell.svg" },
-                        { key: "shortcuts", label: qsTr("Keyboard shortcuts"), description: qsTr("Quick actions"), icon: "edit.svg" },
-                        { key: "help", label: qsTr("Help and feedback"), description: qsTr("Updates and reporting a problem"), icon: "info.svg" },
+                        { key: "shortcuts", label: qsTr("Keyboard shortcuts"), description: qsTr("Quick actions"), icon: "keyboard.svg" },
+                        { key: "help", label: qsTr("Help and feedback"), description: qsTr("Updates and reporting a problem"), icon: "circle-help.svg" },
                         // What WhatsApp Web has no place for: this app's own settings.
                         { key: "app", label: qsTr("WhatsAppGo"), description: qsTr("GIF search, more accounts and the connection"), icon: "settings.svg" }
                     ].filter(item => (item.label + " " + item.description).toLowerCase().indexOf(settingsSearch.text.toLowerCase().trim()) >= 0)
@@ -363,7 +435,6 @@ ColumnLayout {
                         Layout.fillWidth: true
                         text: modelData.label
                         description: modelData.description
-                        showChevron: true
                         iconSource: Qt.resolvedUrl("icons/" + modelData.icon)
                         onClicked: modelData.key === "shortcuts" ? root.shortcutsRequested() : root.openSection = modelData.key
                     }
@@ -694,34 +765,68 @@ ColumnLayout {
                 }
             }
 
+            // As WhatsApp's app: what the default does, the four choices,
+            // then what it does not touch. A tap asks first: it is the
+            // account's, for every new chat on every device.
             ColumnLayout {
+                objectName: "settingsDefaultTimer"
                 Layout.fillWidth: true
                 visible: root.openSection === "default_timer"
                 spacing: 0
                 Label {
                     Layout.fillWidth: true
-                    Layout.margins: 22
-                    text: qsTr("Your current account default cannot be read by this linked-device library. Choose a duration below and Apply to change it. Per-chat timers remain available in Contact or Group info.")
+                    Layout.leftMargin: 22
+                    Layout.rightMargin: 22
+                    Layout.topMargin: 16
+                    Layout.bottomMargin: 8
+                    text: qsTr("Start new chats with a set timer for disappearing messages.")
                     color: Theme.textMuted
                     font.pixelSize: 14
                     wrapMode: Text.Wrap
                 }
-                SettingsChoiceRow {
-                    objectName: "settingsDefaultTimerChoice"
-                    Layout.fillWidth: true
-                    text: qsTr("New default")
-                    emptyValueLabel: qsTr("Choose duration")
-                    value: root.pendingTimer
-                    choices: ["86400", "604800", "7776000", "0"]
-                    choiceLabels: [qsTr("24 hours"), qsTr("7 days"), qsTr("90 days"), qsTr("Off")]
-                    enabled: backend.status.connected === true && !backend.defaultTimerBusy
-                    onChoiceSelected: value => root.pendingTimer = value
+                Repeater {
+                    model: [
+                        { seconds: 86400, label: qsTr("24 hours") },
+                        { seconds: 604800, label: qsTr("7 days") },
+                        { seconds: 7776000, label: qsTr("90 days") },
+                        { seconds: 0, label: qsTr("Off") }
+                    ]
+                    delegate: TimerChoiceRow {
+                        required property var modelData
+                        objectName: "settingsDefaultTimer_" + modelData.seconds
+                        Layout.fillWidth: true
+                        ringCentre: 32
+                        textLeft: 66
+                        label: modelData.label
+                        chosen: root.appliedTimer === modelData.seconds
+                        enabled: backend.status.connected === true && !backend.defaultTimerBusy
+                        opacity: enabled ? 1 : 0.5
+                        onClicked: {
+                            if (chosen)
+                                return
+                            root.pendingTimer = String(modelData.seconds)
+                            timerConfirmation.open()
+                        }
+                    }
                 }
-                SettingsRow {
+                Label {
+                    objectName: "settingsDefaultTimerFooter"
                     Layout.fillWidth: true
-                    text: backend.defaultTimerBusy ? qsTr("Applying…") : qsTr("Apply default timer")
-                    enabled: root.pendingTimer !== "" && backend.status.connected === true && !backend.defaultTimerBusy
-                    onClicked: timerConfirmation.open()
+                    Layout.leftMargin: 22
+                    Layout.rightMargin: 22
+                    Layout.topMargin: 12
+                    Layout.bottomMargin: 20
+                    // Rich text: the only kind that draws a link without a line.
+                    textFormat: Text.RichText
+                    // This linked device cannot read a default set elsewhere.
+                    text: qsTr("When on, every new one-to-one chat starts with messages that disappear after the time you choose. Your existing chats are not changed. WhatsAppGo cannot read a default chosen on another device, so only a choice made here is marked, and it still keeps its copies on %1.").arg(Theme.thisDevice)
+                        + "<br><a href=\"learn\" style=\"color:" + Theme.touchLink + ";text-decoration:none\"><b>"
+                        + qsTr("Learn more") + "</b></a>"
+                    color: Theme.textMuted
+                    linkColor: Theme.touchLink
+                    font.pixelSize: 14
+                    wrapMode: Text.Wrap
+                    onLinkActivated: Qt.openUrlExternally("https://faq.whatsapp.com/")
                 }
             }
 
@@ -798,21 +903,40 @@ ColumnLayout {
                 Layout.fillWidth: true
                 visible: root.openSection === "chats"
                 spacing: 0
+                // One Theme row, as in WhatsApp: it names the choice and opens
+                // the three of them, applied only on OK. A second row for the
+                // same setting had the two undoing each other.
                 SettingsRow {
                     objectName: "settingsRow_theme"
                     Layout.fillWidth: true
                     text: qsTr("Theme")
-                    trailingText: Theme.dark ? qsTr("Dark") : qsTr("Light")
+                    trailingText: root.themeLabels[Math.max(0, root.themeModes.indexOf(Theme.preferredMode))]
                     iconSource: Qt.resolvedUrl(Theme.dark ? "icons/moon.svg" : "icons/sun.svg")
-                    onClicked: root.appearanceRequested()
+                    onClicked: themeDialog.open()
                 }
-                SettingsChoiceRow {
-                    Layout.fillWidth: true
-                    text: qsTr("Appearance")
-                    value: Theme.preferredMode
-                    choices: ["system", "light", "dark"]
-                    choiceLabels: [qsTr("System default"), qsTr("Light"), qsTr("Dark")]
-                    onChoiceSelected: value => Theme.preferredMode = value
+                WhatsAppDialog {
+                    id: themeDialog
+                    objectName: "themeDialog"
+                    title: qsTr("Theme")
+                    titleWeight: Font.Normal
+                    cancelColour: Theme.primary
+                    property string pending: Theme.preferredMode
+                    onAboutToShow: pending = Theme.preferredMode
+                    onAccepted: Theme.preferredMode = pending
+                    Repeater {
+                        model: root.themeModes
+                        TimerChoiceRow {
+                            required property string modelData
+                            required property int index
+                            objectName: "themeChoice_" + modelData
+                            Layout.fillWidth: true
+                            ringCentre: 22
+                            textLeft: 52
+                            label: root.themeLabels[index]
+                            chosen: themeDialog.pending === modelData
+                            onClicked: themeDialog.pending = modelData
+                        }
+                    }
                 }
                 SettingsToggleRow {
                     Layout.fillWidth: true
@@ -832,7 +956,9 @@ ColumnLayout {
                     objectName: "settingsRow_enterIsSend"
                     Layout.fillWidth: true
                     text: qsTr("Enter is send")
-                    description: qsTr("Enter sends the message as well as Ctrl+Enter. Off, Enter starts a new line.")
+                    description: Qt.platform.os === "android"
+                        ? qsTr("The Enter key sends your message. Off, it starts a new line.")
+                        : qsTr("Enter sends the message as well as Ctrl+Enter. Off, Enter starts a new line.")
                     on: composerSettings.enterSends
                     onSwitched: value => composerSettings.enterSends = value
                 }
@@ -849,13 +975,15 @@ ColumnLayout {
                     Layout.fillWidth: true
                     Layout.leftMargin: 22
                     Layout.rightMargin: 22
-                    text: qsTr("Standard resizes JPEG/PNG photos to at most 1600 px; HD to 3840 px. Converted photos use JPEG with a white background. Original sends unchanged bytes, including metadata. Applies to this desktop, including pasted images. Documents, animations and videos stay unchanged.")
+                    text: qsTr("Standard resizes JPEG/PNG photos to at most 1600 px; HD to 3840 px. Converted photos use JPEG with a white background. Original sends unchanged bytes, including metadata. Applies to %1, including pasted images. Documents, animations and videos stay unchanged.").arg(Theme.thisDevice)
                     color: Theme.textMuted
                     font.pixelSize: 13
                     wrapMode: Text.Wrap
                 }
+                // Spell check runs on Aspell, which Android does not have.
                 SettingsToggleRow {
                     objectName: "settingsSpellChecking"
+                    visible: Qt.platform.os !== "android"
                     Layout.fillWidth: true
                     text: qsTr("Spell check")
                     description: qsTr("Underline misspelled words as you type. Right-click a word for suggestions. Uses local Aspell dictionaries; your draft is never sent to a spelling service.")
@@ -864,6 +992,7 @@ ColumnLayout {
                     onSwitched: value => composerSettings.spellChecking = value
                 }
                 SettingsChoiceRow {
+                    visible: Qt.platform.os !== "android"
                     Layout.fillWidth: true
                     text: qsTr("Spelling dictionary")
                     value: composerSettings.spellLanguage
@@ -875,7 +1004,7 @@ ColumnLayout {
                 Label {
                     Layout.fillWidth: true
                     Layout.margins: 22
-                    visible: root.spellingError !== ""
+                    visible: root.spellingError !== "" && Qt.platform.os !== "android"
                     text: root.spellingError
                     textFormat: Text.PlainText
                     color: Theme.textMuted
@@ -946,9 +1075,9 @@ ColumnLayout {
                 }
                 Repeater {
                     model: [
-                        {key: "previews", label: qsTr("Show message previews"), detail: qsTr("Include message text in desktop notifications. Sender names remain visible.")},
+                        {key: "previews", label: qsTr("Show message previews"), detail: qsTr("Include message text in notifications. Sender names remain visible.")},
                         {key: "sounds", label: qsTr("Allow incoming sounds"), detail: Qt.platform.os === "linux" ? qsTr("Master switch for incoming alert sounds. Choose sounds separately under Messages, Groups, Status and Calls. Desktop sound settings also apply.") : qsTr("Manage notification sounds in your operating system settings.")},
-                        {key: "outgoing_sound", label: qsTr("Play a sound when sending messages"), detail: qsTr("Play the desktop message sound after a text, attachment or forwarded message sends successfully.")}
+                        {key: "outgoing_sound", label: qsTr("Play a sound when sending messages"), detail: qsTr("Play the message sound after a text, attachment or forwarded message sends successfully.")}
                     ]
                     SettingsToggleRow {
                         required property var modelData
@@ -979,7 +1108,7 @@ ColumnLayout {
                     objectName: "settingsTestIncomingSound"
                     Layout.fillWidth: true
                     text: qsTr("Test incoming sound")
-                    description: qsTr("Preview the desktop sound without sending a message.")
+                    description: qsTr("Preview the incoming sound without sending a message.")
                     enabled: backend.daemonConnected && Qt.platform.os === "linux"
                     onClicked: backend.testNotificationSound("incoming")
                 }
@@ -993,7 +1122,9 @@ ColumnLayout {
                 Label {
                     Layout.fillWidth: true
                     Layout.margins: 22
-                    text: qsTr("Saved for this account on %1. Muted chats remain muted. Your desktop must also allow notifications for WhatsAppGo.").arg(Theme.thisDevice)
+                    text: Qt.platform.os === "android"
+                        ? qsTr("Saved for this account on this phone. Muted chats remain muted. Android must also allow notifications for WhatsAppGo.")
+                        : qsTr("Saved for this account on %1. Muted chats remain muted. Your desktop must also allow notifications for WhatsAppGo.").arg(Theme.thisDevice)
                     font.pixelSize: 13
                     color: Theme.textMuted
                     wrapMode: Text.Wrap

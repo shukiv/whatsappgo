@@ -103,6 +103,13 @@ Rectangle {
     readonly property bool isMuted: Number(chat && chat.muted_until || 0) > Date.now()
     readonly property int sharedCount: Number(info && info.shared_count || 0)
 
+    // A profile's text, or "" when it holds nothing a reader would see:
+    // spaces, or only direction marks and other invisible characters.
+    function visibleText(text) {
+        const trimmed = String(text || "").trim()
+        return trimmed.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/g, "") === "" ? "" : trimmed
+    }
+
     function localUrl(path) {
         const value = String(path || "")
         return Theme.fileUrl(value)
@@ -348,7 +355,7 @@ Rectangle {
                         // above; their own name goes here, as "~name" on Web.
                         readonly property string pushName: root.chat && root.chat.unsaved_number && root.chat.push_name ? root.chat.push_name : ""
                         text: pushName ? "~" + pushName
-                            : root.info && root.info.phone ? (root.chat && root.chat.display_phone || "+" + root.info.phone) : (root.isGroup ? (root.groupInfo.jid ? qsTr("Group · %1 members").arg(root.groupInfo.participant_count) : qsTr("Group conversation")) : qsTr("WhatsApp contact"))
+                            : root.info && root.info.phone ? (root.chat && root.chat.display_phone || "+" + root.info.phone) : (root.isGroup ? (root.groupInfo.jid ? (root.groupInfo.participant_count === 1 ? qsTr("Group · 1 member") : qsTr("Group · %1 members").arg(root.groupInfo.participant_count)) : qsTr("Group conversation")) : qsTr("WhatsApp contact"))
                         copyEnabled: !pushName && Boolean(root.info && root.info.phone)
                         copyLabel: qsTr("Copy phone number")
                         onCopyRequested: value => root.copyRequested(value)
@@ -422,8 +429,9 @@ Rectangle {
                 // What the person shows on their profile, as Web shows it
                 // under the photo: a label, then their words.
                 Column {
+                    id: aboutSection
                     objectName: "contactInfoAbout"
-                    readonly property string about: !root.isGroup && root.info ? String(root.info.about || "") : ""
+                    readonly property string about: !root.isGroup && root.info ? root.visibleText(root.info.about) : ""
                     visible: about !== ""
                     width: parent.width
                     topPadding: 14
@@ -449,7 +457,7 @@ Rectangle {
                     }
                 }
                 WhatsAppMenuDivider {
-                    visible: !root.isGroup && root.info && String(root.info.about || "") !== ""
+                    visible: aboutSection.visible
                     inset: 20
                     height: 21
                 }
@@ -457,7 +465,7 @@ Rectangle {
                 ItemDelegate {
                     width: parent.width
                     height: 72
-                    Accessible.name: qsTr("Media, links and documents, %1 items").arg(root.sharedCount)
+                    Accessible.name: (root.sharedCount === 1 ? qsTr("Media, links and documents, 1 item") : qsTr("Media, links and documents, %1 items").arg(root.sharedCount))
                     onClicked: root.showShared("media")
                     background: Rectangle { color: parent.hovered ? Theme.hoverRow : Theme.surface }
                     contentItem: RowLayout {

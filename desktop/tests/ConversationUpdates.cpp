@@ -342,6 +342,21 @@ int main(int argc, char **argv)
     if (client.messageList()->byId(QStringLiteral("m1090")).value(QStringLiteral("starred")).toBool())
         return testFatal("the star landed on another message as well");
 
+    // "Delete for me", from here or the phone, takes just that message out.
+    const int beforeDelete = client.messageList()->count();
+    connection->write(QJsonDocument(QJsonObject{
+        {QStringLiteral("version"), 1},
+        {QStringLiteral("event"), QStringLiteral("message.deleted")},
+        {QStringLiteral("data"), QJsonObject{{QStringLiteral("chat_jid"), bob},
+                                             {QStringLiteral("message_id"), QStringLiteral("m1090")}}},
+    }).toJson(QJsonDocument::Compact) + '\n');
+    settle();
+    if (!client.messageList()->byId(QStringLiteral("m1090")).isEmpty()
+            || client.messageList()->count() != beforeDelete - 1
+            || client.messageList()->byId(QStringLiteral("m1050")).isEmpty())
+        return testFatal("a message deleted for me did not leave the open conversation alone",
+                         QStringLiteral("%1 -> %2").arg(beforeDelete).arg(client.messageList()->count()));
+
     // A group member reading a message changes nothing on the bubble, but
     // Message info lists who read it and has to hear of every receipt, for
     // any conversation, so it can ask again.

@@ -142,6 +142,9 @@ func run(parent context.Context, socketOverride, profile string, desktopNotifica
 	var notifier notify.Notifier = notify.Noop{}
 	if platformNotifier != nil {
 		notifier = platformNotifier
+		if bound, ok := platformNotifier.(interface{ forSocket(string) notify.Notifier }); ok {
+			notifier = bound.forSocket(paths.Socket)
+		}
 	} else if desktopNotifications {
 		if desktop, err := notify.NewDesktop(paths.Profile); err != nil {
 			// No service this daemon can post to. The notification event still

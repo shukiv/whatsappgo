@@ -134,7 +134,7 @@ Popup {
                     Label { Layout.fillWidth: true; Layout.minimumWidth: 0; text: modelData.name; textFormat: Text.PlainText; elide: Text.ElideRight; color: Theme.text; font.pixelSize: 14 }
                 }
                 ToolTip.visible: hovered
-                ToolTip.text: modelData.name
+                ToolTip.text: Theme.toolTipText(modelData.name)
             }
         }
         ColumnLayout {

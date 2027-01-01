@@ -7,6 +7,10 @@ import org.whatsappgo
 Item {
     id: root
     required property var modelData
+    // Phones get modal popups: a tap outside one only closes it.
+    property bool touchFirst: Qt.platform.os === "android" || Qt.platform.os === "ios"
+    // The open chat search's words, marked in the body; see SearchMarks.
+    property string searchQuery: ""
     property string chatTitle: ""
     property url chatAvatarSource
     property string ownTitle: ""
@@ -16,10 +20,21 @@ Item {
     // menus are suppressed so a tap cannot both select and act.
     property bool selectionActive: false
     property bool selected: false
+    // The only message selected: on a phone its reactions float above it.
+    property bool soleSelected: false
     signal selectionToggled(var message)
+    // On a phone a held message starts the selection, as in WhatsApp's app.
+    signal selectionStarted(var message)
+    onSoleSelectedChanged: if (!soleSelected && quickReactionPopup) quickReactionPopup.close()
     signal editRequested(string messageId, string body)
     signal deleteRequested(string messageId, string senderJid)
+    // On a phone, a tap on a group writer's picture or name: who they are.
+    signal senderDetailsRequested(var details)
     signal replyRequested(string messageId, string body)
+    // Reply privately: the writer of a group's message, in their own chat.
+    signal privateReplyRequested(var message, string body)
+    readonly property bool privateReplyOffered: String(modelData.chat_jid || "").endsWith("@g.us")
+        && !modelData.from_me && Boolean(modelData.sender_jid) && !noticeRow && !viewOnceKind
     signal pinRequested(string messageId, string senderJid, string body)
     signal starRequested(string messageId, string senderJid, bool fromMe, bool starred)
     signal forwardRequested(string messageId)
@@ -40,6 +55,8 @@ Item {
     signal readMoreToggled(string messageId)
     // One of a received question's answers was pressed.
     signal promptAnswered(string messageId, string choiceId)
+    // A tap on a timer notice, which opens the chat's timer as in the app.
+    signal timerNoticeTapped()
 
     // Clicking who said something opens the conversation with them. The name
     // above a group bubble is often the only place somebody outside the
@@ -54,7 +71,18 @@ Item {
         const jid = String(root.modelData.sender_jid || "")
         if (jid === "")
             return false
-        root.mentionRequested(jid, String(root.modelData.sender_name || ""))
+        // WhatsApp's app opens a sheet about the writer, with Message in it.
+        if (root.touchFirst) {
+            root.senderDetailsRequested({
+                jid: jid,
+                savedName: String(root.modelData.sender_contact || ""),
+                ownName: String(root.modelData.sender_name || ""),
+                phone: String(root.modelData.sender_phone || ""),
+                picture: root.senderPicture
+            })
+            return true
+        }
+        root.mentionRequested(jid, String(root.modelData.sender_contact || root.modelData.sender_name || ""))
         return true
     }
 
@@ -66,10 +94,12 @@ Item {
 
     function triggerKeyboardAction(action) {
         if (!actionsEnabled || selectionActive || modelData.revoked
-                || !modelData.id || modelData.kind === "system")
+                || !modelData.id || root.noticeRow)
             return false
         if (action === "reply") {
             replyRequested(modelData.id, viewOnceKind ? mediaLabel : modelData.body || mediaLabel)
+        } else if (action === "replyPrivately" && privateReplyOffered) {
+            privateReplyRequested(modelData, modelData.body || mediaLabel)
         } else if (action === "forward" && !viewOnceKind) {
             forwardRequested(modelData.id)
         } else if (action === "star" && !viewOnceKind) {
@@ -244,8 +274,12 @@ Item {
     // A photo/video and its caption share a compact width. Letting the caption
     // use the text-message limit left a large blank panel beside the preview.
     // 336 logical px matches the ~420 px reference at 125% desktop scaling.
+    // WhatsApp's app lets a bubble take about four fifths of the screen, a
+    // little in from either edge, so a short message keeps its time on its
+    // line; Web keeps more room around it.
+    readonly property real sideMargin: touchFirst ? 14 : 40
     readonly property real maxBubbleWidth: Math.max(180,
-        Math.min(root.width * 0.68, framedVisualKind || documentKind ? 336 : 620))
+        Math.min(root.width * (touchFirst ? 0.8 : 0.68), framedVisualKind || documentKind ? 336 : 620))
     readonly property real contentMaxWidth: maxBubbleWidth - 2 * horizontalPadding
     readonly property real linkCardWidth: Math.min(contentMaxWidth,
         Math.max(320, Math.min(root.width * 0.46, 420)))
@@ -283,7 +317,9 @@ Item {
     // reuses delegates, so state kept here would follow the delegate onto a
     // different message after a scroll.
     property bool bodyExpanded: false
-    readonly property string fullBodyText: modelData.revoked ? qsTr("This message was deleted")
+    // A deleted message reads as in WhatsApp's apps; its body is gone.
+    readonly property string fullBodyText: modelData.revoked
+        ? (modelData.from_me ? qsTr("You deleted this message") : qsTr("This message was deleted"))
         : viewOnceKind ? "" : modelData.body || ""
     readonly property string bodyExcerptText: Theme.bodyExcerpt(fullBodyText)
     readonly property bool bodyTruncatable: bodyExcerptText !== fullBodyText
@@ -292,6 +328,8 @@ Item {
     readonly property bool playingThis: Playback.isCurrent(modelData.id)
     readonly property bool contactKind: modelData.kind === "contact"
     readonly property bool locationKind: modelData.kind === "location"
+    // A poll is drawn in its bubble; a deleted one is only the deleted line.
+    readonly property bool pollKind: modelData.kind === "poll" && !modelData.revoked
     readonly property string contactName: String(modelData.contact_name || modelData.body || "")
     readonly property string contactPhone: String(modelData.contact_phone || "")
     readonly property bool hasCoordinates: locationKind
@@ -318,6 +356,8 @@ Item {
         voiceRow.visible ? 284 : 0,
         documentCard.visible ? 328 - 2 * mediaOutset : 0,
         fileRow.visible ? Math.min(fileRow.implicitWidth, contentMaxWidth) : 0,
+        // About 290 wide in the app, with the bubble's padding.
+        pollBubble.visible ? Math.min(268, contentMaxWidth) : 0,
         linkPreview.visible ? linkCardWidth : 0,
         contactCard.visible ? Math.min(Math.max(contactCard.naturalWidth, 220), contentMaxWidth) : 0,
         locationCard.visible ? Math.min(260, contentMaxWidth) : 0,
@@ -580,6 +620,25 @@ Item {
     function reactWith(emoji) {
         backend.reactMessage(root.modelData.id, root.modelData.sender_jid || "", emoji)
         closeActionPopups()
+        // A reaction ends the phone's selection it was chosen from.
+        if (selectionActive && selected)
+            selectionToggled(modelData)
+    }
+
+    // The reaction pill just above a held message on a phone, at its side.
+    function openSelectionReactions() {
+        ensureActions()
+        contextMenu.close()
+        fullReactionPicker.close()
+        quickReactionPopup.pairedWithMenu = false
+        const top = bubble.mapToItem(quickReactionPopup.parent, 0, 0)
+        const preferredX = root.modelData.from_me ? top.x + bubble.width - quickReactionPopup.width : top.x
+        let preferredY = top.y - quickReactionPopup.height - 6
+        if (preferredY < 8)
+            preferredY = top.y + bubble.height + 6
+        quickReactionPopup.x = clampPopupX(quickReactionPopup, preferredX)
+        quickReactionPopup.y = clampPopupY(quickReactionPopup, preferredY)
+        quickReactionPopup.open()
     }
 
     function closeActionPopups() {
@@ -589,16 +648,91 @@ Item {
         if (reactionDetailsPopup) reactionDetailsPopup.close()
     }
 
+    // A change of the chat's disappearing timer is a notice in the chat's
+    // flow, as WhatsApp's apps show it, not a bubble. A deleted message
+    // ("system") is a bubble but, like a notice, offers nothing to do.
+    readonly property bool timerNotice: modelData.kind === "timer"
+    readonly property bool noticeRow: modelData.kind === "system" || timerNotice
+    // Who changed it, as the chat names them: "You", the saved name, the
+    // name they gave themselves, or their number.
+    readonly property string timerNoticeWho: {
+        if (!timerNotice)
+            return ""
+        if (modelData.from_me)
+            return qsTr("You")
+        const jid = String(modelData.sender_jid || "")
+        const user = jid.indexOf("@") > 0 ? jid.substring(0, jid.indexOf("@")) : jid
+        const number = jid.endsWith("@s.whatsapp.net") ? "+" + user : ""
+        if (!String(modelData.chat_jid || "").endsWith("@g.us") && chatTitle !== "")
+            return /^[0-9]{6,}$/.test(chatTitle) ? "+" + chatTitle : chatTitle
+        // As a group names a writer: their saved name, else their number.
+        return String(modelData.sender_contact || "") || String(modelData.sender_phone || "")
+            || String(modelData.sender_name || "") || number || qsTr("Someone")
+    }
+    function timerDuration(seconds) {
+        if (seconds === 86400)
+            return qsTr("24 hours")
+        if (seconds === 604800)
+            return qsTr("7 days")
+        if (seconds === 7776000)
+            return qsTr("90 days")
+        if (seconds % 86400 === 0)
+            return qsTr("%n day(s)", "", seconds / 86400)
+        return qsTr("%n hour(s)", "", Math.max(1, Math.round(seconds / 3600)))
+    }
+    // Markup only for the bold "Change timer"; the name is escaped.
+    readonly property string timerNoticeWords: {
+        if (!timerNotice)
+            return ""
+        const who = Theme.escapeHtml(timerNoticeWho)
+        const seconds = Number(modelData.timer_seconds || 0)
+        if (seconds <= 0)
+            return qsTr("%1 turned off disappearing messages.").arg(who)
+        return qsTr("%1 turned on disappearing messages. New messages will disappear from this chat %2 after they're sent, except when kept.")
+            .arg(who).arg(timerDuration(seconds))
+    }
+
     // The first message of a calendar day carries the date above it, which is
     // where WhatsApp Web puts one day's end and the next one's start.
     readonly property bool startsDay: Boolean(modelData.starts_day)
-    readonly property real daySeparatorHeight: startsDay ? 42 : 0
+    // Set by the chat on its oldest message once nothing older is left: on a
+    // phone that message carries WhatsApp's encryption notice under its date.
+    property bool startsChat: false
+    // Channels are not end-to-end encrypted, so they have none.
+    readonly property bool encryptionNoticeShown: startsChat && touchFirst
+        && !String(modelData.chat_jid || "").endsWith("@newsletter")
+    // A bubble after another from the same writer: no tail, as in WhatsApp.
+    readonly property bool continuesRun: Boolean(modelData.continues_run)
+    // The notice sits in the date's space, so everything below moves down.
+    readonly property real daySeparatorHeight: (startsDay ? 42 : 0)
+        + (encryptionNoticeShown ? encryptionNotice.height + 10 : 0)
     readonly property int unreadCount: actionsEnabled ? Number(modelData.unread_separator_count || 0) : 0
     readonly property real unreadSeparatorHeight: unreadCount > 0 ? 52 : 0
+    // WhatsApp's app keeps one writer's run about 3 apart and leaves about 12
+    // before the next writer's run.
+    // On the desktop, Web's 12 px under a timer notice: the notice keeps 4,
+    // the list's spacing is 1.
+    readonly property real runGap: touchFirst && !continuesRun ? 9
+        : !touchFirst && !noticeRow && Boolean(modelData.follows_notice) ? 7 : 0
+    // Room above and below a timer notice's chip: Web's 12 px between items
+    // and 20 above the composer on the desktop, the app's on a phone.
+    readonly property real noticeAbove: touchFirst ? 6 : 7
+    readonly property real noticeBelow: touchFirst ? 6 : 4
+    // WhatsApp's app, in a group: the writer's picture beside the first
+    // bubble of their run, and each of their bubbles moved in after it.
+    readonly property bool senderPictureShown: touchFirst && !modelData.from_me && !noticeRow
+        && String(modelData.chat_jid || "").endsWith("@g.us")
+    property string fetchedSenderPicture: ""
+    property string fetchedSenderPictureFor: ""
+    readonly property string senderPicture: String(modelData.sender_avatar_path || "")
+        || (fetchedSenderPictureFor !== "" && fetchedSenderPictureFor === String(modelData.sender_jid || "")
+            ? fetchedSenderPicture : "")
+    readonly property real incomingIndent: senderPictureShown ? 48 : sideMargin
 
     width: ListView.view ? ListView.view.width : 640
     implicitHeight: root.daySeparatorHeight + root.unreadSeparatorHeight
-        + bubble.implicitHeight + (reactionsFlow.visible ? 24 : 4)
+        + (timerNotice ? timerNoticeChip.height + noticeAbove + noticeBelow
+           : root.runGap + bubble.implicitHeight + (reactionsFlow.visible ? 24 : touchFirst ? 2 : 4))
 
     Rectangle {
         id: daySeparator
@@ -619,6 +753,115 @@ Item {
             font.pixelSize: 13
             Accessible.name: text
         }
+    }
+
+    Rectangle {
+        id: encryptionNotice
+        objectName: "encryptionNotice"
+        visible: root.encryptionNoticeShown
+        // About 39 points in from each side, as in the app.
+        width: Math.min(root.width - 78, encryptionNoticeText.implicitWidth + 24)
+        height: visible ? encryptionNoticeText.height + 16 : 0
+        x: Math.round((root.width - width) / 2)
+        y: root.startsDay ? 42 : 8
+        radius: 8
+        color: Theme.encryptionNotice
+        // Where the centred first line starts, for the lock in front of it.
+        property real firstLineWidth: 0
+
+        Label {
+            id: encryptionNoticeText
+            objectName: "encryptionNoticeText"
+            x: 12
+            y: 8
+            width: Math.min(implicitWidth, encryptionNotice.width - 24)
+            textFormat: Text.StyledText
+            // The no-break spaces keep room for the lock.
+            text: "&nbsp;&nbsp;&nbsp;&nbsp;"
+                + qsTr("Messages and calls are end-to-end encrypted. Only people in this chat can read, listen to, or share them.")
+                + " <b>" + qsTr("Learn more") + "</b>"
+            color: Theme.encryptionNoticeText
+            font.pixelSize: 13
+            wrapMode: Text.Wrap
+            horizontalAlignment: Text.AlignHCenter
+            onLineLaidOut: line => {
+                if (line.number === 0)
+                    encryptionNotice.firstLineWidth = line.implicitWidth
+            }
+        }
+
+        TintedIcon {
+            objectName: "encryptionNoticeLock"
+            x: encryptionNoticeText.x + Math.max(0, (encryptionNoticeText.width - encryptionNotice.firstLineWidth) / 2)
+            // A small filled lock, as tall as the capitals, as in the app.
+            y: encryptionNoticeText.y + 1.5
+            width: 12
+            height: 12
+            source: Qt.resolvedUrl("icons/lock-filled.svg")
+            tint: Theme.encryptionNoticeText
+        }
+
+        TapHandler {
+            onTapped: Qt.openUrlExternally("https://www.whatsapp.com/security")
+        }
+        Accessible.role: Accessible.Link
+        Accessible.name: qsTr("Messages and calls are end-to-end encrypted. Learn more")
+    }
+
+    // A change of the timer, as in WhatsApp's app: a dashed clock before the
+    // words on the date chip's colour, the same grey bold "Change timer" at
+    // the end, and a tap opens the chat's timer.
+    Rectangle {
+        id: timerNoticeChip
+        objectName: "timerNotice"
+        visible: root.timerNotice
+        // Web's notice is at most 480 px wide, its words wrapped inside.
+        width: Math.min(root.width - 78, 480, timerNoticeText.implicitWidth + 24)
+        height: visible ? timerNoticeText.height + 12 : 0
+        x: Math.round((root.width - width) / 2)
+        y: root.daySeparatorHeight + root.unreadSeparatorHeight + root.noticeAbove
+        radius: 8
+        color: Theme.daySeparator
+        // Where the centred first line starts, for the clock in front of it.
+        property real firstLineWidth: 0
+
+        Label {
+            id: timerNoticeText
+            objectName: "timerNoticeText"
+            x: 12
+            y: 6
+            width: Math.min(implicitWidth, timerNoticeChip.width - 24)
+            textFormat: Text.StyledText
+            // The no-break spaces keep room for the clock.
+            text: root.timerNotice ? "&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;" + root.timerNoticeWords
+                + " <b>" + qsTr("Change timer") + "</b>" : ""
+            color: Theme.textMuted
+            font.pixelSize: 13
+            wrapMode: Text.Wrap
+            horizontalAlignment: Text.AlignHCenter
+            onLineLaidOut: line => {
+                if (line.number === 0)
+                    timerNoticeChip.firstLineWidth = line.implicitWidth
+            }
+        }
+
+        TintedIcon {
+            objectName: "timerNoticeClock"
+            x: timerNoticeText.x + Math.max(0, (timerNoticeText.width - timerNoticeChip.firstLineWidth) / 2)
+            y: timerNoticeText.y + 1.5
+            width: 12
+            height: 12
+            source: Qt.resolvedUrl("icons/clock-dashed.svg")
+            tint: Theme.textMuted
+        }
+
+        TapHandler {
+            enabled: root.actionsEnabled && !root.selectionActive
+            onTapped: root.timerNoticeTapped()
+        }
+        Accessible.role: Accessible.Button
+        Accessible.name: root.timerNoticeWho + " " + (Number(root.modelData.timer_seconds || 0) > 0
+            ? qsTr("turned on disappearing messages") : qsTr("turned off disappearing messages")) + ". " + qsTr("Change timer")
     }
 
     Rectangle {
@@ -647,7 +890,7 @@ Item {
                     : qsTr("%1 unread messages").arg(root.unreadCount)
                 font.pixelSize: 12
                 font.weight: Font.DemiBold
-                color: Theme.text
+                color: Theme.unreadSeparatorText
                 elide: Text.ElideRight
                 Accessible.role: Accessible.StaticText
                 Accessible.name: text
@@ -698,21 +941,55 @@ Item {
         requestVideoPoster()
     }
 
+    Avatar {
+        id: senderPictureItem
+        objectName: "senderAvatar"
+        visible: root.senderPictureShown && !root.continuesRun
+        diameter: 28
+        x: 6
+        y: bubble.y
+        jid: String(root.modelData.sender_jid || "")
+        title: senderLabel.text
+        source: Theme.fileUrl(root.senderPicture)
+        // A picture not here yet is fetched once it is to be drawn, as the
+        // member list fetches its pictures.
+        readonly property string wanted: visible && root.senderPicture === "" ? jid : ""
+        onWantedChanged: if (wanted !== "") backend.refreshChatAvatar(wanted)
+        Component.onCompleted: if (wanted !== "") backend.refreshChatAvatar(wanted)
+        TapHandler {
+            enabled: root.actionsEnabled && !root.selectionActive
+            onTapped: root.openSenderChat()
+        }
+    }
+
+    Connections {
+        target: backend
+        enabled: root.senderPictureShown
+        function onChatAvatarFetched(jid, path, error) {
+            if (path !== "" && jid === String(root.modelData.sender_jid || "")) {
+                root.fetchedSenderPictureFor = jid
+                root.fetchedSenderPicture = path
+            }
+        }
+    }
+
     Rectangle {
         id: bubble
         objectName: "messageBubble"
+        visible: !root.timerNotice
+        transform: Translate { x: root.swipeOffset }
         implicitWidth: root.contentWidth + 2 * root.horizontalPadding
         width: implicitWidth
         // The meta line is placed rather than stacked, so a short message can
         // keep its timestamp beside the text instead of below it.
-        implicitHeight: messageContent.implicitHeight + 14 + (root.metaBeside ? 0 : metaRow.height + 2)
+        implicitHeight: messageContent.implicitHeight + 14 + (root.metaBeside || root.pollKind ? 0 : metaRow.height + 2)
         // Positioned, never anchored. Anchoring one side or the other by
         // sender needs two bindings, and they do not change together: while a
         // reused delegate is rebound to a message from the other side, both
         // anchors are set for an instant. That stretches the bubble across the
         // conversation and discards its width binding for good.
-        x: root.modelData.from_me ? Math.max(0, root.width - width - 40) : 40
-        y: root.daySeparatorHeight + root.unreadSeparatorHeight
+        x: root.modelData.from_me ? Math.max(0, root.width - width - root.sideMargin) : root.incomingIndent
+        y: root.daySeparatorHeight + root.unreadSeparatorHeight + root.runGap
         color: root.stickerKind
             ? "transparent"
             : (root.modelData.from_me ? Theme.outgoingBubble : Theme.incomingBubble)
@@ -722,8 +999,8 @@ Item {
         // hanging beside the bubble with a notch between the two.
         topLeftRadius: (messageTail.visible && !root.modelData.from_me) ? 0 : radius
         topRightRadius: (messageTail.visible && root.modelData.from_me) ? 0 : radius
-        border.color: root.navigationHighlighted ? Theme.primary : Theme.bubbleBorder
-        border.width: root.navigationHighlighted ? 2 : ((root.modelData.from_me || root.stickerKind) ? 0 : 1)
+        border.color: root.navigationHighlighted && !root.touchFirst ? Theme.primary : Theme.bubbleBorder
+        border.width: root.navigationHighlighted && !root.touchFirst ? 2 : ((root.modelData.from_me || root.stickerKind) ? 0 : 1)
 
         HoverHandler { id: bubbleHover }
 
@@ -739,7 +1016,7 @@ Item {
             x: root.modelData.from_me ? bubble.width : -width
             property color fillColor: bubble.color
             property color edgeColor: bubble.border.width > 0 ? bubble.border.color : bubble.color
-            visible: root.modelData.kind !== "system" && !root.stickerKind
+            visible: !root.noticeRow && !root.stickerKind && !root.continuesRun
 
             renderStrategy: Canvas.Immediate
             antialiasing: true
@@ -797,9 +1074,11 @@ Item {
 
         Row {
             id: metaRow
+            readonly property color colour: root.modelData.from_me ? Theme.bubbleTimeOutgoing : Theme.bubbleTimeIncoming
             spacing: 4
             x: bubble.width - width - root.horizontalPadding
-            y: bubble.height - height - 6
+            // A poll keeps its time above the divider and "View votes".
+            y: bubble.height - height - 6 - (root.pollKind && pollBubble.item ? pollBubble.item.footerHeight : 0)
 
             // WhatsApp Web marks a starred message with a small star next to
             // the clock, which is the only place the state is visible once the
@@ -810,26 +1089,31 @@ Item {
                 width: root.metaFontSize
                 height: root.metaFontSize
                 source: Qt.resolvedUrl("icons/star-filled.svg")
-                tint: Theme.textMuted
+                tint: metaRow.colour
                 anchors.verticalCenter: parent.verticalCenter
             }
             Label {
+                objectName: "editedMark"
                 visible: Boolean(root.modelData.edited)
-                text: qsTr("edited")
-                color: Theme.textMuted
+                // WhatsApp's app and Web both write "Edited" before the time.
+                text: qsTr("Edited")
+                color: metaRow.colour
                 font.pixelSize: root.metaFontSize
                 anchors.verticalCenter: parent.verticalCenter
             }
             Label {
+                objectName: "messageTime"
                 text: RowTime.clock(new Date(root.modelData.timestamp))
-                color: Theme.textMuted
+                color: metaRow.colour
                 font.pixelSize: root.metaFontSize
                 anchors.verticalCenter: parent.verticalCenter
             }
             ReadReceipt {
                 objectName: "readReceipt"
-                visible: Boolean(root.modelData.from_me)
+                // A message deleted for everyone has no ticks, on Web or in the app.
+                visible: Boolean(root.modelData.from_me) && !root.modelData.revoked
                 status: root.modelData.status || ""
+                unseenColour: metaRow.colour
                 anchors.verticalCenter: parent.verticalCenter
             }
         }
@@ -856,10 +1140,25 @@ Item {
                     const user = jid.indexOf("@") > 0 ? jid.substring(0, jid.indexOf("@")) : jid
                     return /^[0-9]{6,}$/.test(user) ? "+" + user : ""
                 }
+                // On a phone, once per run, as WhatsApp's app names them.
                 visible: !root.modelData.from_me && text.length > 0
                     && String(root.modelData.chat_jid || "").endsWith("@g.us")
+                    && !(root.touchFirst && root.continuesRun)
                 width: root.contentWidth
-                text: root.modelData.sender_name || senderNumber
+                // The name this phone saved them under, as the chat list and
+                // the members use. Someone it has not saved is, on a phone,
+                // "~" and their own name with their number after it, as
+                // WhatsApp's app writes them.
+                readonly property string savedName: String(root.modelData.sender_contact || "")
+                readonly property string ownName: String(root.modelData.sender_name || "")
+                readonly property string otherNumber: root.touchFirst && savedName === "" && ownName !== ""
+                    ? String(root.modelData.sender_phone || "") : ""
+                readonly property bool rightAligned: effectiveHorizontalAlignment === Text.AlignRight
+                text: savedName || (root.touchFirst && ownName !== "" ? "~\u00a0" + ownName : ownName) || senderNumber
+                // A name is whatever its owner typed: never markup.
+                textFormat: Text.PlainText
+                leftPadding: senderPhoneLabel.visible && rightAligned ? senderPhoneLabel.implicitWidth + 6 : 0
+                rightPadding: senderPhoneLabel.visible && !rightAligned ? senderPhoneLabel.implicitWidth + 6 : 0
                 // Each writer in their own colour, as WhatsApp does (#48).
                 color: Theme.senderColor(root.modelData.sender_jid)
                 font.pixelSize: 12
@@ -868,6 +1167,7 @@ Item {
                 maximumLineCount: 1
 
                 MouseArea {
+                    id: senderNameButton
                     objectName: "senderNameButton"
                     // Only over the name itself. The label is as wide as the
                     // bubble, and a click on the empty half of that line is
@@ -880,6 +1180,28 @@ Item {
                         && String(root.modelData.sender_jid || "") !== ""
                     cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
                     onClicked: root.openSenderChat()
+                }
+
+                Label {
+                    id: senderPhoneLabel
+                    objectName: "senderPhoneLabel"
+                    visible: senderLabel.otherNumber !== ""
+                    text: senderLabel.otherNumber
+                    textFormat: Text.PlainText
+                    color: Theme.textMuted
+                    font.pixelSize: 12
+                    x: senderLabel.rightAligned ? 0
+                        : senderLabel.leftPadding + Math.min(senderLabel.contentWidth, senderLabel.width - senderLabel.rightPadding) + 6
+                    anchors.baseline: parent.baseline
+
+                    // WhatsApp's app opens the same sheet from the number as
+                    // from the name.
+                    MouseArea {
+                        objectName: "senderPhoneButton"
+                        anchors.fill: parent
+                        enabled: senderNameButton.enabled
+                        onClicked: root.openSenderChat()
+                    }
                 }
             }
 
@@ -919,15 +1241,18 @@ Item {
                 readonly property real naturalWidth: Math.max(replySender.implicitWidth, replyLabel.implicitWidth + (root.modelData.reply_view_once ? 21 : 0)) + 19
                 width: root.contentWidth
                 height: visible ? Math.max(44, replyPreviewColumn.implicitHeight + 10) : 0
-                color: Theme.replyBackground
+                color: root.modelData.from_me ? Theme.replyBackgroundOutgoing : Theme.replyBackgroundIncoming
                 radius: 5
                 Rectangle {
                     anchors.left: parent.left
                     anchors.top: parent.top
                     anchors.bottom: parent.bottom
+                    objectName: "replyQuoteBar"
                     width: 4
                     radius: 2
-                    color: Theme.primary
+                    color: replySender.groupQuote ? replySender.writerColour
+                        : root.modelData.reply_from_me ? Theme.replyOwnBar
+                        : replySender.directChat ? Theme.replyOtherBar : Theme.primary
                 }
                 Column {
                     id: replyPreviewColumn
@@ -939,12 +1264,62 @@ Item {
                     spacing: 1
                     Label {
                         id: replySender
+                        objectName: "replyQuoteSender"
                         width: parent.width
-                        text: root.modelData.reply_from_me ? qsTr("You") : (root.modelData.reply_sender || qsTr("Message"))
-                        color: Theme.primary
+                        // In a one-to-one chat the other writer is the chat's
+                        // person, named as its title names them (the saved
+                        // name), as the reply strip names them too.
+                        readonly property bool directChat: !String(root.modelData.chat_jid || "").endsWith("@g.us")
+                            && String(backend.selectedChat.jid || "") === String(root.modelData.chat_jid || "")
+                        // In a group on a phone, as WhatsApp's app names the
+                        // quoted writer: the saved name, or "~" and their own
+                        // name with their number after it in grey, all in the
+                        // writer's colour.
+                        readonly property bool groupQuote: root.touchFirst && !root.modelData.reply_from_me
+                            && String(root.modelData.chat_jid || "").endsWith("@g.us")
+                            && String(root.modelData.reply_sender_jid || "") !== ""
+                        readonly property string savedName: String(root.modelData.reply_sender_contact || "")
+                        readonly property string ownName: String(root.modelData.reply_sender || "")
+                        readonly property string number: String(root.modelData.reply_sender_phone || "")
+                        // Without the quoted message here its own name is unknown
+                        // and the number stands in for it.
+                        readonly property bool namedByNumber: ownName === "" || /^[+\d]/.test(ownName)
+                        // On the desktop, as on WhatsApp Web, someone not saved is
+                        // quoted by the number with "~" and their own name after it.
+                        readonly property string directPushName: directChat && !root.touchFirst && !root.modelData.reply_from_me
+                            && backend.selectedChat.unsaved_number ? String(backend.selectedChat.push_name || "") : ""
+                        // The grey words after the name.
+                        readonly property string aside: groupQuote && savedName === "" && !namedByNumber ? number
+                            : directPushName !== "" ? "~\u00a0" + directPushName : ""
+                        readonly property color writerColour: Theme.senderColor(root.modelData.reply_sender_jid)
+                        readonly property bool rightAligned: effectiveHorizontalAlignment === Text.AlignRight
+                        text: root.modelData.reply_from_me ? qsTr("You")
+                            : groupQuote ? (savedName || (namedByNumber ? number || ownName : "~\u00a0" + ownName))
+                            : ((directChat ? String(backend.selectedChat.title || "") : "")
+                               || root.modelData.reply_sender || qsTr("Message"))
+                        textFormat: Text.PlainText
+                        leftPadding: replyNumber.visible && rightAligned ? replyNumber.implicitWidth + 6 : 0
+                        rightPadding: replyNumber.visible && !rightAligned ? replyNumber.implicitWidth + 6 : 0
+                        color: root.modelData.reply_from_me ? Theme.replyOwnName
+                            : groupQuote ? writerColour
+                            : directChat ? Theme.replyOtherName : Theme.primary
                         font.pixelSize: 11
                         font.weight: Font.Medium
                         elide: Text.ElideRight
+
+                        Label {
+                            id: replyNumber
+                            objectName: "replyQuoteNumber"
+                            visible: replySender.aside !== ""
+                            text: replySender.aside
+                            textFormat: Text.PlainText
+                            color: replySender.groupQuote ? Theme.textMuted
+                                : root.modelData.from_me ? Theme.replyTextOutgoing : Theme.replyTextIncoming
+                            font.pixelSize: 11
+                            x: replySender.rightAligned ? 0
+                                : replySender.leftPadding + Math.min(replySender.contentWidth, replySender.width - replySender.rightPadding) + 6
+                            anchors.baseline: parent.baseline
+                        }
                     }
                     Row {
                         width: parent.width
@@ -962,7 +1337,7 @@ Item {
                             text: root.modelData.reply_view_once ? qsTr("View once message")
                                 : Theme.emojiRichText(Theme.quotedExcerpt(
                                     root.modelData.reply_preview || qsTr("Replied message")))
-                            color: Theme.textMuted
+                            color: root.modelData.from_me ? Theme.replyTextOutgoing : Theme.replyTextIncoming
                             font.pixelSize: 12
                             elide: Text.ElideRight
                             // The text is already cut to an excerpt: RichText
@@ -1290,15 +1665,41 @@ Item {
                         }
                     }
 
-                    Avatar {
-                        id: voiceAvatar
-                        objectName: "voiceAvatar"
+                    Item {
                         Layout.preferredWidth: 44
                         Layout.preferredHeight: 44
-                        diameter: 44
-                        title: root.modelData.from_me ? root.ownTitle : root.chatTitle
-                        source: root.modelData.from_me ? "" : root.chatAvatarSource
-                        fallbackIdentity: Boolean(root.modelData.from_me)
+                        Avatar {
+                            id: voiceAvatar
+                            objectName: "voiceAvatar"
+                            anchors.fill: parent
+                            diameter: 44
+                            // While the recording plays, its place is the
+                            // speed button's, as in WhatsApp.
+                            visible: !voiceSpeedButton.visible
+                            title: root.modelData.from_me ? root.ownTitle : root.chatTitle
+                            source: root.modelData.from_me ? "" : root.chatAvatarSource
+                            fallbackIdentity: Boolean(root.modelData.from_me)
+                        }
+                        AbstractButton {
+                            id: voiceSpeedButton
+                            objectName: "voiceSpeedButton"
+                            visible: root.playingThis && !Playback.isVideo
+                            anchors.centerIn: parent
+                            width: 40
+                            height: 24
+                            text: Playback.voiceRate + "×"
+                            Accessible.name: qsTr("Playback speed %1").arg(text)
+                            onClicked: Playback.changeVoiceRate(0)
+                            background: Rectangle { radius: height / 2; color: Theme.textMuted }
+                            contentItem: Label {
+                                text: voiceSpeedButton.text
+                                color: Theme.dark ? Theme.incomingBubble : "#FFFFFF"
+                                font.pixelSize: 13
+                                font.weight: Font.DemiBold
+                                horizontalAlignment: Text.AlignHCenter
+                                verticalAlignment: Text.AlignVCenter
+                            }
+                        }
                     }
                 }
             }
@@ -1524,7 +1925,7 @@ Item {
                 // Files that have no picture of their own keep the descriptive
                 // row; a photo or video only falls back to it without a preview.
                 visible: (root.mediaKind && !root.audioKind && !root.documentKind && !mediaFrame.visible)
-                    || root.modelData.kind === "poll" || root.modelData.kind === "event"
+                    || root.modelData.kind === "event"
                 width: root.contentWidth
                 spacing: 8
                 Rectangle {
@@ -1538,7 +1939,6 @@ Item {
                         height: 18
                         source: root.modelData.kind === "video" ? Qt.resolvedUrl("icons/play.svg")
                             : root.modelData.kind === "document" ? Qt.resolvedUrl("icons/document.svg")
-                            : root.modelData.kind === "poll" ? Qt.resolvedUrl("icons/poll.svg")
                             : root.modelData.kind === "event" ? Qt.resolvedUrl("icons/calendar.svg")
                             : Qt.resolvedUrl("icons/gallery.svg")
                         tint: Theme.icon
@@ -1555,8 +1955,8 @@ Item {
                 }
                 ToolButton {
                     objectName: "interactiveMessageAction"
-                    visible: root.modelData.kind === "poll" || root.modelData.kind === "event"
-                    text: root.modelData.kind === "poll" ? qsTr("View poll") : qsTr("View event")
+                    visible: root.modelData.kind === "event"
+                    text: qsTr("View event")
                     enabled: root.actionsEnabled && !root.selectionActive && !root.modelData.revoked
                     onClicked: root.interactiveRequested(root.modelData)
                 }
@@ -1579,6 +1979,24 @@ Item {
                         else
                             backend.downloadMedia(root.modelData.id)
                     }
+                }
+            }
+
+            Loader {
+                id: pollBubble
+                objectName: "pollBubbleLoader"
+                active: root.pollKind
+                visible: active
+                width: root.contentWidth
+                sourceComponent: PollBubble {
+                    client: backend
+                    chatJid: String(root.modelData.chat_jid || "")
+                    messageId: String(root.modelData.id || "")
+                    fallbackQuestion: String(root.modelData.body || "")
+                    interactive: root.actionsEnabled && !root.selectionActive
+                    outgoing: Boolean(root.modelData.from_me)
+                    metaSpace: metaRow.height + 2
+                    onViewVotesRequested: root.interactiveRequested(root.modelData)
                 }
             }
 
@@ -1692,18 +2110,35 @@ Item {
             SelectableMessageText {
                 id: bodyText
                 objectName: "messageBodyText"
-                visible: (Boolean(root.modelData.body) || (root.viewOnceKind && Boolean(root.modelData.revoked)))
-                    && !root.contactKind && !root.locationKind && (!root.viewOnceKind || Boolean(root.modelData.revoked))
+                visible: (Boolean(root.modelData.body) || Boolean(root.modelData.revoked))
+                    && !root.contactKind && !root.locationKind && !root.pollKind && (!root.viewOnceKind || Boolean(root.modelData.revoked))
                 width: root.metaBeside ? implicitWidth : root.contentWidth
                 maximumWidth: root.contentMaxWidth
                 plainText: root.bodyExpanded || !root.bodyTruncatable
                     ? root.fullBodyText : root.bodyExcerptText
                 mentions: root.modelData.revoked || root.viewOnceKind ? [] : root.modelData.mentions || []
+                searchQuery: root.modelData.revoked ? "" : root.searchQuery
                 mentionNavigationEnabled: root.actionsEnabled && !root.selectionActive
                 onMentionActivated: (jid, name) => root.mentionRequested(jid, name)
+                onDetectedItemRequested: (kind, value, href) => {
+                    if (root.actionsEnabled && !root.selectionActive)
+                        root.openDetectedItem(kind, value, href, bodyText.x + bodyText.width / 2, bodyText.y + bodyText.height)
+                }
                 color: root.modelData.revoked ? Theme.textMuted : Theme.text
                 font.pixelSize: root.emojiOnlyBody ? root.emojiBodyFontSize : root.bodyFontSize
                 font.italic: Boolean(root.modelData.revoked)
+                // A deleted message starts with WhatsApp's no-entry mark.
+                leadingInset: root.modelData.revoked ? 20 : 0
+                TintedIcon {
+                    objectName: "deletedMessageIcon"
+                    visible: Boolean(root.modelData.revoked)
+                    x: 0
+                    y: Math.max(0, (Math.min(parent.height, root.bodyFontSize * 1.4) - height) / 2)
+                    width: 15
+                    height: 15
+                    source: Qt.resolvedUrl("icons/block.svg")
+                    tint: Theme.textMuted
+                }
             }
 
             Label {
@@ -1835,7 +2270,8 @@ Item {
 
             Label {
                 id: unsupportedLabel
-                visible: !Boolean(root.modelData.body) && !root.mediaKind && !root.viewOnceKind && root.modelData.kind !== "system"
+                visible: !Boolean(root.modelData.body) && !root.mediaKind && !root.viewOnceKind && !root.noticeRow
+                    && !root.modelData.revoked
                 text: root.modelData.kind === "scheduled"
                     ? qsTr("Scheduled message — your phone shows it at its time")
                     : qsTr("Unsupported message")
@@ -1856,8 +2292,8 @@ Item {
             z: 12
             focusPolicy: Qt.TabFocus
             opacity: bubbleHover.hovered || hovered || activeFocus || (root.contextMenu && root.contextMenu.opened) ? 1 : 0
-			visible: root.actionsEnabled && !root.selectionActive
-			enabled: visible && root.modelData.kind !== "system"
+			visible: root.actionsEnabled && !root.selectionActive && !root.touchFirst
+			enabled: visible && !root.noticeRow
             Accessible.name: qsTr("Message actions")
             Accessible.description: root.contextMenu && root.contextMenu.opened ? qsTr("Menu open") : qsTr("Menu closed")
             ToolTip.visible: hovered
@@ -1896,8 +2332,8 @@ Item {
         focusPolicy: Qt.TabFocus
         opacity: bubbleHover.hovered || hovered || activeFocus
             || (root.quickReactionPopup && root.quickReactionPopup.opened && !root.quickReactionPopup.pairedWithMenu) ? 1 : 0
-		visible: root.actionsEnabled && !root.selectionActive
-		enabled: visible && root.modelData.kind !== "system" && !root.modelData.revoked
+		visible: root.actionsEnabled && !root.selectionActive && !root.touchFirst && !root.timerNotice
+		enabled: visible && !root.noticeRow && !root.modelData.revoked
         Accessible.name: qsTr("React to message")
         ToolTip.visible: hovered
         ToolTip.text: Accessible.name
@@ -2020,20 +2456,125 @@ Item {
     Item {
         anchors.fill: parent
         z: 1000
+        // Sibling PointHandlers each take a different finger. Two down is a
+        // pinch, not a hold, and opens no menu.
+        // The hold's finger lifting ends the hold, even when the selection it
+        // started has turned the long-press handler off under it.
+        PointHandler {
+            id: firstFinger
+            acceptedDevices: PointerDevice.TouchScreen | PointerDevice.Stylus
+            onActiveChanged: if (!active) root.heldForMenu = false
+        }
+        PointHandler { id: secondFinger; acceptedDevices: PointerDevice.TouchScreen | PointerDevice.Stylus }
         TapHandler {
             objectName: "messageLongPressHandler"
-			enabled: root.actionsEnabled && !root.selectionActive && root.modelData.kind !== "system"
+			enabled: root.actionsEnabled && !root.selectionActive && !root.noticeRow
             acceptedDevices: PointerDevice.TouchScreen | PointerDevice.Stylus
             onLongPressed: {
+                if (firstFinger.active && secondFinger.active)
+                    return
+                // A link, number or address held opens what can be done with
+                // it, as in WhatsApp's app; held anywhere else, the message's
+                // menu opens. A date is only underlined.
+                const inBody = parent.mapToItem(bodyText, point.position.x, point.position.y)
+                const detected = bodyText.visible ? bodyText.detectedAt(inBody.x, inBody.y) : null
+                if (detected && detected.kind !== "date") {
+                    root.heldForMenu = true
+                    const atRoot = parent.mapToItem(root, point.position.x, point.position.y)
+                    root.openDetectedItem(detected.kind, detected.value, detected.href, atRoot.x, atRoot.y)
+                    return
+                }
                 // The link or picture under the finger lets go of it, so
                 // lifting the finger opens the menu and nothing else.
                 root.heldForMenu = true
+                if (root.touchFirst) {
+                    root.selectionStarted(root.modelData)
+                    root.openSelectionReactions()
+                    return
+                }
                 root.ensureActions()
                 const mapped = parent.mapToItem(contextMenu.parent, point.position.x, point.position.y)
                 root.openMessageMenuAt(mapped.x, mapped.y)
             }
             onPressedChanged: if (!pressed) root.heldForMenu = false
         }
+        // On a phone a bubble pulled to the right answers it, as in
+        // WhatsApp's app: the bubble follows the finger, a reply arrow shows
+        // beside it, and letting go past the arrow starts the reply.
+        DragHandler {
+            id: swipeToReply
+            objectName: "messageSwipeToReply"
+            enabled: root.touchFirst && root.actionsEnabled && !root.selectionActive
+                && !root.noticeRow && !root.modelData.revoked
+            target: null
+            acceptedDevices: PointerDevice.TouchScreen | PointerDevice.Stylus
+            yAxis.enabled: false
+            property bool armed: false
+            onTranslationChanged: {
+                if (!active)
+                    return
+                const pulled = Math.max(0, activeTranslation.x)
+                // Past the arrow the bubble moves less and less.
+                root.swipeOffset = pulled <= root.swipeReplyDistance ? pulled
+                    : root.swipeReplyDistance + Math.sqrt(pulled - root.swipeReplyDistance) * 3
+                const nowArmed = pulled >= root.swipeReplyDistance
+                if (nowArmed && !armed)
+                    backend.hapticTick()
+                armed = nowArmed
+            }
+            onActiveChanged: {
+                if (active) {
+                    armed = false
+                    swipeBack.stop()
+                    return
+                }
+                if (armed)
+                    root.triggerKeyboardAction("reply")
+                armed = false
+                swipeBack.restart()
+            }
+        }
+    }
+    property real swipeOffset: 0
+    readonly property real swipeReplyDistance: 64
+    NumberAnimation {
+        id: swipeBack
+        target: root
+        property: "swipeOffset"
+        to: 0
+        duration: 160
+        easing.type: Easing.OutQuad
+    }
+    Rectangle {
+        objectName: "messageSwipeReplyIcon"
+        visible: root.swipeOffset > 4
+        width: 32
+        height: 32
+        radius: 16
+        x: bubble.x - 8 - width + Math.min(root.swipeOffset, root.swipeReplyDistance) * 0.6
+        y: bubble.y + (Math.min(bubble.height, 64) - height) / 2
+        color: Theme.dark ? Qt.rgba(1, 1, 1, 0.10) : Qt.rgba(0, 0, 0, 0.06)
+        opacity: Math.min(1, root.swipeOffset / root.swipeReplyDistance)
+        TintedIcon {
+            anchors.centerIn: parent
+            width: 18
+            height: 18
+            source: Qt.resolvedUrl("icons/reply.svg")
+            tint: Theme.icon
+        }
+    }
+
+    Loader {
+        id: detectedSheetLoader
+        active: false
+        sourceComponent: DetectedItemSheet { touchFirst: root.touchFirst }
+    }
+    // x and y are in this delegate's coordinates.
+    function openDetectedItem(kind, value, href, x, y) {
+        detectedSheetLoader.active = true
+        const sheet = detectedSheetLoader.item
+        const at = root.mapToItem(sheet.parent, x, y)
+        sheet.show(kind, value, href, at.x, at.y)
     }
 
     Loader {
@@ -2071,7 +2612,9 @@ Item {
                 width: 320
                 implicitHeight: Math.min(384, reactionDetailsColumn.implicitHeight + 24)
                 padding: 12
-                modal: false
+                // A tap outside only closes it on a phone; see WhatsAppMenuPopup.
+                modal: root.touchFirst
+                dim: false
                 focus: true
                 // See quickReactionPopup: this is positioned inside the application
                 // window, so it has to be an item in that window's overlay.
@@ -2231,8 +2774,17 @@ Item {
                 width: quickReactionRow.implicitWidth + 12
                 height: 44
                 padding: 6
-                modal: false
-                focus: true
+                // A tap outside only closes it on a phone; see WhatsAppMenuPopup.
+                // Beside the menu it stays modeless: a modal row on top took a
+                // tap on the menu as one outside itself and closed both. The
+                // modal menu under it keeps that tap from going any further.
+                // Above a selected message it lets taps through, so the
+                // next message is added with one tap.
+                modal: root.touchFirst && !pairedWithMenu && !root.selectionActive
+                dim: false
+                // Above a selected message it takes no focus and no Back:
+                // one Back ends the selection, which closes it too.
+                focus: !root.selectionActive
                 // Qt 6.8 added Popup.popupType, and 6.9 opens a plain Popup in its own
                 // window by default. This one is positioned by clamping it inside the
                 // application window - see clampPopupX and clampPopupY - so it has to
@@ -2243,7 +2795,10 @@ Item {
                     if (typeof popupType !== "undefined" && typeof Popup.Item !== "undefined")
                         popupType = Popup.Item
                 }
-                closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+                // Beside the menu, the menu closes both on a press outside.
+                closePolicy: pairedWithMenu ? Popup.CloseOnEscape
+                    : root.selectionActive ? Popup.CloseOnPressOutside
+                    : Popup.CloseOnEscape | Popup.CloseOnPressOutside
                 onClosed: {
                     if (pairedWithMenu) {
                         pairedWithMenu = false
@@ -2270,19 +2825,22 @@ Item {
                 contentItem: Row {
                     id: quickReactionRow
                     spacing: 1
+                    // WhatsApp's app offers a seventh, 🎉, in larger cells.
                     Repeater {
-                        model: ["👍", "❤️", "😂", "😮", "😢", "🙏"]
+                        model: root.touchFirst ? ["👍", "❤️", "😂", "😮", "😢", "🙏", "🎉"]
+                                               : ["👍", "❤️", "😂", "😮", "😢", "🙏"]
                         ToolButton {
                             required property string modelData
-                            width: 32
-                            height: 32
+                            objectName: "quickReactionButton"
+                            width: root.touchFirst ? 42 : 32
+                            height: root.touchFirst ? 42 : 32
                             focusPolicy: Qt.TabFocus
                             Accessible.name: qsTr("React with %1").arg(modelData)
                             onClicked: root.reactWith(modelData)
                             contentItem: Label {
                                 text: parent.modelData
                                 font.family: Theme.emojiFontFamily
-                                font.pixelSize: 18
+                                font.pixelSize: root.touchFirst ? 26 : 18
                                 horizontalAlignment: Text.AlignHCenter
                                 verticalAlignment: Text.AlignVCenter
                             }
@@ -2295,20 +2853,24 @@ Item {
                             }
                         }
                     }
+                    // On a phone a filled grey circle, as in WhatsApp's app.
                     ToolButton {
-                        width: 32
-                        height: 32
+                        objectName: "moreReactionsButton"
+                        width: root.touchFirst ? 36 : 32
+                        height: root.touchFirst ? 36 : 32
+                        anchors.verticalCenter: parent.verticalCenter
                         focusPolicy: Qt.TabFocus
                         Accessible.name: qsTr("More reactions")
                         onClicked: root.openFullReactionPicker()
                         contentItem: TintedIcon {
                             source: Qt.resolvedUrl("icons/plus.svg")
-                            tint: Theme.icon
+                            tint: root.touchFirst && Theme.dark ? "#12181c" : Theme.icon
                             anchors.margins: 8
                         }
                         background: Rectangle {
-                            radius: 16
-                            color: parent.down ? Theme.pressedRow
+                            radius: width / 2
+                            color: root.touchFirst ? (Theme.dark ? "#6c757a" : "#d1d7db")
+                                : parent.down ? Theme.pressedRow
                                 : parent.hovered || parent.activeFocus ? Theme.hoverRow : "transparent"
                             border.width: parent.activeFocus ? 2 : 0
                             border.color: Theme.primary
@@ -2328,9 +2890,18 @@ Item {
                 id: contextMenu
                 objectName: "messageContextMenu"
                 parent: Overlay.overlay
+                touchFirst: root.touchFirst
                 width: 196
                 property string capturedSelection: ""
-                closePolicy: Popup.CloseOnEscape
+                // The menu, not the reaction row beside it, closes the pair on
+                // a press outside both. With the row doing it, Qt 6.9 took a
+                // press on a menu row as one outside the reaction row: both
+                // closed under the finger and the row's action never ran.
+                closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+                onClosed: {
+                    if (root.quickReactionPopup && root.quickReactionPopup.pairedWithMenu)
+                        root.quickReactionPopup.close()
+                }
                 // Qt 6.8 added Popup.popupType, and 6.9 opens a plain Popup in its own
                 // window by default. This one is positioned by clamping it inside the
                 // application window - see clampPopupX and clampPopupY - so it has to
@@ -2367,6 +2938,27 @@ Item {
                     }
                 }
 
+                // WhatsApp Web's order: Reply, Copy, React, Forward, Pin, Star,
+                // then Delete under a line.
+                WhatsAppMenuItem {
+                    text: qsTr("Reply")
+                    iconSource: Qt.resolvedUrl("icons/reply.svg")
+                    onClicked: {
+                        root.closeActionPopups()
+                        root.replyRequested(root.modelData.id, root.modelData.body || root.mediaLabel)
+                    }
+                }
+                WhatsAppMenuItem {
+                    objectName: "replyPrivatelyAction"
+                    visible: root.privateReplyOffered
+                    height: visible ? 36 : 0
+                    text: qsTr("Reply privately")
+                    iconSource: Qt.resolvedUrl("icons/reply.svg")
+                    onClicked: {
+                        root.closeActionPopups()
+                        root.privateReplyRequested(root.modelData, root.modelData.body || root.mediaLabel)
+                    }
+                }
                 WhatsAppMenuItem {
                     visible: Boolean(contextMenu.capturedSelection)
                     height: visible ? 36 : 0
@@ -2401,20 +2993,23 @@ Item {
                 }
 
                 WhatsAppMenuItem {
-                    text: qsTr("Reply")
-                    iconSource: Qt.resolvedUrl("icons/reply.svg")
-                    onClicked: {
-                        root.closeActionPopups()
-                        root.replyRequested(root.modelData.id, root.modelData.body || root.mediaLabel)
-                    }
-                }
-                WhatsAppMenuItem {
                     text: qsTr("React")
                     iconSource: Qt.resolvedUrl("icons/smile.svg")
                     onClicked: {
                         quickReactionPopup.pairedWithMenu = false
                         contextMenu.close()
                         root.openReactionTray(messageReactionButton)
+                    }
+                }
+                WhatsAppMenuItem {
+                    objectName: "messageForwardAction"
+                    visible: !root.modelData.revoked && !root.viewOnceKind
+                    height: visible ? 36 : 0
+                    text: qsTr("Forward")
+                    iconSource: Qt.resolvedUrl("icons/forward.svg")
+                    onClicked: {
+                        root.closeActionPopups()
+                        root.forwardRequested(root.modelData.id)
                     }
                 }
                 WhatsAppMenuItem {
@@ -2443,23 +3038,6 @@ Item {
                     }
                 }
                 WhatsAppMenuItem {
-                    objectName: "messageForwardAction"
-                    visible: !root.modelData.revoked && !root.viewOnceKind
-                    height: visible ? 36 : 0
-                    text: qsTr("Forward")
-                    iconSource: Qt.resolvedUrl("icons/forward.svg")
-                    onClicked: {
-                        root.closeActionPopups()
-                        root.forwardRequested(root.modelData.id)
-                    }
-                }
-                Rectangle {
-                    visible: Boolean(root.modelData.from_me)
-                    width: parent.width
-                    height: visible ? 1 : 0
-                    color: Theme.border
-                }
-                WhatsAppMenuItem {
                     visible: Boolean(root.modelData.from_me) && root.modelData.kind === "text" && !root.modelData.revoked
                     height: visible ? 36 : 0
                     text: qsTr("Edit")
@@ -2469,12 +3047,19 @@ Item {
                         root.editRequested(root.modelData.id, root.modelData.body || "")
                     }
                 }
+                Rectangle {
+                    width: parent.width
+                    height: 1
+                    color: Theme.border
+                }
+                // As in WhatsApp: any message can go, for oneself; the dialog
+                // offers "for everyone" for one's own.
                 WhatsAppMenuItem {
-                    visible: Boolean(root.modelData.from_me) && !root.modelData.revoked
+                    objectName: "messageDeleteAction"
+                    visible: !root.noticeRow
                     height: visible ? 36 : 0
-                    text: qsTr("Delete for everyone")
+                    text: qsTr("Delete")
                     iconSource: Qt.resolvedUrl("icons/delete.svg")
-                    destructive: true
                     onClicked: {
                         root.closeActionPopups()
                         root.deleteRequested(root.modelData.id, root.modelData.sender_jid || "")
@@ -2485,22 +3070,40 @@ Item {
         }
     }
 
+    // On a phone the message a search or a quote led to flashes as a green
+    // band across the row, as in WhatsApp's app; a desktop rings the bubble.
+    Rectangle {
+        objectName: "messageJumpBand"
+        x: 0
+        y: root.daySeparatorHeight + root.unreadSeparatorHeight
+        width: root.width
+        height: Math.max(0, root.height - y)
+        z: 39
+        color: Theme.touchSelection
+        opacity: root.touchFirst && root.navigationHighlighted ? 1 : 0
+        visible: opacity > 0
+        Behavior on opacity { NumberAnimation { duration: 300 } }
+    }
+
     // Selection chrome sits above everything else in the row so a tap always
     // toggles, whatever it lands on.
     Rectangle {
         objectName: "messageSelectionOverlay"
         anchors.fill: parent
         z: 40
-        visible: root.selectionActive
-        color: root.selected ? Theme.selectedRow : "transparent"
-        opacity: root.selected ? 0.55 : 1
+        // A notice is not a message to pick.
+        visible: root.selectionActive && !root.timerNotice
+        color: root.selected ? (root.touchFirst ? Theme.touchSelection : Theme.selectedRow) : "transparent"
+        opacity: root.selected && !root.touchFirst ? 0.55 : 1
 
         MouseArea {
             anchors.fill: parent
             onClicked: root.selectionToggled(root.modelData)
         }
 
+        // The phone has no check boxes: the green row is the mark.
         Rectangle {
+            visible: !root.touchFirst
             anchors.right: parent.right
             anchors.rightMargin: 10
             anchors.verticalCenter: parent.verticalCenter

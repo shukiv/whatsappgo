@@ -97,6 +97,13 @@ qt_add_executable(whatsappgo
     src/desktopentry.h
 )
 
+# main.cpp holds the test harness in one very large function. GCC 11, on the
+# AppImage's ubuntu-22.04 runner, spent 18 to over 40 minutes optimising it at
+# -O3 (GCC 14 takes under a minute). Nothing in it runs hot.
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    set_source_files_properties(src/main.cpp PROPERTIES COMPILE_OPTIONS "-O1")
+endif()
+
 qt_add_resources(whatsappgo "desktop-assets"
     PREFIX "/"
     BASE "${CMAKE_CURRENT_SOURCE_DIR}/../assets"
@@ -180,6 +187,8 @@ qt_add_qml_module(whatsappgo
         src/composertext.h
         src/composermentions.cpp
         src/composermentions.h
+        src/searchmarks.cpp
+        src/searchmarks.h
         src/videosurface.cpp
         src/videosurface.h
         src/stickeranimation.cpp
@@ -189,6 +198,7 @@ qt_add_qml_module(whatsappgo
         qml/Theme.qml
         qml/Playback.qml
         qml/VideoViewer.qml
+        qml/VideoPicture.qml
         qml/SearchHighlight.qml
         qml/MessageSummary.qml
         qml/RowTime.qml
@@ -201,6 +211,7 @@ qt_add_qml_module(whatsappgo
         qml/ChatFilterBar.qml
         qml/ChatFilterChip.qml
         qml/MediaLibraryPane.qml
+        qml/StarredPage.qml
         qml/BulkMediaActions.qml
         qml/AccountSwitcherButton.qml
         qml/StatusAvatar.qml
@@ -238,6 +249,11 @@ qt_add_qml_module(whatsappgo
         qml/WhatsAppMenuItem.qml
         qml/WhatsAppMenuDivider.qml
         qml/VoiceRecorder.qml
+        qml/VoiceHoldButton.qml
+        qml/VoiceHoldStrip.qml
+        qml/VoiceRecordingPanel.qml
+        qml/DetectedItemSheet.qml
+        qml/SenderSheet.qml
         qml/MediaPreview.qml
         qml/ScheduleSendDialog.qml
         qml/ScheduledMessagesDialog.qml
@@ -252,6 +268,9 @@ qt_add_qml_module(whatsappgo
         qml/GroupPhotoDialog.qml
         qml/FeatureRequest.qml
         qml/PollCreationDialog.qml
+        qml/PollBubble.qml
+        qml/DisappearingPage.qml
+        qml/TimerChoiceRow.qml
         qml/InteractiveMessageDialog.qml
         qml/GroupInvitationDialog.qml
         qml/CommunityDetailsDialog.qml
@@ -280,6 +299,8 @@ qt_add_qml_module(whatsappgo
         qml/icons/select.svg
         qml/icons/check-check.svg
         qml/icons/chevron-down.svg
+        qml/icons/chevrons-down.svg
+        qml/icons/users.svg
         qml/icons/communities.svg
         qml/icons/download.svg
         qml/icons/forward.svg
@@ -339,6 +360,14 @@ qt_add_qml_module(whatsappgo
         qml/icons/link.svg
 		qml/icons/info.svg
         qml/icons/lock.svg
+        qml/icons/lock-filled.svg
+        qml/icons/clock.svg
+        qml/icons/clock-dashed.svg
+        qml/icons/timer-badge.svg
+        qml/icons/person-default.svg
+        qml/icons/key.svg
+        qml/icons/keyboard.svg
+        qml/icons/circle-help.svg
         qml/icons/view-once.svg
         qml/icons/chevron-right.svg
         qml/icons/plus.svg
@@ -394,7 +423,8 @@ if(ANDROID)
     endif()
     add_library(whatsappd SHARED IMPORTED)
     set_target_properties(whatsappd PROPERTIES IMPORTED_LOCATION "${WHATSAPPGO_ANDROID_DAEMON}")
-    target_link_libraries(whatsappgo PRIVATE whatsappd)
+    # log: main() writes start-up checkpoints before Qt's own logging is up.
+    target_link_libraries(whatsappgo PRIVATE whatsappd log)
     # A phone refuses an update whose version code is not higher than the
     # installed one, so it follows the release number.
     math(EXPR WHATSAPPGO_VERSION_CODE
@@ -706,6 +736,13 @@ if(BUILD_TESTING)
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
         TIMEOUT 10
     )
+    # Plasma Mobile names its own style, org.kde.breeze, which an AppImage
+    # does not carry. A style that is not installed must not stop the window.
+    add_test(NAME desktop-missing-style COMMAND whatsappgo --smoke-test)
+    set_tests_properties(desktop-missing-style PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_CONTROLS_STYLE=org.example.notinstalled"
+        TIMEOUT 10
+    )
     # The menus are measured on a window that has been laid out, so this one
     # shows a window. There is no display on CI, hence the offscreen platform.
     set_tests_properties(desktop-menu-placement PROPERTIES
@@ -735,6 +772,11 @@ if(BUILD_TESTING)
     add_test(NAME desktop-schedule-send COMMAND whatsappgo --schedule-send-test)
     add_test(NAME desktop-channel-posts COMMAND whatsappgo --channel-posts-test)
     add_test(NAME desktop-voice-seek COMMAND whatsappgo --voice-seek-test)
+    # On a phone a tap outside a menu only closes it; a tap on a row runs it.
+    add_test(NAME desktop-touch-menu COMMAND whatsappgo --touch-menu-test)
+    set_tests_properties(desktop-touch-menu PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90)
+    add_test(NAME desktop-voice-gesture COMMAND whatsappgo --voice-gesture-test)
+    set_tests_properties(desktop-voice-gesture PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30)
     # These three never named the platform plugin, so they aborted on every
     # machine without a display and had been failing in CI since the day it
     # started running this suite.

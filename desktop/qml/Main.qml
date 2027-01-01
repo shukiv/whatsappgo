@@ -36,8 +36,8 @@ ApplicationWindow {
     readonly property bool narrowConversation: narrow && activeSection === "chats" && Boolean(backend.selectedChat.jid)
     // A phone, where the keyboard is on the screen. Focus there raises it, so
     // the message box takes the focus only when it is tapped, not whenever a
-    // chat opens or a dialog closes.
-    readonly property bool touchFirst: Qt.platform.os === "android" || Qt.platform.os === "ios"
+    // chat opens or a dialog closes. Not read-only so a test can be a phone.
+    property bool touchFirst: Qt.platform.os === "android" || Qt.platform.os === "ios"
     Binding {
         target: backend
         property: "conversationActive"
@@ -56,12 +56,34 @@ ApplicationWindow {
         }
     }
     property bool recordingVoice: Boolean(voiceRecorderLoader.item && voiceRecorderLoader.item.recording)
+    // On a phone: "holding" while a finger records with the green button,
+    // "locked" once the recording goes on without it, otherwise "".
+    property string voiceMode: ""
     // Set while an account file is being saved: true hands the account to
     // another machine and retires this copy, false keeps a copy that must
     // never be run anywhere.
     property bool savingAccountForMove: true
     property string replyTargetId: ""
+    // The group the quoted message is in, for a private reply to it; empty
+    // for a reply in the same chat.
+    property string replyChatJid: ""
+    onReplyTargetIdChanged: if (replyTargetId === "") replyChatJid = ""
+    // Only text carries a private reply; a file, voice note or sticker sent
+    // meanwhile goes without the quote.
+    readonly property string localReplyId: replyChatJid ? "" : replyTargetId
     property string replyPreview: ""
+    // Who wrote the message being answered, and their colour, for the strip
+    // above the box.
+    property string replySender: ""
+    property color replySenderColor: Theme.primary
+    // On a phone a message is edited in the box, as in WhatsApp's app: which
+    // message, its words before the edit, the save under way and its error.
+    // The draft that was in the box waits, parked, until the edit ends.
+    property string composerEditId: ""
+    property string composerEditOriginal: ""
+    property string composerEditToken: ""
+    property string composerEditError: ""
+    property int composerEditSerial: 0
     // A draft belongs to the conversation it was written in, the way WhatsApp
     // Web keeps one per chat. Without this, switching chats mid-sentence sent
     // one person's words - and the message they were replying to - to another.
@@ -88,7 +110,8 @@ ApplicationWindow {
         return String((window.chatDrafts[key] || {}).text || "")
     }
     function rememberDraft() {
-        if (window.draftChatJid === "")
+        // The words of a message being edited are not a draft.
+        if (window.draftChatJid === "" || window.composerEditId !== "")
             return
         const key = window.draftHeldKey || window.draftKey(window.draftChatJid)
         const text = composer.text
@@ -96,7 +119,8 @@ ApplicationWindow {
             delete window.chatDrafts[key]
         else
             window.chatDrafts[key] = {
-                text: text, replyTargetId: window.replyTargetId, replyPreview: window.replyPreview,
+                text: text, replyTargetId: window.replyTargetId, replyChatJid: window.replyChatJid, replyPreview: window.replyPreview,
+                replySender: window.replySender, replySenderColor: String(window.replySenderColor),
                 // Copy Qt's reference sequence; a draft must not continue
                 // reading the live document after another chat replaces it.
                 mentions: JSON.parse(JSON.stringify(composerMentions.ranges))
@@ -104,12 +128,18 @@ ApplicationWindow {
         ++window.draftRevision
     }
     function restoreDraft(jid) {
+        window.composerEditId = ""
+        window.composerEditToken = ""
+        window.composerEditError = ""
         const key = window.draftKey(jid)
         const draft = window.chatDrafts[key] || ({})
         composer.text = String(draft.text || "")
         composerMentions.ranges = draft.mentions || []
         window.replyTargetId = String(draft.replyTargetId || "")
+        window.replyChatJid = String(draft.replyChatJid || "")
         window.replyPreview = String(draft.replyPreview || "")
+        window.replySender = String(draft.replySender || "")
+        window.replySenderColor = draft.replySenderColor || Theme.primary
         window.draftChatJid = String(jid || "")
         window.draftHeldKey = key
     }
@@ -125,7 +155,8 @@ ApplicationWindow {
         ++window.draftRevision
     }
     function clearDraft() {
-        composer.clear()
+        if (window.composerEditId === "")
+            composer.clear()
         window.replyTargetId = ""
         window.replyPreview = ""
         if (window.draftChatJid !== "")
@@ -212,17 +243,41 @@ ApplicationWindow {
     property string chatFilter: "all"
     onChatFilterChanged: backend.setChatListFilter(chatFilter)
     property bool newChatOpen: false
+    // The phone's Starred page, and the chat a tap on it opened: Back from
+    // that chat comes back to the page, as in WhatsApp's app.
+    property bool starredOpen: false
+    // On a phone the disappearing timer is a page of its own, as in the app;
+    // a desktop keeps the dialog.
+    property bool disappearingOpen: false
+    function openDisappearing() {
+        if (!backend.selectedChat.jid)
+            return
+        if (touchFirst)
+            disappearingOpen = true
+        else
+            disappearingDialog.open()
+    }
+    property string starredReturnChat: ""
     property bool showArchived: false
     property bool infoDrawerOpen: false
     // WhatsApp Web searches inside the open conversation from a panel beside
     // it, not from a dialog over the whole window.
     property bool chatSearchOpen: false
+    readonly property bool phoneChatSearch: chatSearchOpen && touchFirst
+    // As in WhatsApp's app, every match in the bubbles is marked while the
+    // phone's search bar is open.
+    readonly property string bubbleSearchQuery: phoneChatSearch ? conversationSearchField.text.trim() : ""
     function openConversationSearch() {
         if (!backend.selectedChat.jid)
             return
         chatSearchOpen = true
         backend.searchMessages("")
-        chatSearchPanel.focusField()
+        if (touchFirst) {
+            conversationSearchField.text = ""
+            conversationSearchField.forceActiveFocus()
+        } else {
+            chatSearchPanel.focusField()
+        }
     }
     function closeConversationSearch() {
         chatSearchOpen = false
@@ -298,7 +353,7 @@ ApplicationWindow {
     // sendAttachment sends a file as a reply when the composer is showing one,
     // which is what WhatsApp Web does with an attachment picked while replying.
     function sendAttachment(fileUrl, caption, document) {
-        const replyTo = window.replyTargetId
+        const replyTo = window.localReplyId
         window.rememberDraft()
         backend.sendFile(fileUrl, caption || "", replyTo, document === true, settingsPane.photoQuality)
         // After the dialog that chose the file, not during it: the focus is
@@ -311,7 +366,7 @@ ApplicationWindow {
         const jid = String(backend.selectedChat.jid || "")
         if (!jid || window.voiceRecordingContext)
             return
-        const context = { chatJid: jid, profile: backend.profile, replyTo: window.replyTargetId }
+        const context = { chatJid: jid, profile: backend.profile, replyTo: window.localReplyId }
         window.voiceRecordingContext = context
         voiceRecorderLoader.active = true
         Qt.callLater(function() {
@@ -323,13 +378,28 @@ ApplicationWindow {
 
     function cancelVoiceRecording() {
         window.voiceRecordingContext = null
+        window.voiceMode = ""
         if (voiceRecorderLoader.item)
             voiceRecorderLoader.item.cancel()
+    }
+
+    // Sends what was recorded. A recording still waiting for the microphone
+    // permission has nothing yet, and is dropped: otherwise the answer would
+    // start one with no finger on the button.
+    function stopVoiceRecording() {
+        const recorder = voiceRecorderLoader.item
+        if (!recorder || recorder.waitingForPermission || !recorder.recording) {
+            window.cancelVoiceRecording()
+            return
+        }
+        window.voiceMode = ""
+        recorder.stop()
     }
 
     function sendRecordedVoice(path) {
         const context = window.voiceRecordingContext
         window.voiceRecordingContext = null
+        window.voiceMode = ""
         if (!context || context.profile !== backend.profile
                 || context.chatJid !== String(backend.selectedChat.jid || ""))
             return
@@ -445,6 +515,50 @@ ApplicationWindow {
         searchTimer.stop()
         backend.searchChats("")
     }
+    // On a phone a search takes the whole screen, as in WhatsApp's app: the
+    // title, the filters and the tab bar make way for the hits.
+    readonly property bool phoneSearch: touchFirst && narrow && activeSection === "chats" && !narrowConversation
+        && !newChatOpen && (searchField.activeFocus || searchField.text !== "")
+    function leavePhoneSearch() {
+        clearChatSearch()
+        searchField.focus = false
+        Qt.inputMethod.hide()
+    }
+    // On a phone the keyboard goes away before a search hit opens: closing
+    // it during the change of page left the window black for a moment.
+    property var afterKeyboardStep: null
+    function afterKeyboard(step) {
+        if (!touchFirst || !Qt.inputMethod.visible) {
+            step()
+            return
+        }
+        afterKeyboardStep = step
+        searchField.focus = false
+        Qt.inputMethod.hide()
+        keyboardGone.restart()
+    }
+    Timer {
+        id: keyboardGone
+        // About as long as Android's keyboard takes to slide away.
+        interval: 300
+        onTriggered: {
+            const step = window.afterKeyboardStep
+            window.afterKeyboardStep = null
+            if (step)
+                step()
+        }
+    }
+
+    // A message hit opens its chat. A phone keeps the search for Back to
+    // return to and puts the keyboard away; a desktop's search is done with.
+    function settleChatSearch() {
+        if (touchFirst) {
+            searchField.focus = false
+            Qt.inputMethod.hide()
+        } else {
+            clearChatSearch()
+        }
+    }
     readonly property int totalUnreadCount: {
         let total = 0
         for (let i = 0; i < backend.chats.length; ++i)
@@ -476,6 +590,71 @@ ApplicationWindow {
         target: Theme
         function onPreferredModeChanged() {
             appearanceSettings.themeMode = Theme.preferredMode
+        }
+    }
+
+    // Tips look as on WhatsApp Web, whatever the platform's style: white
+    // words on a small dark box with round corners, centred just above the
+    // control and kept inside the window. Every control shares one tip.
+    Item {
+        id: toolTipStyle
+        objectName: "toolTipStyle"
+        Component {
+            id: toolTipBox
+            // Web turns its tips light in the dark theme.
+            Rectangle { color: Theme.dark && !Theme.androidPalette ? "#EEEEEE" : "#242626"; radius: 4 }
+        }
+        Component {
+            id: toolTipWords
+            Text {
+                required property var tip
+                text: tip.text
+                // No tip here is markup; names in tips must never be.
+                textFormat: Text.PlainText
+                color: Theme.dark && !Theme.androidPalette ? "#0A0A0A" : "#FFFFFF"
+                font.pixelSize: 13
+                wrapMode: Text.Wrap
+            }
+        }
+        // One line of a tip's words, for the padding that makes a one-line
+        // tip 24 px high, as Web's is, whatever the font's own line height.
+        Text {
+            id: toolTipLine
+            visible: false
+            font.pixelSize: 13
+            text: "X"
+        }
+        // A phone has no pointer to move away, so a tip shown by a touch
+        // would stay; Android's own tips go after a moment.
+        Timer {
+            id: touchTipTimer
+            interval: 1500
+            onTriggered: toolTipStyle.ToolTip.toolTip.close()
+        }
+        Connections {
+            target: toolTipStyle.ToolTip.toolTip
+            function onOpened() {
+                if (window.touchFirst)
+                    touchTipTimer.restart()
+            }
+        }
+        Component.onCompleted: {
+            const tip = ToolTip.toolTip
+            const box = toolTipBox.createObject(toolTipStyle)
+            const words = toolTipWords.createObject(toolTipStyle, { tip: tip })
+            // A control takes in a content item only when it has no parent
+            // yet; left here, the words were drawn here, not in the tip.
+            box.parent = null
+            words.parent = null
+            tip.background = box
+            tip.contentItem = words
+            tip.leftPadding = 8
+            tip.rightPadding = 8
+            tip.topPadding = Qt.binding(() => Math.max(1, Math.floor((24 - toolTipLine.implicitHeight) / 2)))
+            tip.bottomPadding = Qt.binding(() => Math.max(1, 24 - toolTipLine.implicitHeight - tip.topPadding))
+            tip.margins = 8
+            tip.x = Qt.binding(() => tip.parent ? (tip.parent.width - tip.width) / 2 : 0)
+            tip.y = Qt.binding(() => -tip.height - 3)
         }
     }
 
@@ -577,6 +756,222 @@ ApplicationWindow {
         selectedMessages = []
     }
 
+    // On a phone, holding a message starts the selection with it, as in
+    // WhatsApp's app, and letting go of the last one ends it.
+    function beginTouchSelection(message) {
+        selectedMessages = []
+        messageSelectionActive = true
+        toggleMessageSelection(message)
+    }
+
+    readonly property var soleSelectedMessage: messageSelectionActive && selectedMessages.length === 1
+        ? (selectedMessages[0].message || null) : null
+    readonly property bool selectionAllStarred: selectedMessages.length > 0
+        && selectedMessages.every(m => m.starred)
+    // What the bar offers holds for every selected message, as in the menu.
+    readonly property bool selectionStarrable: selectedMessages.length > 0
+        && selectedMessages.every(m => messageActionAllowed(m.message, "star"))
+    readonly property bool selectionForwardable: selectedMessages.length > 0
+        && selectedMessages.every(m => messageActionAllowed(m.message, "forward"))
+    // Any message can be deleted for oneself; the dialog offers "for
+    // everyone" only when every one of them is one's own.
+    readonly property bool selectionDeletable: selectedMessages.length > 0
+
+    // The message menu's rules for its rows, for the phone's selection bar.
+    function messageActionAllowed(message, action) {
+        if (!message || !message.id || message.kind === "system")
+            return false
+        const viewOnce = message.kind === "view_once"
+        switch (action) {
+        case "reply":
+        case "pin":
+            return !message.revoked && !selectedIsChannel && !groupAdminsOnly
+        case "star":
+        case "forward":
+            return !message.revoked && !viewOnce
+        case "delete":
+            return true
+        case "info":
+            return Boolean(message.from_me)
+        case "copy":
+            return Boolean(message.body) && !viewOnce && !message.revoked
+        case "copyImage":
+            return (message.kind === "image" || message.kind === "sticker") && !message.revoked
+        case "history":
+            return Boolean(message.edited) || Boolean(message.revoked)
+        case "edit":
+            // WhatsApp takes an edit for 15 minutes after the send.
+            return Boolean(message.from_me) && message.kind === "text" && !message.revoked && !groupAdminsOnly
+                && Date.now() - Number(message.timestamp || 0) < 15 * 60 * 1000
+        }
+        return false
+    }
+
+    function runSoleSelectionAction(action) {
+        const message = soleSelectedMessage
+        if (!messageActionAllowed(message, action))
+            return
+        endMessageSelection()
+        const id = String(message.id)
+        const sender = String(message.sender_jid || "")
+        switch (action) {
+        case "reply": requestReply(id, MessageSummary.body(message), message); break
+        case "star": backend.starMessage(id, sender, Boolean(message.from_me), !message.starred); break
+        case "forward": requestForward(id); break
+        case "delete": requestDelete([message]); break
+        case "info": requestInfo(message); break
+        case "copy": backend.copyText(String(message.body || "")); break
+        case "pin": requestPin(id, sender, MessageSummary.body(message)); break
+        case "edit": requestEdit(id, String(message.body || "")); break
+        case "copyImage": backend.copyImage(id, String(message.media_path || "")); break
+        case "history": messageHistoryDialog.show(String(backend.selectedChat.jid || ""), message); break
+        }
+    }
+
+    // The name and colour WhatsApp's app puts on a quoted message: "You" in
+    // green for one's own, the sender's colour otherwise.
+    function replyAuthorOf(messageId, message) {
+        let found = message
+        if (!found) {
+            const row = messageList.itemAtIndex(backend.messageIndex(messageId))
+            found = row ? row.modelData : null
+        }
+        if (!found)
+            return { name: "", color: Theme.primary }
+        if (found.from_me)
+            return { name: qsTr("You"), color: Theme.primary }
+        const jid = String(found.sender_jid || backend.selectedChat.jid || "")
+        // The saved contact name, as the chat's title shows it; the name a
+        // person gave themselves only where nothing better is known.
+        const name = (backend.selectedChat.is_group ? "" : backend.selectedChat.title) || found.sender_contact || found.sender_name
+        return { name: String(name || jid.split("@")[0]), color: Theme.senderColor(jid) }
+    }
+
+    // What a message's menu asks for, whether from the menu or the selection bar.
+    function requestReply(messageId, body, message) {
+        // A post answers nothing: the reply would be dropped.
+        if (selectedIsChannel || groupAdminsOnly)
+            return
+        const author = replyAuthorOf(messageId, message)
+        replyTargetId = messageId
+        replyChatJid = ""
+        replyPreview = body
+        replySender = author.name
+        replySenderColor = author.color
+        composer.forceActiveFocus()
+    }
+
+    // Reply privately, as on Web and in the app: the writer's own chat
+    // opens with their group message quoted.
+    function requestPrivateReply(message, body) {
+        const group = String(backend.selectedChat.jid || "")
+        const writer = String(message && message.sender_jid || "")
+        if (!group.endsWith("@g.us") || !writer || message.from_me || writer === group)
+            return
+        const author = replyAuthorOf(String(message.id || ""), message)
+        backend.openChat(writer, author.name)
+        // The switch above put the writer's own draft in the box.
+        replyTargetId = String(message.id || "")
+        replyChatJid = group
+        replyPreview = body
+        replySender = author.name
+        replySenderColor = author.color
+        composer.forceActiveFocus()
+    }
+
+    function requestEdit(messageId, body) {
+        // A change is sent like a message, and refused like one.
+        if (groupAdminsOnly)
+            return
+        if (window.touchFirst) {
+            window.startComposerEdit(messageId, body)
+            return
+        }
+        editDialog.messageId = messageId
+        editField.text = body
+        editDialog.open()
+    }
+
+    // WhatsApp's app edits in the box: the words in it, the cursor at their
+    // end, a strip above saying what is being edited, a check to save.
+    function startComposerEdit(messageId, body) {
+        window.rememberDraft()
+        composerMentions.ranges = []
+        composer.text = body
+        window.composerEditId = messageId
+        window.composerEditOriginal = body
+        window.composerEditToken = ""
+        window.composerEditError = ""
+        composer.cursorPosition = composer.length
+        composer.forceActiveFocus()
+    }
+    function endComposerEdit() {
+        if (window.composerEditId === "")
+            return
+        window.restoreDraft(window.draftChatJid)
+        backend.clearComposerLinkPreview()
+    }
+    function saveComposerEdit() {
+        if (window.composerEditId === "" || window.composerEditToken !== "" || composer.text.trim() === "")
+            return
+        if (composer.text === window.composerEditOriginal) {
+            window.endComposerEdit()
+            return
+        }
+        window.composerEditError = ""
+        window.composerEditToken = "composer-edit-" + (++window.composerEditSerial)
+        backend.editMessage(window.composerEditId, composer.text, window.composerEditToken)
+    }
+    Connections {
+        target: backend
+        function onMessageEditFinished(token, profile, chat, messageId, success, error) {
+            if (token === "" || token !== window.composerEditToken)
+                return
+            window.composerEditToken = ""
+            if (messageId !== window.composerEditId)
+                return
+            if (success)
+                window.endComposerEdit()
+            else
+                window.composerEditError = error || qsTr("Could not save this edit. Please try again.")
+        }
+    }
+
+    // Each is a message, or a selection record carrying one.
+    function requestDelete(messages) {
+        // WhatsApp allows "Delete for everyone" for two days after sending.
+        const now = Date.now()
+        deleteDialog.messages = messages.map(m => {
+            const sent = Number(m.timestamp || (m.message && m.message.timestamp) || 0)
+            return {
+                id: String(m.id), sender_jid: String(m.sender_jid || ""), from_me: Boolean(m.from_me),
+                revoked: Boolean(m.revoked || (m.message && m.message.revoked)),
+                fresh: !(sent > 0) || now - sent < 2 * 24 * 3600 * 1000
+            }
+        })
+        deleteDialog.open()
+    }
+
+    function requestPin(messageId, senderJid, body) {
+        pinDialog.messageId = messageId
+        pinDialog.senderJid = senderJid
+        pinDialog.messagePreview = body
+        pinSevenDays.checked = true
+        pinDialog.open()
+    }
+
+    function requestForward(messageId) {
+        forwardDialog.messageId = messageId
+        forwardDialog.open()
+    }
+
+    function requestInfo(message) {
+        infoDrawerOpen = false
+        messageInfoMessage = message
+        messageInfoChatJid = String(backend.selectedChat.jid || "")
+        messageInfoOpen = true
+    }
+
     function isMessageSelected(messageId) {
         const id = String(messageId || "")
         for (let i = 0; i < selectedMessages.length; ++i) {
@@ -588,7 +983,7 @@ ApplicationWindow {
 
     function toggleMessageSelection(message) {
         const id = String(message.id || "")
-        if (id === "")
+        if (id === "" || message.kind === "system")
             return
         const next = []
         let found = false
@@ -600,8 +995,11 @@ ApplicationWindow {
         }
         if (!found)
             next.push({ id: id, sender_jid: String(message.sender_jid || ""),
-                        from_me: Boolean(message.from_me), starred: Boolean(message.starred) })
+                        from_me: Boolean(message.from_me), starred: Boolean(message.starred),
+                        message: message })
         selectedMessages = next
+        if (touchFirst && next.length === 0)
+            endMessageSelection()
     }
 
     // Which long messages the reader has opened. They are held here rather
@@ -651,12 +1049,6 @@ ApplicationWindow {
         endMessageSelection()
     }
 
-    function deleteSelectedMessages() {
-        const chosen = selectedMessages
-        for (let i = 0; i < chosen.length; ++i)
-            backend.deleteMessage(chosen[i].id, chosen[i].sender_jid)
-        endMessageSelection()
-    }
 
     // The PWA's "Select chats" turns the sidebar into a picker with the row
     // menu's own actions applied in bulk.
@@ -684,6 +1076,66 @@ ApplicationWindow {
         else
             next.push(value)
         selectedChatJids = next
+        // A phone leaves picking when the last chat is dropped, as the app does.
+        if (touchFirst && next.length === 0)
+            endChatSelection()
+    }
+
+    // The picked chats' own rows, for the phone bar's toggles.
+    readonly property var selectedChatRows: {
+        const rows = []
+        const lists = [backend.chats, backend.archivedChats]
+        for (let l = 0; l < lists.length; ++l)
+            for (let i = 0; i < lists[l].length; ++i)
+                if (selectedChatJids.indexOf(String(lists[l][i].jid || "")) >= 0)
+                    rows.push(lists[l][i])
+        return rows
+    }
+    readonly property bool selectedChatsAllPinned: selectedChatRows.length > 0 && selectedChatRows.every(chat => Boolean(chat.pinned))
+    readonly property bool selectedChatsAllMuted: selectedChatRows.length > 0
+        && selectedChatRows.every(chat => Number(chat.muted_until || 0) > Date.now())
+    readonly property bool selectedChatsAnyUnread: selectedChatRows.some(chat => Number(chat.unread_count || 0) > 0)
+    readonly property bool selectedChatsAllFavorite: selectedChatRows.length > 0 && selectedChatRows.every(chat => Boolean(chat.favorite))
+
+    function pinSelectedChats() {
+        const pin = !selectedChatsAllPinned
+        const chosen = selectedChatJids
+        for (let i = 0; i < chosen.length; ++i)
+            backend.setChatPinned(chosen[i], pin)
+        endChatSelection()
+    }
+
+    function muteSelectedChats() {
+        if (selectedChatsAllMuted) {
+            const chosen = selectedChatJids
+            for (let i = 0; i < chosen.length; ++i)
+                backend.setChatMuted(chosen[i], false)
+            endChatSelection()
+            return
+        }
+        muteDialog.bulkJids = selectedChatJids.slice()
+        muteDialog.open()
+    }
+
+    function favoriteSelectedChats() {
+        const favorite = !selectedChatsAllFavorite
+        const chosen = selectedChatJids
+        for (let i = 0; i < chosen.length; ++i)
+            backend.setChatFavorite(chosen[i], favorite)
+        endChatSelection()
+    }
+
+    function markSelectedChats() {
+        const read = selectedChatsAnyUnread
+        const chosen = selectedChatJids
+        for (let i = 0; i < chosen.length; ++i)
+            backend.setChatRead(chosen[i], read)
+        endChatSelection()
+    }
+
+    function selectAllChats() {
+        const all = (window.showArchived ? backend.archivedChats : backend.chats).map(chat => String(chat.jid || ""))
+        selectedChatJids = all.filter(jid => jid !== "")
     }
 
     function archiveSelectedChats() {
@@ -703,6 +1155,18 @@ ApplicationWindow {
     function openNewChat() {
         activeSection = "chats"
         newChatOpen = true
+    }
+
+    // A phone gets WhatsApp's Starred page; the desktop keeps its dialog.
+    function openStarred(jid) {
+        if (!touchFirst) {
+            starredMessagesDialog.openForChat(jid)
+            return
+        }
+        starredPage.chatJid = String(jid || "")
+        starredReturnChat = ""
+        backend.loadStarredMessages(starredPage.chatJid)
+        starredOpen = true
     }
 
     function openContactInfo() {
@@ -740,8 +1204,24 @@ ApplicationWindow {
             return
         if (mediaPreview.previewActive)
             backend.discardClipboardImage(mediaPreview.imageUrl)
+        mediaPreview.picked = false
         mediaPreview.ownerKey = window.draftHeldKey
         mediaPreview.openImage(imageUrl)
+    }
+
+    // A picked photo opens in the preview first, for a caption or a turn, as
+    // in WhatsApp's apps and WhatsApp Web. A video or any other file goes at
+    // once, as before.
+    function attachPickedMedia(fileUrl) {
+        if (mediaPreview.sending || !backend.previewablePhoto(String(fileUrl))) {
+            window.sendAttachment(fileUrl)
+            return
+        }
+        if (mediaPreview.previewActive)
+            backend.discardClipboardImage(mediaPreview.imageUrl)
+        mediaPreview.picked = true
+        mediaPreview.ownerKey = window.draftHeldKey
+        mediaPreview.openImage(fileUrl)
     }
 
     function localMediaUrl(path) {
@@ -781,6 +1261,44 @@ ApplicationWindow {
             return qsTr("Last seen yesterday at %1").arg(RowTime.clock(seen))
         return qsTr("Last seen %1 at %2").arg(Qt.formatDate(seen, Qt.DefaultLocaleShortDate))
             .arg(RowTime.clock(seen))
+    }
+
+    // Who is in the open group, as WhatsApp's app lists them under its name:
+    // the people this phone saved, by first name, then the others as "~" and
+    // the name they gave themselves, then any known only by number or
+    // address, and this account last as "You". Each part is alphabetical.
+    function groupMembersLine() {
+        const info = backend.groupInfo || {}
+        if (String(info.jid || "") !== String(backend.selectedChat.jid || ""))
+            return ""
+        const members = info.participants || []
+        const clean = value => String(value || "").replace(/[\u0000-\u001f\u007f\u2028\u2029]/g, " ").trim()
+        const saved = []
+        const unsaved = []
+        const others = []
+        let self = false
+        for (let i = 0; i < members.length; ++i) {
+            const member = members[i]
+            if (member.is_self) {
+                self = true
+                continue
+            }
+            const first = clean(member.contact_first_name || member.contact_name)
+            const own = clean(member.push_name)
+            if (first !== "")
+                saved.push(first)
+            else if (own !== "")
+                unsaved.push("~\u00a0" + own)
+            else if (clean(member.name) !== "")
+                others.push(clean(member.name))
+        }
+        const byName = (a, b) => a.localeCompare(b)
+        // Each name isolated, so a right-to-left one does not reorder the list.
+        const line = saved.sort(byName).concat(unsaved.sort(byName), others.sort(byName))
+            .map(name => "\u2068" + name + "\u2069")
+        if (self)
+            line.push(qsTr("You"))
+        return line.join(", ")
     }
 
     function selectedPresenceText() {
@@ -823,7 +1341,9 @@ ApplicationWindow {
                 statuses.push((typing.length === 1 ? qsTr("%1 is typing…") : qsTr("%1 are typing…")).arg(joinedNames(typing)))
             if (recording.length)
                 statuses.push((recording.length === 1 ? qsTr("%1 is recording audio…") : qsTr("%1 are recording audio…")).arg(joinedNames(recording)))
-            return statuses.join(" · ")
+            if (statuses.length)
+                return statuses.join(" · ")
+            return groupMembersLine()
         }
         const info = backend.chatInfo || ({})
         return presenceText(presence, Number(info.last_seen || 0))
@@ -846,6 +1366,8 @@ ApplicationWindow {
     // cleared once the message is queued: losing what somebody wrote because a
     // dialog was dismissed would be worse than an unscheduled message.
     function openScheduleDialog() {
+        // The word still being typed is part of the message.
+        Qt.inputMethod.commit()
         if (composer.text.trim().length === 0)
             return false
         return scheduleSendDialog.openFor(composer.text, String(backend.selectedChat.title || ""))
@@ -1028,6 +1550,8 @@ ApplicationWindow {
             window.currentAnimationId = ""
             starredMessagesDialog.close()
             starredMessagesDialog.chatJid = ""
+            window.starredOpen = false
+            window.starredReturnChat = ""
         }
         function onErrorOccurred(message) {
             window.transientError = message
@@ -1333,9 +1857,10 @@ ApplicationWindow {
                     Layout.preferredWidth: 40
                     Layout.preferredHeight: 40
                     objectName: "navigationProfileButton"
-                    // WhatsApp Web's profile button is the user's own photo.
+                    // WhatsApp Web's profile button is the user's own photo,
+                    // or its default picture in the account's colour.
                     readonly property url photo: Theme.fileUrl(backend.ownProfile.avatar_path || "")
-                    iconSource: photo.toString() ? "" : "profile.svg"
+                    iconSource: ""
                     iconTint: window.activeSection === "profile" ? Theme.text : Theme.icon
                     Accessible.name: qsTr("Profile")
                     onClicked: window.showSection("profile")
@@ -1347,11 +1872,11 @@ ApplicationWindow {
                     }
                     Avatar {
                         objectName: "navigationProfilePhoto"
-                        visible: parent.photo.toString() !== ""
                         anchors.centerIn: parent
                         diameter: 28
                         title: backend.status.user_name || ""
                         source: parent.photo
+                        jid: String(backend.status.user_lid || "")
                         fallbackIdentity: true
                     }
                     // Updates live in Settings > Help; a release waiting to be
@@ -1426,7 +1951,8 @@ ApplicationWindow {
                             objectName: "chatSelectionCancelButton"
                             Layout.preferredWidth: 40
                             Layout.preferredHeight: 40
-                            iconSource: Qt.resolvedUrl("icons/close.svg")
+                            // A back arrow on a phone, as in WhatsApp's app.
+                            iconSource: Qt.resolvedUrl(window.touchFirst ? "icons/back.svg" : "icons/close.svg")
                             iconSize: 20
                             Accessible.name: qsTr("Cancel selection")
                             onClicked: window.endChatSelection()
@@ -1437,13 +1963,40 @@ ApplicationWindow {
                         Label {
                             objectName: "chatSelectionCountLabel"
                             Layout.fillWidth: true
-                            text: qsTr("%1 selected").arg(window.selectedChatJids.length)
+                            text: window.touchFirst ? String(window.selectedChatJids.length)
+                                : qsTr("%1 selected").arg(window.selectedChatJids.length)
                             color: Theme.text
                             font.pixelSize: 16
                             font.weight: Font.Medium
                         }
+                        // The app's bar: Pin, Delete, Mute, Archive, then a menu.
+                        Repeater {
+                            model: window.touchFirst ? [
+                                { name: "chatSelectionPinButton", icon: "icons/pin.svg",
+                                  label: window.selectedChatsAllPinned ? qsTr("Unpin chats") : qsTr("Pin chats") },
+                                { name: "chatSelectionDeleteButton", icon: "icons/delete.svg", label: qsTr("Delete chats") },
+                                { name: "chatSelectionMuteButton", icon: window.selectedChatsAllMuted ? "icons/volume.svg" : "icons/mute.svg",
+                                  label: window.selectedChatsAllMuted ? qsTr("Unmute chats") : qsTr("Mute chats") }
+                            ] : []
+                            ThemedToolButton {
+                                required property var modelData
+                                objectName: modelData.name
+                                Layout.preferredWidth: 40
+                                Layout.preferredHeight: 40
+                                iconSource: Qt.resolvedUrl(modelData.icon)
+                                iconSize: 20
+                                Accessible.name: modelData.label
+                                onClicked: {
+                                    if (modelData.name === "chatSelectionPinButton") window.pinSelectedChats()
+                                    else if (modelData.name === "chatSelectionDeleteButton") deleteChatsDialog.open()
+                                    else window.muteSelectedChats()
+                                }
+                                background: Rectangle { radius: 20; color: parent.down ? Theme.pressedRow : "transparent" }
+                            }
+                        }
                         ThemedToolButton {
                             objectName: "chatSelectionReadButton"
+                            visible: !window.touchFirst
                             Layout.preferredWidth: 40
                             Layout.preferredHeight: 40
                             enabled: window.selectedChatJids.length > 0
@@ -1468,13 +2021,70 @@ ApplicationWindow {
                             ToolTip.visible: hovered
                             ToolTip.text: Accessible.name
                         }
+                        ThemedToolButton {
+                            id: chatSelectionMenuButton
+                            objectName: "chatSelectionMenuButton"
+                            visible: window.touchFirst
+                            Layout.preferredWidth: 40
+                            Layout.preferredHeight: 40
+                            iconSource: Qt.resolvedUrl("icons/menu.svg")
+                            iconSize: 20
+                            Accessible.name: qsTr("More options")
+                            onClicked: chatSelectionMenu.toggleUnder(chatSelectionMenuButton)
+                            background: Rectangle { radius: 20; color: parent.down ? Theme.pressedRow : "transparent" }
+                        }
+                    }
+
+                    WhatsAppMenuPopup {
+                        id: chatSelectionMenu
+                        objectName: "chatSelectionMenu"
+                        parent: Overlay.overlay
+                        WhatsAppMenuItem {
+                            objectName: "chatSelectionMarkItem"
+                            text: window.selectedChatsAnyUnread ? qsTr("Mark as read") : qsTr("Mark as unread")
+                            onClicked: { chatSelectionMenu.close(); window.markSelectedChats() }
+                        }
+                        WhatsAppMenuItem {
+                            objectName: "chatSelectionAllItem"
+                            text: qsTr("Select all")
+                            onClicked: { chatSelectionMenu.close(); window.selectAllChats() }
+                        }
+                        WhatsAppMenuItem {
+                            objectName: "chatSelectionFavoriteItem"
+                            text: window.selectedChatsAllFavorite ? qsTr("Remove from Favorites") : qsTr("Add to Favorites")
+                            onClicked: { chatSelectionMenu.close(); window.favoriteSelectedChats() }
+                        }
+                        // One picked chat also gets the row menu's Clear chat
+                        // and, for a person, Block: a hold no longer opens that menu.
+                        WhatsAppMenuItem {
+                            objectName: "chatSelectionClearItem"
+                            visible: window.selectedChatJids.length === 1
+                            text: qsTr("Clear chat")
+                            onClicked: { chatSelectionMenu.close(); clearPickedChatDialog.open() }
+                        }
+                        WhatsAppMenuItem {
+                            objectName: "chatSelectionBlockItem"
+                            readonly property string jid: window.selectedChatJids.length === 1 ? window.selectedChatJids[0] : ""
+                            readonly property string domain: jid.split("@")[1] || ""
+                            readonly property string userPart: jid.split("@")[0]
+                            readonly property bool blocked: backend.blockedContacts.some(
+                                other => String(other).split("@")[0] === userPart)
+                            visible: jid !== "" && domain !== "g.us" && domain !== "newsletter" && domain !== "broadcast"
+                            text: blocked ? qsTr("Unblock") : qsTr("Block")
+                            onClicked: {
+                                chatSelectionMenu.close()
+                                backend.setContactBlocked(jid, !blocked)
+                                window.endChatSelection()
+                            }
+                        }
                     }
                 }
 
                 Rectangle {
+                    objectName: "chatListHeader"
                     Layout.fillWidth: true
                     Layout.preferredHeight: visible ? 64 : 0
-                    visible: !window.chatSelectionActive
+                    visible: !window.chatSelectionActive && !window.phoneSearch
                     color: Theme.surface
 
                     RowLayout {
@@ -1558,7 +2168,7 @@ ApplicationWindow {
                                     objectName: "starredMessagesMenuItem"
                                     text: qsTr("Starred messages")
                                     iconSource: Qt.resolvedUrl("icons/star.svg")
-                                    onClicked: { sidebarMenu.close(); starredMessagesDialog.openForChat("") }
+                                    onClicked: { sidebarMenu.close(); window.openStarred("") }
                                 }
                                 WhatsAppMenuItem {
                                     objectName: "selectChatsMenuItem"
@@ -1633,17 +2243,34 @@ ApplicationWindow {
                         color: Theme.surfaceMuted
                         // WhatsApp Web rings the pill in green while it has the
                         // caret, which is the only cue that typing searches.
-                        border.width: searchField.activeFocus ? 2 : 0
+                        // WhatsApp's app has no ring: a Back arrow says it.
+                        border.width: searchField.activeFocus && !window.phoneSearch ? 2 : 0
                         border.color: Theme.primary
 
                         TintedIcon {
                             anchors.left: parent.left
                             anchors.leftMargin: 13
                             anchors.verticalCenter: parent.verticalCenter
+                            visible: !window.phoneSearch
                             width: 18
                             height: 18
                             source: Qt.resolvedUrl("icons/search.svg")
                             tint: Theme.icon
+                        }
+                        ThemedToolButton {
+                            objectName: "chatSearchBackButton"
+                            anchors.left: parent.left
+                            anchors.leftMargin: 4
+                            anchors.verticalCenter: parent.verticalCenter
+                            visible: window.phoneSearch
+                            width: 36
+                            height: 36
+                            iconSource: Qt.resolvedUrl("icons/back.svg")
+                            iconTint: Theme.icon
+                            iconSize: 20
+                            Accessible.name: qsTr("Close search")
+                            onClicked: window.leavePhoneSearch()
+                            background: Item {}
                         }
                         TextField {
                             id: searchField
@@ -1652,6 +2279,7 @@ ApplicationWindow {
                             leftPadding: 42
                             rightPadding: 40
                             placeholderText: qsTr("Search or start a new chat")
+                            EnterKey.type: Qt.EnterKeySearch
                             color: Theme.text
                             font.pixelSize: 14
                             Accessible.name: qsTr("Search chats")
@@ -1682,7 +2310,7 @@ ApplicationWindow {
                 ChatFilterBar {
                     id: chatFilterBar
                     objectName: "chatFilterBar"
-                    visible: !window.showArchived
+                    visible: !window.showArchived && !window.phoneSearch
                     Layout.fillWidth: true
                     Layout.preferredHeight: visible ? implicitHeight : 0
                     selectedFilter: window.chatFilter
@@ -1697,7 +2325,7 @@ ApplicationWindow {
                     id: archivedRow
                     objectName: "archivedRow"
                     Layout.fillWidth: true
-                    visible: !window.searching && (backend.archivedCount > 0 || window.showArchived)
+                    visible: !window.searching && !window.phoneSearch && (backend.archivedCount > 0 || window.showArchived)
                     height: visible ? 49 : 0
                     leftPadding: 7
                     rightPadding: 15
@@ -1811,6 +2439,11 @@ ApplicationWindow {
                             selected: window.chatSelectionActive
                                 && window.selectedChatJids.indexOf(String(modelData.jid || "")) >= 0
                             onSelectionToggled: jid => window.toggleChatSelection(jid)
+                            holdSelects: window.touchFirst
+                            onSelectionStarted: jid => {
+                                window.beginChatSelection()
+                                window.toggleChatSelection(jid)
+                            }
                             statusGroupIndex: window.statusGroupIndexForJid(modelData.jid)
                             statusItemCount: statusGroupIndex >= 0
                                 ? (backend.statusUpdates[statusGroupIndex].items || []).length : 0
@@ -1875,16 +2508,21 @@ ApplicationWindow {
                         chatHits: backend.chatSearchHits
                         contactHits: backend.contactSearchHits
                         messageHits: backend.messageSearchHits
-                        onChatChosen: (jid, title) => {
+                        // A chat or contact hit ends the search, on a phone
+                        // too: WhatsApp's app keeps it only for a message hit.
+                        onChatChosen: (jid, title) => window.afterKeyboard(() => {
                             backend.openChat(jid, title)
-                            window.clearChatSearch()
-                        }
+                            if (window.touchFirst)
+                                window.leavePhoneSearch()
+                            else
+                                window.clearChatSearch()
+                        })
                         // The conversation has to be open before the row can be
                         // found, and jumpToMessage pages back until it is.
-                        onMessageChosen: (chatJid, chatTitle, messageId) => {
-                            window.clearChatSearch()
+                        onMessageChosen: (chatJid, chatTitle, messageId) => window.afterKeyboard(() => {
+                            window.settleChatSearch()
                             window.jumpToMessageInChat(chatJid, chatTitle, messageId)
-                        }
+                        })
                     }
                 }
             }
@@ -1899,6 +2537,7 @@ ApplicationWindow {
                 contacts: backend.addressBook
                 ownJid: String(backend.status.user_jid || "")
                 ownPhone: String(backend.status.user_phone || "")
+                ownLid: String(backend.status.user_lid || "")
                 onAvatarRequested: jid => backend.refreshChatAvatar(jid)
                 // Asked for each time it opens: a contact saved on the phone
                 // since shows up without a restart.
@@ -2004,6 +2643,9 @@ ApplicationWindow {
                 visible: Boolean(backend.selectedChat.jid)
                 spacing: 0
 
+                // On a phone the bar is WhatsApp's app's: a back arrow, the
+                // count, and for one message Reply, Star, Delete, Forward and
+                // a menu; for several, Star, Delete and Forward.
                 Rectangle {
                     objectName: "messageSelectionBar"
                     Layout.fillWidth: true
@@ -2011,18 +2653,21 @@ ApplicationWindow {
                     visible: window.messageSelectionActive
                     color: Theme.surface
 
+                    readonly property bool phone: window.touchFirst
+                    readonly property var sole: window.soleSelectedMessage
+
                     RowLayout {
                         anchors.fill: parent
-                        anchors.leftMargin: 14
-                        anchors.rightMargin: 14
-                        spacing: 10
+                        anchors.leftMargin: parent.phone ? 4 : 14
+                        anchors.rightMargin: parent.phone ? 4 : 14
+                        spacing: parent.phone ? 2 : 10
 
                         ThemedToolButton {
                             objectName: "messageSelectionCancelButton"
                             Layout.preferredWidth: 40
                             Layout.preferredHeight: 40
-                            iconSource: Qt.resolvedUrl("icons/close.svg")
-                            iconSize: 20
+                            iconSource: Qt.resolvedUrl(parent.parent.phone ? "icons/back.svg" : "icons/close.svg")
+                            iconSize: parent.parent.phone ? 22 : 20
                             Accessible.name: qsTr("Cancel selection")
                             onClicked: window.endMessageSelection()
                             background: Rectangle { radius: 20; color: parent.hovered ? Theme.hoverRow : "transparent" }
@@ -2032,29 +2677,73 @@ ApplicationWindow {
                         Label {
                             objectName: "messageSelectionCountLabel"
                             Layout.fillWidth: true
-                            text: qsTr("%1 selected").arg(window.selectedMessages.length)
+                            text: parent.parent.phone ? String(window.selectedMessages.length)
+                                                      : qsTr("%1 selected").arg(window.selectedMessages.length)
                             color: Theme.text
-                            font.pixelSize: 16
+                            font.pixelSize: parent.parent.phone ? 20 : 16
                             font.weight: Font.Medium
+                        }
+                        ThemedToolButton {
+                            objectName: "messageSelectionReplyButton"
+                            Layout.preferredWidth: 40
+                            Layout.preferredHeight: 40
+                            visible: parent.parent.phone && window.messageActionAllowed(parent.parent.sole, "reply")
+                            iconSource: Qt.resolvedUrl("icons/reply.svg")
+                            iconSize: 20
+                            Accessible.name: qsTr("Reply")
+                            onClicked: window.runSoleSelectionAction("reply")
+                            background: Rectangle { radius: 20; color: parent.hovered ? Theme.hoverRow : "transparent" }
+                        }
+                        // A message that can still be edited has Edit here,
+                        // and Star moves into the menu.
+                        ThemedToolButton {
+                            objectName: "messageSelectionEditButton"
+                            Layout.preferredWidth: 40
+                            Layout.preferredHeight: 40
+                            visible: parent.parent.phone && window.messageActionAllowed(parent.parent.sole, "edit")
+                            iconSource: Qt.resolvedUrl("icons/edit.svg")
+                            iconSize: 20
+                            Accessible.name: qsTr("Edit")
+                            onClicked: window.runSoleSelectionAction("edit")
+                            background: Rectangle { radius: 20; color: parent.hovered ? Theme.hoverRow : "transparent" }
                         }
                         ThemedToolButton {
                             objectName: "messageSelectionStarButton"
                             Layout.preferredWidth: 40
                             Layout.preferredHeight: 40
-                            enabled: window.selectedMessages.length > 0
-                            iconSource: Qt.resolvedUrl("icons/star.svg")
+                            // A phone leaves out what a deleted message cannot do.
+                            visible: !(parent.parent.phone && window.messageActionAllowed(parent.parent.sole, "edit"))
+                                && (!parent.parent.phone || window.selectionStarrable)
+                            enabled: window.selectionStarrable
+                            iconSource: Qt.resolvedUrl(window.selectionAllStarred ? "icons/star-filled.svg" : "icons/star.svg")
                             iconSize: 20
-                            Accessible.name: qsTr("Star selected messages")
-                            onClicked: window.starSelectedMessages(true)
+                            Accessible.name: window.selectionAllStarred ? qsTr("Unstar selected messages") : qsTr("Star selected messages")
+                            onClicked: window.starSelectedMessages(!window.selectionAllStarred)
                             background: Rectangle { radius: 20; color: parent.hovered ? Theme.hoverRow : "transparent" }
                             ToolTip.visible: hovered
                             ToolTip.text: Accessible.name
+                        }
+                        // The phone puts Delete before Forward, and not in red.
+                        ThemedToolButton {
+                            objectName: "messageSelectionPhoneDeleteButton"
+                            Layout.preferredWidth: 40
+                            Layout.preferredHeight: 40
+                            visible: parent.parent.phone && window.selectionDeletable
+                            iconSource: Qt.resolvedUrl("icons/delete.svg")
+                            iconSize: 20
+                            Accessible.name: qsTr("Delete selected messages")
+                            onClicked: {
+                                window.requestDelete(window.selectedMessages)
+                                window.endMessageSelection()
+                            }
+                            background: Rectangle { radius: 20; color: parent.hovered ? Theme.hoverRow : "transparent" }
                         }
                         ThemedToolButton {
                             objectName: "messageSelectionForwardButton"
                             Layout.preferredWidth: 40
                             Layout.preferredHeight: 40
-                            enabled: window.selectedMessages.length > 0
+                            visible: !parent.parent.phone || window.selectionForwardable
+                            enabled: window.selectionForwardable
                             iconSource: Qt.resolvedUrl("icons/forward.svg")
                             iconSize: 20
                             Accessible.name: qsTr("Forward selected messages")
@@ -2072,15 +2761,191 @@ ApplicationWindow {
                             objectName: "messageSelectionDeleteButton"
                             Layout.preferredWidth: 40
                             Layout.preferredHeight: 40
-                            enabled: window.selectedMessages.length > 0
+                            visible: !parent.parent.phone
+                            enabled: window.selectionDeletable
                             iconSource: Qt.resolvedUrl("icons/delete.svg")
                             iconSize: 20
                             iconTint: Theme.danger
                             Accessible.name: qsTr("Delete selected messages")
-                            onClicked: window.deleteSelectedMessages()
+                            onClicked: {
+                                window.requestDelete(window.selectedMessages)
+                                window.endMessageSelection()
+                            }
                             background: Rectangle { radius: 20; color: parent.hovered ? Theme.hoverRow : "transparent" }
                             ToolTip.visible: hovered
                             ToolTip.text: Accessible.name
+                        }
+                        ThemedToolButton {
+                            id: messageSelectionMenuButton
+                            objectName: "messageSelectionMenuButton"
+                            Layout.preferredWidth: 40
+                            Layout.preferredHeight: 40
+                            visible: parent.parent.phone && parent.parent.sole !== null
+                            iconSource: Qt.resolvedUrl("icons/menu.svg")
+                            iconSize: 20
+                            Accessible.name: qsTr("More options")
+                            onClicked: messageSelectionMenu.toggleUnder(messageSelectionMenuButton)
+                            background: Rectangle { radius: 20; color: parent.hovered ? Theme.hoverRow : "transparent" }
+
+                            WhatsAppMenuPopup {
+                                id: messageSelectionMenu
+                                objectName: "messageSelectionMenu"
+                                parent: Overlay.overlay
+                                width: 200
+                                anchorItem: messageSelectionMenuButton
+                                readonly property var sole: window.soleSelectedMessage
+
+                                // Official's order, without what WhatsApp's
+                                // linked devices cannot do (security code,
+                                // translate).
+                                WhatsAppMenuItem {
+                                    objectName: "messageSelectionStarItem"
+                                    visible: window.messageActionAllowed(messageSelectionMenu.sole, "edit")
+                                        && window.messageActionAllowed(messageSelectionMenu.sole, "star")
+                                    height: visible ? implicitHeight : 0
+                                    text: messageSelectionMenu.sole && messageSelectionMenu.sole.starred ? qsTr("Unstar") : qsTr("Star")
+                                    onClicked: { messageSelectionMenu.close(); window.runSoleSelectionAction("star") }
+                                }
+                                WhatsAppMenuItem {
+                                    objectName: "messageSelectionInfoItem"
+                                    visible: window.messageActionAllowed(messageSelectionMenu.sole, "info")
+                                    height: visible ? implicitHeight : 0
+                                    text: qsTr("Info")
+                                    onClicked: { messageSelectionMenu.close(); window.runSoleSelectionAction("info") }
+                                }
+                                WhatsAppMenuItem {
+                                    objectName: "messageSelectionCopyItem"
+                                    visible: window.messageActionAllowed(messageSelectionMenu.sole, "copy")
+                                    height: visible ? implicitHeight : 0
+                                    text: qsTr("Copy")
+                                    onClicked: { messageSelectionMenu.close(); window.runSoleSelectionAction("copy") }
+                                }
+                                WhatsAppMenuItem {
+                                    objectName: "messageSelectionCopyImageItem"
+                                    visible: window.messageActionAllowed(messageSelectionMenu.sole, "copyImage")
+                                    height: visible ? implicitHeight : 0
+                                    text: qsTr("Copy image")
+                                    onClicked: { messageSelectionMenu.close(); window.runSoleSelectionAction("copyImage") }
+                                }
+                                WhatsAppMenuItem {
+                                    objectName: "messageSelectionPinItem"
+                                    visible: window.messageActionAllowed(messageSelectionMenu.sole, "pin")
+                                    height: visible ? implicitHeight : 0
+                                    text: qsTr("Pin")
+                                    onClicked: { messageSelectionMenu.close(); window.runSoleSelectionAction("pin") }
+                                }
+                                WhatsAppMenuItem {
+                                    objectName: "messageSelectionHistoryItem"
+                                    visible: window.messageActionAllowed(messageSelectionMenu.sole, "history")
+                                    height: visible ? implicitHeight : 0
+                                    text: qsTr("Edit history")
+                                    onClicked: { messageSelectionMenu.close(); window.runSoleSelectionAction("history") }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // On a phone the search lives in the header, as in WhatsApp's
+                // app: the chat stays in view under it while the keyboard is up.
+                Rectangle {
+                    id: conversationSearchBar
+                    objectName: "conversationSearchBar"
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: visible ? 60 : 0
+                    visible: window.phoneChatSearch && !window.messageSelectionActive
+                    color: Theme.surface
+                    // Results come newest first: Enter goes to the newest,
+                    // the up arrow to older ones.
+                    property int hit: -1
+                    readonly property var results: backend.searchResults
+                    readonly property string hitId: hit >= 0 && hit < results.length ? String(results[hit].id || "") : ""
+                    onResultsChanged: hit = -1
+                    function go(index) {
+                        if (index < 0 || index >= results.length)
+                            return
+                        hit = index
+                        window.jumpToMessage(hitId)
+                    }
+
+                    // One rounded bar on the header, as in the app.
+                    Rectangle {
+                        objectName: "conversationSearchPill"
+                        anchors.fill: parent
+                        anchors.leftMargin: 16
+                        anchors.rightMargin: 16
+                        anchors.topMargin: 10
+                        anchors.bottomMargin: 2
+                        radius: height / 2
+                        color: Theme.conversationSearchPill
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 4
+                            anchors.rightMargin: 4
+                            spacing: 4
+
+                            ThemedToolButton {
+                                objectName: "conversationSearchBackButton"
+                                Layout.preferredWidth: 44
+                                Layout.preferredHeight: 44
+                                iconSource: Qt.resolvedUrl("icons/back.svg")
+                                iconSize: 22
+                                Accessible.name: qsTr("Close search")
+                                onClicked: window.closeConversationSearch()
+                                background: Rectangle { radius: 22; color: parent.down ? Theme.pressedRow : "transparent" }
+                            }
+                            TextField {
+                                id: conversationSearchField
+                                objectName: "conversationSearchField"
+                                Layout.fillWidth: true
+                                placeholderText: qsTr("Search…")
+                                placeholderTextColor: Theme.textMuted
+                                color: Theme.text
+                                font.pixelSize: 18
+                                inputMethodHints: Qt.ImhNoPredictiveText
+                                EnterKey.type: Qt.EnterKeySearch
+                                background: Item {}
+                                Accessible.name: qsTr("Search messages in this chat")
+                                onTextEdited: backend.searchMessages(text)
+                                onAccepted: conversationSearchBar.go(0)
+                            }
+                            ThemedToolButton {
+                                objectName: "conversationSearchOlderButton"
+                                visible: conversationSearchBar.results.length > 0
+                                Layout.preferredWidth: 44
+                                Layout.preferredHeight: 44
+                                iconSource: Qt.resolvedUrl("icons/chevron-down.svg")
+                                rotation: 180
+                                iconSize: 22
+                                enabled: conversationSearchBar.hit < conversationSearchBar.results.length - 1
+                                Accessible.name: qsTr("Older match")
+                                onClicked: conversationSearchBar.go(conversationSearchBar.hit + 1)
+                                background: Rectangle { radius: 22; color: parent.down ? Theme.pressedRow : "transparent" }
+                            }
+                            ThemedToolButton {
+                                objectName: "conversationSearchNewerButton"
+                                visible: conversationSearchBar.results.length > 0
+                                Layout.preferredWidth: 44
+                                Layout.preferredHeight: 44
+                                iconSource: Qt.resolvedUrl("icons/chevron-down.svg")
+                                iconSize: 22
+                                enabled: conversationSearchBar.hit > 0
+                                Accessible.name: qsTr("Newer match")
+                                onClicked: conversationSearchBar.go(conversationSearchBar.hit - 1)
+                                background: Rectangle { radius: 22; color: parent.down ? Theme.pressedRow : "transparent" }
+                            }
+                            ThemedToolButton {
+                                objectName: "conversationSearchDateButton"
+                                visible: conversationSearchBar.results.length === 0
+                                Layout.preferredWidth: 44
+                                Layout.preferredHeight: 44
+                                iconSource: Qt.resolvedUrl("icons/calendar.svg")
+                                iconSize: 22
+                                Accessible.name: qsTr("Go to date")
+                                onClicked: messageDateDialog.open()
+                                background: Rectangle { radius: 22; color: parent.down ? Theme.pressedRow : "transparent" }
+                            }
                         }
                     }
                 }
@@ -2088,7 +2953,7 @@ ApplicationWindow {
                 Rectangle {
                     Layout.fillWidth: true
                     Layout.preferredHeight: visible ? 64 : 0
-                    visible: !window.messageSelectionActive
+                    visible: !window.messageSelectionActive && !window.phoneChatSearch
                     color: Theme.surface
 
                     RowLayout {
@@ -2129,6 +2994,7 @@ ApplicationWindow {
                             contentItem: RowLayout {
                                 spacing: 10
                                 Avatar {
+                                    objectName: "conversationAvatar"
                                     Layout.preferredWidth: 48
                                     Layout.preferredHeight: 48
                                     diameter: 48
@@ -2138,6 +3004,28 @@ ApplicationWindow {
                                     letterName: String(backend.selectedChat.push_name || "")
                                     source: Theme.fileUrl(backend.selectedChat.avatar_path)
                                     Accessible.ignored: true
+                                    // While the chat's timer is on, Web marks the
+                                    // picture with the timer's clock: a disc 60 %
+                                    // of the picture, centred a quarter in from
+                                    // the corner, the clock 40 %.
+                                    Rectangle {
+                                        objectName: "conversationTimerBadge"
+                                        visible: Number(backend.selectedChat.disappearing_seconds || 0) > 0
+                                        width: Math.round(parent.width * 0.6)
+                                        height: width
+                                        radius: width / 2
+                                        x: Math.round(parent.width * 0.75 - width / 2)
+                                        y: Math.round(parent.height * 0.75 - height / 2)
+                                        color: Theme.surface
+                                        TintedIcon {
+                                            objectName: "conversationTimerClock"
+                                            anchors.centerIn: parent
+                                            width: Math.round(parent.parent.width * 0.4)
+                                            height: width
+                                            source: Qt.resolvedUrl("icons/timer-badge.svg")
+                                            tint: Theme.iconMuted
+                                        }
+                                    }
                                 }
                                 ColumnLayout {
                                     Layout.fillWidth: true
@@ -2163,12 +3051,13 @@ ApplicationWindow {
                                         Layout.minimumWidth: 0
                                         text: window.selectedPresenceText()
                                         textFormat: Text.PlainText
-                                        elide: Text.ElideMiddle
+                                        // A list of members is cut at its end, as WhatsApp cuts it.
+                                        elide: String(backend.selectedChat.jid || "").endsWith("@g.us") ? Text.ElideRight : Text.ElideMiddle
                                         visible: text !== ""
                                         color: Theme.textMuted
                                         font.pixelSize: 12
                                         ToolTip.visible: truncated && (contactHeaderButton.hovered || contactHeaderButton.activeFocus)
-                                        ToolTip.text: text
+                                        ToolTip.text: Theme.toolTipText(text)
                                     }
                                 }
                             }
@@ -2226,6 +3115,18 @@ ApplicationWindow {
                                     iconSource: Qt.resolvedUrl("icons/select.svg")
                                     onClicked: { conversationMenu.close(); window.beginMessageSelection() }
                                 }
+                                // WhatsApp's app has nothing beside the box but
+                                // send, so on a phone scheduling lives here.
+                                WhatsAppMenuItem {
+                                    objectName: "conversationScheduleItem"
+                                    readonly property bool offered: window.touchFirst && !window.selectedIsChannel
+                                        && (composer.text.trim().length > 0 || composer.preeditText.length > 0)
+                                    visible: offered
+                                    height: visible ? implicitHeight : 0
+                                    text: qsTr("Schedule message")
+                                    iconSource: Qt.resolvedUrl("icons/calendar.svg")
+                                    onClicked: { conversationMenu.close(); window.openScheduleDialog() }
+                                }
                                 WhatsAppMenuItem {
                                     objectName: "conversationMuteItem"
                                     // A channel is muted on WhatsApp's side, not
@@ -2240,7 +3141,7 @@ ApplicationWindow {
                                         if (window.selectedIsChannel)
                                             backend.setChannelMuted(backend.selectedChat.jid, !muted)
                                         else
-                                            backend.setChatMuted(backend.selectedChat.jid, !muted)
+                                            window.requestChatMute(!muted)
                                     }
                                 }
                                 // Leaving a followed channel is done from the
@@ -2264,7 +3165,7 @@ ApplicationWindow {
                                     objectName: "conversationDisappearingItem"
                                     text: qsTr("Disappearing messages")
                                     iconSource: Qt.resolvedUrl("icons/disappearing.svg")
-                                    onClicked: { conversationMenu.close(); disappearingDialog.open() }
+                                    onClicked: { conversationMenu.close(); window.openDisappearing() }
                                 }
                                 WhatsAppMenuItem {
                                     objectName: "conversationFavoriteItem"
@@ -2445,9 +3346,20 @@ ApplicationWindow {
                         // just like long conversations whose tail is visible.
                         // ListView's contentHeight excludes its margins.
                         topMargin: count > 0 ? Math.max(10, height - contentHeight - bottomMargin) : 10
-                        bottomMargin: 10
+                        // Web leaves 20 px between the newest bubble and the
+                        // composer, as much as a tip on the composer's
+                        // buttons reaches above it; a row ends 2 px below its
+                        // bubble. A header, not bottomMargin: running bottom
+                        // to top, positionViewAtBeginning() leaves the margin
+                        // out, and the newest row of a long chat sat on the
+                        // composer. The header is at the bottom here.
+                        // A desktop row ends 4 px under its bubble, a phone's 2.
+                        header: Item { width: 1; height: window.narrow ? 10 : window.touchFirst ? 18 : 16 }
                         boundsBehavior: Flickable.StopAtBounds
                         ScrollBar.vertical: OverlayScrollBar {
+                            objectName: "messageScrollBar"
+                            hideAtRest: window.touchFirst
+                            interactive: !window.touchFirst
                             onPressedChanged: {
                                 if (pressed) {
                                     messageList.releaseTail()
@@ -2484,6 +3396,10 @@ ApplicationWindow {
                             }
                         }
                         delegate: MessageDelegate {
+                            required property int index
+                            // The view runs bottom to top: the last row is the oldest.
+                            startsChat: index === messageList.count - 1 && backend.historyStartReached
+                            searchQuery: window.bubbleSearchQuery
                             animationSelected: window.currentAnimationId !== ""
                                 && window.currentAnimationId === String(modelData.id || "")
                                 && window.chatAnimationsAllowed
@@ -2513,63 +3429,37 @@ ApplicationWindow {
                             bodyExpanded: window.isMessageExpanded(modelData.id)
                             onReadMoreToggled: messageId => window.toggleMessageExpanded(messageId)
                             onPromptAnswered: (messageId, choiceId) => window.answerPrompt(messageId, choiceId)
+                            onTimerNoticeTapped: window.openDisappearing()
                             navigationHighlighted: String(modelData.id || "") === window.highlightedMessageId
+                            touchFirst: window.touchFirst
                             selectionActive: window.messageSelectionActive
                             selected: window.messageSelectionActive && window.isMessageSelected(modelData.id)
+                            soleSelected: selected && window.selectedMessages.length === 1
                             onSelectionToggled: message => window.toggleMessageSelection(message)
+                            onSelectionStarted: message => window.beginTouchSelection(message)
                             chatTitle: backend.selectedChat.title || ""
                             chatAvatarSource: Theme.fileUrl(backend.selectedChat.avatar_path)
                             ownTitle: backend.status.user_name || ""
-                            onEditRequested: (messageId, body) => {
-                                // A change is sent like a message, and refused like one.
-                                if (window.groupAdminsOnly)
-                                    return
-                                editDialog.messageId = messageId
-                                editField.text = body
-                                editDialog.open()
-                            }
-                            onDeleteRequested: (messageId, senderJid) => {
-                                deleteDialog.messageId = messageId
-                                deleteDialog.senderJid = senderJid
-                                deleteDialog.open()
-                            }
-                            onReplyRequested: (messageId, body) => {
-                                // A post answers nothing: the reply would be dropped.
-                                if (window.selectedIsChannel || window.groupAdminsOnly)
-                                    return
-                                window.replyTargetId = messageId
-                                window.replyPreview = body
-                                composer.forceActiveFocus()
-                            }
+                            onEditRequested: (messageId, body) => window.requestEdit(messageId, body)
+                            onDeleteRequested: (messageId, senderJid) => window.requestDelete([modelData])
+                            onReplyRequested: (messageId, body) => window.requestReply(messageId, body)
+                            onPrivateReplyRequested: (message, body) => window.requestPrivateReply(message, body)
                             onQuotedMessageRequested: messageId => window.jumpToMessage(messageId)
                             onMentionRequested: (jid, name) => backend.openChat(jid, name)
+                            onSenderDetailsRequested: details => senderSheet.show(details)
                             onInteractiveRequested: message => interactiveMessageDialog.showMessage(message)
                             onViewOnceNoticeRequested: {
                                 window.transientNotice = qsTr("This is a view-once message. Open WhatsApp on your phone to view it.")
                                 noticeTimer.restart()
                             }
-                            onPinRequested: (messageId, senderJid, body) => {
-                                pinDialog.messageId = messageId
-                                pinDialog.senderJid = senderJid
-                                pinDialog.messagePreview = body
-                                pinSevenDays.checked = true
-                                pinDialog.open()
-                            }
+                            onPinRequested: (messageId, senderJid, body) => window.requestPin(messageId, senderJid, body)
                             onStarRequested: (messageId, senderJid, fromMe, starred) =>
                                 backend.starMessage(messageId, senderJid, fromMe, starred)
-                            onForwardRequested: messageId => {
-                                forwardDialog.messageId = messageId
-                                forwardDialog.open()
-                            }
+                            onForwardRequested: messageId => window.requestForward(messageId)
                             onImagePreviewRequested: message => window.openChatImage(message)
                             onHistoryRequested: message =>
                                 messageHistoryDialog.show(String(backend.selectedChat.jid || ""), message)
-							onInfoRequested: message => {
-								window.infoDrawerOpen = false
-								window.messageInfoMessage = message
-								window.messageInfoChatJid = String(backend.selectedChat.jid || "")
-								window.messageInfoOpen = true
-							}
+                            onInfoRequested: message => window.requestInfo(message)
                         }
                         property bool followTail: true
                         property bool positioningTail: false
@@ -2725,13 +3615,14 @@ ApplicationWindow {
                         anchors.bottom: parent.bottom
                         anchors.rightMargin: 16
                         anchors.bottomMargin: 12
-                        width: 44
-                        height: 44
+                        // WhatsApp's app: a smaller button with a double chevron.
+                        width: window.touchFirst ? 36 : 44
+                        height: width
                         z: 2
                         visible: messageList.count > 0 && !messageList.followTail
                                  && !messageList.nearTail()
-                        iconSource: Qt.resolvedUrl("icons/chevron-down.svg")
-                        iconSize: 22
+                        iconSource: Qt.resolvedUrl(window.touchFirst ? "icons/chevrons-down.svg" : "icons/chevron-down.svg")
+                        iconSize: window.touchFirst ? 20 : 22
                         iconTint: Theme.iconMuted
                         focusPolicy: Qt.StrongFocus
                         Accessible.name: qsTr("Scroll to latest message")
@@ -2740,7 +3631,9 @@ ApplicationWindow {
                         ToolTip.delay: 650
                         onClicked: {
                             messageList.jumpToLatest()
-                            composer.forceActiveFocus()
+                            // On a phone the focus would open the keyboard.
+                            if (!window.touchFirst)
+                                composer.forceActiveFocus()
                         }
                         background: Item {
                             Rectangle {
@@ -2863,7 +3756,8 @@ ApplicationWindow {
                 Rectangle {
                     objectName: "composerBar"
                     Layout.fillWidth: true
-                    visible: window.canWriteHere
+                    // The app hides the composer while a chat is searched.
+                    visible: window.canWriteHere && !window.phoneChatSearch
                     // As in WhatsApp Web: the pill sits 12 from the bottom and
                     // the sides, with nothing above it.
                     implicitHeight: composerColumn.implicitHeight + 12
@@ -2880,29 +3774,120 @@ ApplicationWindow {
                         spacing: 6
 
                         Rectangle {
+                            objectName: "composerEditStrip"
                             Layout.fillWidth: true
-                            visible: Boolean(window.replyTargetId)
-                            implicitHeight: replyRow.implicitHeight + 10
+                            visible: window.composerEditId !== ""
+                            implicitHeight: editStripRow.implicitHeight + 10
                             radius: 10
                             color: Theme.composer
                             border.color: Theme.border
                             RowLayout {
+                                id: editStripRow
+                                anchors.fill: parent
+                                anchors.leftMargin: 6
+                                anchors.rightMargin: 4
+                                spacing: 8
+                                Rectangle {
+                                    Layout.preferredWidth: 4
+                                    Layout.fillHeight: true
+                                    Layout.topMargin: 5
+                                    Layout.bottomMargin: 5
+                                    radius: 2
+                                    color: Theme.primary
+                                }
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    Layout.minimumWidth: 0
+                                    Layout.topMargin: 4
+                                    Layout.bottomMargin: 4
+                                    spacing: 1
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: qsTr("Edit message")
+                                        color: Theme.primary
+                                        font.pixelSize: 13
+                                        font.weight: Font.DemiBold
+                                        elide: Text.ElideRight
+                                    }
+                                    Label {
+                                        objectName: "composerEditOriginal"
+                                        Layout.fillWidth: true
+                                        Layout.minimumWidth: 0
+                                        text: window.composerEditError || Theme.quotedExcerpt(window.composerEditOriginal)
+                                        textFormat: Text.PlainText
+                                        color: window.composerEditError ? Theme.danger : Theme.textMuted
+                                        font.pixelSize: 13
+                                        maximumLineCount: Theme.quotedExcerptLines
+                                        wrapMode: Text.Wrap
+                                        elide: Text.ElideRight
+                                    }
+                                }
+                                ThemedToolButton {
+                                    Layout.preferredWidth: 36
+                                    Layout.preferredHeight: 36
+                                    iconSource: Qt.resolvedUrl("icons/close.svg")
+                                    iconSize: 18
+                                    Accessible.name: qsTr("Cancel edit")
+                                    onClicked: window.endComposerEdit()
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            Layout.fillWidth: true
+                            visible: Boolean(window.replyTargetId) && window.composerEditId === ""
+                            implicitHeight: replyRow.implicitHeight + 10
+                            radius: 10
+                            color: Theme.composer
+                            border.color: Theme.border
+                            // As in WhatsApp's app: a bar in the author's colour,
+                            // their name, then the words being answered.
+                            RowLayout {
                                 id: replyRow
                                 anchors.fill: parent
-                                anchors.leftMargin: 12
+                                anchors.leftMargin: 6
                                 anchors.rightMargin: 4
+                                spacing: 8
+                                Rectangle {
+                                    objectName: "replyStripBar"
+                                    Layout.preferredWidth: 4
+                                    Layout.fillHeight: true
+                                    Layout.topMargin: 5
+                                    Layout.bottomMargin: 5
+                                    radius: 2
+                                    color: window.replySenderColor
+                                }
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    Layout.minimumWidth: 0
+                                    Layout.topMargin: 4
+                                    Layout.bottomMargin: 4
+                                    spacing: 1
+                                Label {
+                                    objectName: "replyStripSender"
+                                    Layout.fillWidth: true
+                                    visible: text !== ""
+                                    text: window.replySender
+                                    textFormat: Text.PlainText
+                                    color: window.replySenderColor
+                                    font.pixelSize: 13
+                                    font.weight: Font.DemiBold
+                                    elide: Text.ElideRight
+                                }
                                 Label {
                                     Layout.fillWidth: true
                                     Layout.minimumWidth: 0
-                                    text: qsTr("Replying to: %1").arg(
-                                        Theme.quotedExcerpt(window.replyPreview))
+                                    text: window.replySender
+                                        ? Theme.quotedExcerpt(window.replyPreview)
+                                        : qsTr("Replying to: %1").arg(Theme.quotedExcerpt(window.replyPreview))
                                     color: Theme.textMuted
-                                    font.pixelSize: 12
+                                    font.pixelSize: 13
                                     // Answering a long message must not push the
                                     // composer off the bottom of the window.
                                     maximumLineCount: Theme.quotedExcerptLines
                                     wrapMode: Text.Wrap
                                     elide: Text.ElideRight
+                                }
                                 }
                                 ThemedToolButton {
                                     Layout.preferredWidth: 36
@@ -2999,6 +3984,10 @@ ApplicationWindow {
                         Rectangle {
                             objectName: "composerPill"
                             Layout.fillWidth: true
+                            // A phone's send and record button is round and
+                            // green, beside the box, as in WhatsApp's app.
+                            Layout.rightMargin: window.touchFirst ? voiceHoldButton.width + 6 : 0
+                            visible: window.voiceMode !== "locked"
                             // The box grows with the message and then stops and
                             // scrolls. Sizing it to the text's unbounded height
                             // let a long message inflate it to fill the window,
@@ -3073,7 +4062,7 @@ ApplicationWindow {
                                         onPhotosVideosRequested: photosVideosFileDialog.open()
                                         onAudioRequested: audioFileDialog.open()
                                         onStickerRequested: emojiPicker.openStickerCreator()
-                                        onContactRequested: contactShareDialog.showFor(window.replyTargetId)
+                                        onContactRequested: contactShareDialog.showFor(window.localReplyId)
                                         onPollRequested: pollCreationDialog.open()
                                         onUnavailableRequested: feature => {
                                             window.transientNotice = qsTr("%1 is not supported yet").arg(feature)
@@ -3299,10 +4288,10 @@ ApplicationWindow {
                                     // Only with something written. A clock
                                     // beside an empty composer is a control
                                     // for a message that does not exist.
-                                    visible: composer.text.trim().length > 0 && !window.selectedIsChannel
+                                    visible: !window.touchFirst && composer.text.trim().length > 0 && !window.selectedIsChannel
                                     Layout.preferredWidth: composerRow.buttonSize
                                     Layout.preferredHeight: composerRow.buttonSize
-                                    iconSource: Qt.resolvedUrl("icons/calendar.svg")
+                                    iconSource: Qt.resolvedUrl("icons/clock.svg")
                                     iconTint: Theme.icon
                                     Accessible.name: qsTr("Schedule this message")
                                     enabled: !backend.busy
@@ -3319,8 +4308,9 @@ ApplicationWindow {
                                     id: sendButton
                                     objectName: "messageSendButton"
                                     // Empty, it records a voice note, which a
-                                    // channel post cannot be.
-                                    visible: !window.selectedIsChannel || composer.text.trim().length > 0
+                                    // channel post cannot be. A phone has the
+                                    // green button beside the box instead.
+                                    visible: !window.touchFirst && (!window.selectedIsChannel || composer.text.trim().length > 0)
                                     Layout.preferredWidth: composerRow.buttonSize
                                     Layout.preferredHeight: composerRow.buttonSize
                                     iconSource: composer.text.trim().length > 0 ? Qt.resolvedUrl("icons/send.svg") : (window.recordingVoice ? Qt.resolvedUrl("icons/stop.svg") : Qt.resolvedUrl("icons/mic.svg"))
@@ -3334,6 +4324,11 @@ ApplicationWindow {
                                     onClicked: {
                                         if (!enabled)
                                             return
+                                        if (window.composerEditId !== "") {
+                                            if (settingsPane.replaceEmoticons) composerText.convertEmoticons(true)
+                                            window.saveComposerEdit()
+                                            return
+                                        }
                                         if (composer.text.trim().length > 0) {
                                             if (settingsPane.replaceEmoticons) composerText.convertEmoticons(true)
                                             const body = composer.text
@@ -3342,7 +4337,7 @@ ApplicationWindow {
                                             window.pendingTextMentions[window.draftHeldKey] = JSON.stringify(composerMentions.ranges)
                                             messageList.returnToTail()
                                             const outgoing = composerMentions.outgoing()
-                                            backend.sendMessage(body, replyTo, outgoing.text, outgoing.mentions)
+                                            backend.sendMessage(body, replyTo, outgoing.text, outgoing.mentions, window.replyChatJid)
                                             backend.setTyping(false)
                                             window.clearSentComposer()
                                         } else if (window.recordingVoice) {
@@ -3351,11 +4346,89 @@ ApplicationWindow {
                                             window.startVoiceRecording()
                                         }
                                     }
+                                    // As on WhatsApp Web, the tip stays while
+                                    // the pointer does: Send turns into the
+                                    // microphone and the tip says so, above it.
                                     ToolTip.visible: hovered
                                     ToolTip.text: Accessible.name
                                 }
                             }
+
+                            VoiceHoldStrip {
+                                id: voiceHoldStrip
+                                anchors.fill: parent
+                                radius: parent.radius
+                                z: 3
+                                holding: window.voiceMode === "holding"
+                                elapsed: voiceRecorderLoader.item ? voiceRecorderLoader.item.elapsed : 0
+                                dragX: voiceHoldButton.dragX
+                                cancelDistance: voiceHoldButton.cancelDistance
+                            }
                         }
+
+                        VoiceRecordingPanel {
+                            Layout.fillWidth: true
+                            visible: window.voiceMode === "locked"
+                            recorder: voiceRecorderLoader.item
+                            onDiscardRequested: {
+                                backend.hapticTick()
+                                window.cancelVoiceRecording()
+                            }
+                            onPauseRequested: if (voiceRecorderLoader.item) voiceRecorderLoader.item.pause()
+                            onResumeRequested: if (voiceRecorderLoader.item) voiceRecorderLoader.item.resume()
+                            onSendRequested: window.stopVoiceRecording()
+                        }
+                    }
+
+                    VoiceHoldButton {
+                        id: voiceHoldButton
+                        objectName: "voiceHoldButton"
+                        anchors.right: composerColumn.right
+                        anchors.bottom: composerColumn.bottom
+                        width: 52
+                        height: 52
+                        z: 5
+                        // Hidden only once locked, when no finger is on it:
+                        // hiding it under a finger would end the touch.
+                        visible: window.touchFirst && window.voiceMode !== "locked"
+                            && (!window.selectedIsChannel || hasText)
+                        // A phone's keyboard holds the word being typed apart
+                        // until it is done; it is text all the same.
+                        hasText: composer.text.trim().length > 0 || composer.preeditText.length > 0 || editing
+                        editing: window.composerEditId !== ""
+                        cancelDistance: Math.max(100, composerColumn.width / 3)
+                        onSendTextRequested: {
+                            // The word still being typed goes with the message,
+                            // and the box keeps the keyboard: text typed after a
+                            // send was lost when a button took the focus.
+                            Qt.inputMethod.commit()
+                            const typing = composer.activeFocus
+                            sendButton.clicked()
+                            Qt.inputMethod.reset()
+                            if (typing)
+                                composer.forceActiveFocus()
+                        }
+                        onRecordStarted: {
+                            window.startVoiceRecording()
+                            if (window.voiceRecordingContext) {
+                                backend.hapticTick()
+                                window.voiceMode = "holding"
+                            }
+                        }
+                        onRecordLocked: {
+                            if (!window.voiceRecordingContext)
+                                return
+                            backend.hapticTick()
+                            window.voiceMode = "locked"
+                        }
+                        onRecordCanceled: {
+                            if (window.voiceRecordingContext) {
+                                backend.hapticTick()
+                                voiceHoldStrip.discard()
+                            }
+                            window.cancelVoiceRecording()
+                        }
+                        onRecordReleased: window.stopVoiceRecording()
                     }
                     Timer { id: typingTimer; interval: 700; onTriggered: backend.setTyping(composer.text.length > 0) }
                     Timer { id: linkPreviewTimer; interval: 450; onTriggered: backend.requestLinkPreview(composer.text) }
@@ -3389,13 +4462,23 @@ ApplicationWindow {
                 anchors.topMargin: 64
                 z: 20
                 onSendRequested: (imageUrl, caption, rotation) => {
-                    const replyTo = window.replyTargetId
+                    const replyTo = window.localReplyId
                     window.rememberDraft()
                     pendingUrl = backend.rotatedImage(imageUrl, rotation)
+                    // A picked photo left as it was is the reader's own file:
+                    // it goes as any attachment does, and stays where it is.
+                    // A turned one is a copy, which goes the clipboard's way.
+                    if (picked && pendingUrl === String(imageUrl)) {
+                        pendingUrl = ""
+                        sending = false
+                        mediaPreview.imageUrl = ""
+                        window.sendAttachment(String(imageUrl), caption)
+                        return
+                    }
                     backend.sendClipboardImage(pendingUrl, caption, replyTo, settingsPane.photoQuality)
                 }
                 onCanceled: imageUrl => backend.discardClipboardImage(imageUrl)
-                onAddRequested: window.prepareClipboardPaste()
+                onAddRequested: picked ? photosVideosFileDialog.open() : window.prepareClipboardPaste()
             }
 
             ChatSearchPanel {
@@ -3405,7 +4488,7 @@ ApplicationWindow {
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
                 width: Math.min(460, parent ? parent.width : 460)
-                visible: window.chatSearchOpen
+                visible: window.chatSearchOpen && !window.touchFirst
                 query: backend.conversationQuery
                 results: backend.searchResults
                 loading: backend.searchLoading
@@ -3435,8 +4518,8 @@ ApplicationWindow {
                 onCopyRequested: value => backend.copyText(value)
                 onGroupActionRequested: (action, member) => {
                     if (action === "retry") backend.refreshGroupInfo()
-                    else if (action === "starred") starredMessagesDialog.openForChat(backend.selectedChat.jid)
-                    else if (action === "disappearing") disappearingDialog.open()
+                    else if (action === "starred") window.openStarred(backend.selectedChat.jid)
+                    else if (action === "disappearing") window.openDisappearing()
                     else if (action === "favorite") backend.setChatFavorite(backend.selectedChat.jid, !backend.selectedChat.favorite)
                     else if (action === "archive") backend.setChatArchived(backend.selectedChat.jid, !backend.selectedChat.archived)
                     else if (action === "export") exportChatDialog.open()
@@ -3454,9 +4537,7 @@ ApplicationWindow {
                 onSharedRequested: category => backend.refreshSharedContent(category)
                 onLoadMoreRequested: category => backend.refreshSharedContent(category, true)
                 onSearchRequested: window.openConversationSearch()
-                onMuteChanged: muted => {
-                    backend.setChatMuted(backend.selectedChat.jid, muted)
-                }
+                onMuteChanged: muted => window.requestChatMute(muted)
                 onArchiveChanged: archived => {
                     backend.setChatArchived(backend.selectedChat.jid, archived)
                     window.infoDrawerOpen = false
@@ -3464,8 +4545,8 @@ ApplicationWindow {
                 }
                 onFavoriteChanged: favorite => backend.setChatFavorite(backend.selectedChat.jid, favorite)
                 onBlockChanged: blocked => backend.setContactBlocked(backend.selectedChat.jid, blocked)
-                onDisappearingRequested: disappearingDialog.open()
-                onStarredRequested: starredMessagesDialog.openForChat(backend.selectedChat.jid)
+                onDisappearingRequested: window.openDisappearing()
+                onStarredRequested: window.openStarred(backend.selectedChat.jid)
                 onExportRequested: exportChatDialog.open()
                 onClearRequested: conversationClearDialog.open()
                 onDeleteRequested: conversationDeleteDialog.open()
@@ -3550,7 +4631,6 @@ ApplicationWindow {
                 onLogoutRequested: logoutDialog.open()
                 onSaveAccountFileRequested: saveAccountDialog.open()
                 onShortcutsRequested: shortcutsDialog.open()
-                onAppearanceRequested: Theme.preferredMode = Theme.dark ? "light" : "dark"
                 onBugReportRequested: window.reportBug()
                 onAppSettingsRequested: appSettings.open()
                 onAddAccountRequested: addAccountDialog.open()
@@ -3642,8 +4722,10 @@ ApplicationWindow {
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         height: visible ? 64 : 0
-        // Hidden in an open chat and in New chat, as in the phone app.
+        // Hidden in an open chat, in New chat and on a page of Settings, as
+        // in the phone app.
         visible: backend.loggedIn && window.narrow && !window.narrowConversation && !window.newChatOpen
+            && !window.phoneSearch && !(window.activeSection === "profile" && settingsPane.openSection !== "")
         color: Theme.navigation
 
         Rectangle {
@@ -3742,9 +4824,7 @@ ApplicationWindow {
                 chatMediaViewer.closePreview()
                 if (window.selectedIsChannel || window.groupAdminsOnly)
                     return
-                window.replyTargetId = message.id
-                window.replyPreview = message.body || qsTr("Photo")
-                composer.forceActiveFocus()
+                window.requestReply(message.id, message.body || qsTr("Photo"), message)
             } else if (action === "forward") {
                 forwardDialog.photoViewerSource = true
                 forwardDialog.messageId = message.id
@@ -3755,6 +4835,70 @@ ApplicationWindow {
             if (forwardDialog.photoViewerSource) forwardDialog.close()
             if (window.activeSection === "chats") window.focusComposer()
         }
+    }
+
+    DisappearingPage {
+        id: disappearingPage
+        objectName: "disappearingPage"
+        anchors.fill: parent
+        z: 51
+        // Settings' default timer, opened from here, goes over it.
+        visible: window.disappearingOpen && backend.loggedIn && window.activeSection === "chats"
+        people: String(backend.selectedChat.jid || "").endsWith("@g.us") ? window.groupMembersLine()
+            : qsTr("You") + ", " + window.friendlyTitle(backend.selectedChat.title, backend.selectedChat.jid)
+        current: Number(backend.selectedChat.disappearing_seconds || 0)
+        onBackRequested: window.disappearingOpen = false
+        onTimerChosen: seconds => backend.setChatDisappearing(String(backend.selectedChat.jid || ""), seconds)
+        onDefaultTimerRequested: {
+            window.showSection("profile")
+            settingsPane.openSection = "default_timer"
+            settingsPane.defaultTimerLeaves = true
+        }
+        Connections {
+            target: backend
+            // The page is the open chat's; another chat closes it.
+            function onSelectedChatChanged() {
+                if (window.disappearingOpen && !backend.selectedChat.jid)
+                    window.disappearingOpen = false
+            }
+        }
+    }
+
+    StarredPage {
+        id: starredPage
+        objectName: "starredPage"
+        anchors.fill: parent
+        z: 50
+        visible: window.starredOpen && backend.loggedIn
+        messages: backend.starredMessages
+        loading: backend.starredMessagesLoading
+        errorText: backend.starredMessagesError
+        chats: backend.chats
+        ownAvatar: String(backend.ownProfile.avatar_path || "")
+        onBackRequested: window.starredOpen = false
+        onRetryRequested: backend.loadStarredMessages(chatJid)
+        onUnstarAllRequested: unstarAllDialog.open()
+        chatActions: chatJid !== "" && chatJid === String(backend.selectedChat.jid || "")
+        onForwardRequested: pairs => {
+            forwardDialog.messagePairs = pairs
+            forwardDialog.open()
+        }
+        onDeleteRequested: items => window.requestDelete(items)
+        onPinRequested: item => window.requestPin(String(item.id), String(item.sender_jid || ""), String(item.body || ""))
+        onMessageActivated: item => window.afterKeyboard(() => {
+            window.starredOpen = false
+            window.infoDrawerOpen = false
+            window.starredReturnChat = String(item.chat_jid || "")
+            window.jumpToMessageInChat(item.chat_jid, item.chat_title || item.chat_jid, item.id)
+        })
+    }
+    WhatsAppDialog {
+        id: unstarAllDialog
+        objectName: "unstarAllDialog"
+        // WhatsApp's app asks in one line, with green Cancel and Unstar all.
+        title: qsTr("Unstar all messages?")
+        acceptText: qsTr("Unstar all")
+        onAccepted: backend.unstarLoadedStarred()
     }
 
     Loader {
@@ -3897,7 +5041,7 @@ ApplicationWindow {
         anchorItem: emojiButton
         allowMedia: true
         client: backend
-        replyTo: window.replyTargetId
+        replyTo: window.localReplyId
         touchFirst: window.touchFirst
         onEmojiChosen: emoji => window.insertComposerEmoji(emoji)
         onSettingsRequested: appSettings.open()
@@ -3932,7 +5076,7 @@ ApplicationWindow {
         id: documentFileDialog
         title: qsTr("Choose a document")
         nameFilters: [qsTr("All files (*)")]
-        onAccepted: window.sendAttachment(selectedFile, "", true)
+        onAccepted: { const picked = backend.pickedFile(String(selectedFile)); if (picked) window.sendAttachment(picked, "", true) }
     }
     FileDialog {
         id: photosVideosFileDialog
@@ -3941,7 +5085,7 @@ ApplicationWindow {
             qsTr("Photos and videos (*.jpg *.jpeg *.png *.gif *.webp *.bmp *.heic *.heif *.mp4 *.mov *.mkv *.webm *.avi *.3gp)"),
             qsTr("All files (*)")
         ]
-        onAccepted: window.sendAttachment(selectedFile)
+        onAccepted: { const picked = backend.pickedFile(String(selectedFile)); if (picked) window.attachPickedMedia(picked) }
     }
     FileDialog {
         id: audioFileDialog
@@ -3950,7 +5094,7 @@ ApplicationWindow {
             qsTr("Audio files (*.mp3 *.m4a *.ogg *.opus *.wav *.aac *.flac)"),
             qsTr("All files (*)")
         ]
-        onAccepted: window.sendAttachment(selectedFile)
+        onAccepted: { const picked = backend.pickedFile(String(selectedFile)); if (picked) window.sendAttachment(picked) }
     }
     function leaveSection() {
         const history = sectionHistory.slice()
@@ -3972,6 +5116,16 @@ ApplicationWindow {
             else Playback.stop()
             return true
         }
+        if (window.disappearingOpen && window.activeSection === "chats") {
+            window.disappearingOpen = false
+            return true
+        }
+        if (window.starredOpen) {
+            if (starredPage.selecting) starredPage.endSelection()
+            else if (starredPage.searchActive) starredPage.endSearch()
+            else window.starredOpen = false
+            return true
+        }
         if (window.activeSection === "profile") { settingsPane.goBack(); return true }
         if (window.activeSection === "media") {
             if (mediaLibraryPane.selectionActive) { mediaLibraryPane.endSelection(); return true }
@@ -3989,11 +5143,22 @@ ApplicationWindow {
                 else window.infoDrawerOpen = false
                 return true
             }
-            if (window.chatSearchOpen) { window.chatSearchOpen = false; return true }
+            if (window.chatSearchOpen) { window.closeConversationSearch(); return true }
             if (window.messageSelectionActive) { window.endMessageSelection(); return true }
-            if (window.narrowConversation) { backend.closeChat(); return true }
+            if (window.composerEditId !== "") { window.endComposerEdit(); return true }
+            if (window.narrowConversation) {
+                // A chat opened from the Starred page goes back to it. The page
+                // for every chat sits over the list; one chat's, over that chat.
+                const toStarred = window.starredReturnChat !== ""
+                    && window.starredReturnChat === String(backend.selectedChat.jid || "")
+                window.starredReturnChat = ""
+                if (!toStarred || starredPage.chatJid === "") backend.closeChat()
+                if (toStarred) window.starredOpen = true
+                return true
+            }
             if (window.chatSelectionActive) { window.endChatSelection(); return true }
             if (window.newChatOpen) { window.newChatOpen = false; return true }
+            if (window.phoneSearch) { window.leavePhoneSearch(); return true }
             if (window.searching || searchField.text !== "") { window.clearChatSearch(); return true }
             if (window.showArchived) { window.showArchived = false; return true }
         }
@@ -4190,6 +5355,13 @@ ApplicationWindow {
         onActivated: window.messageShortcut("reply")
     }
     Shortcut {
+        objectName: "replyPrivatelyShortcut"
+        sequence: "Ctrl+Alt+R"
+        autoRepeat: false
+        enabled: window.conversationShortcutReady
+        onActivated: window.messageShortcut("replyPrivately")
+    }
+    Shortcut {
         objectName: "forwardMessageShortcut"
         sequence: "Ctrl+Alt+D"
         autoRepeat: false
@@ -4202,6 +5374,23 @@ ApplicationWindow {
         autoRepeat: false
         enabled: window.conversationShortcutReady
         onActivated: window.messageShortcut("star")
+    }
+    // Web's keys for the speed of the voice message playing. They are
+    // characters too, so a text field keeps them.
+    readonly property bool typingInField: activeFocusItem instanceof TextEdit || activeFocusItem instanceof TextInput
+    Shortcut {
+        objectName: "voiceFasterShortcut"
+        sequences: [">", "Shift+>", "Shift+."]
+        enabled: Playback.active && !Playback.isVideo && !window.typingInField
+        onActivated: Playback.changeVoiceRate(1)
+        onActivatedAmbiguously: Playback.changeVoiceRate(1)
+    }
+    Shortcut {
+        objectName: "voiceSlowerShortcut"
+        sequences: ["<", "Shift+<", "Shift+,"]
+        enabled: Playback.active && !Playback.isVideo && !window.typingInField
+        onActivated: Playback.changeVoiceRate(-1)
+        onActivatedAmbiguously: Playback.changeVoiceRate(-1)
     }
     Shortcut {
         objectName: "editLastMessageShortcut"
@@ -4271,6 +5460,12 @@ ApplicationWindow {
     Shortcut {
         sequence: "Ctrl+Shift+F"
         onActivated: window.openConversationSearch()
+    }
+    // Web's key for a voice message.
+    Shortcut {
+        sequence: "Ctrl+Alt+Shift+R"
+        enabled: Boolean(backend.selectedChat.jid) && !window.voiceRecordingContext
+        onActivated: window.startVoiceRecording()
     }
     Shortcut {
         sequences: ["Ctrl+N", "Ctrl+Alt+N"]
@@ -4590,17 +5785,20 @@ ApplicationWindow {
             qsTr("Photos and videos (*.jpg *.jpeg *.png *.webp *.mp4 *.mov *.mkv *.webm)"),
             qsTr("All files (*)")
         ]
-        onAccepted: backend.postMediaStatus(selectedFile, "")
+        onAccepted: { const picked = backend.pickedFile(String(selectedFile)); if (picked) backend.postMediaStatus(picked, "") }
     }
 
     WhatsAppDialog {
         id: shortcutsDialog
         objectName: "keyboardShortcutsDialog"
         title: qsTr("Keyboard shortcuts")
+        // As on Web: a large regular title and one green OK.
+        titlePixelSize: 22
+        titleWeight: Font.Normal
         preferredWidth: 880
         preferredHeight: 600
-        showAccept: false
-        cancelText: qsTr("Close")
+        showCancel: false
+        acceptText: qsTr("OK")
         ScrollView {
             objectName: "shortcutHelpScroll"
             Layout.fillWidth: true
@@ -4636,9 +5834,12 @@ ApplicationWindow {
                         { keys: "Alt+I", label: qsTr("Open chat info") },
                         { keys: "Alt+A", label: qsTr("Attachments") },
                         { keys: "Alt+R", label: qsTr("Reply to focused or hovered message") },
+                        { keys: "Ctrl+Alt+R", label: qsTr("Reply privately to focused or hovered group message") },
                         { keys: "Ctrl+Alt+D", label: qsTr("Forward focused or hovered message") },
                         { keys: "Alt+8", label: qsTr("Star / unstar focused or hovered message") },
                         { keys: "Ctrl+Up", label: qsTr("Edit last message (empty composer)") },
+                        { keys: "Ctrl+Alt+Shift+R", label: qsTr("Start a voice message") },
+                        { keys: "Shift+. / Shift+,", label: qsTr("Faster / slower voice message playing") },
                         { keys: "Esc", label: qsTr("Back one level (Chats is the starting page)") },
                         { keys: settingsPane.enterIsSend ? "Enter / Ctrl+Enter" : "Ctrl+Enter", label: qsTr("Send the message") },
                         { keys: settingsPane.enterIsSend ? "Shift+Enter" : "Enter", label: qsTr("New line in the message") },
@@ -4656,17 +5857,33 @@ ApplicationWindow {
                             font.pixelSize: 14
                             wrapMode: Text.Wrap
                         }
-                        Rectangle {
-                            Layout.preferredWidth: shortcutKeys.implicitWidth + 16
-                            Layout.preferredHeight: 24
-                            radius: 6
-                            color: Theme.surfaceMuted
-                            Label {
-                                id: shortcutKeys
-                                anchors.centerIn: parent
-                                text: modelData.keys
-                                color: Theme.textMuted
-                                font.pixelSize: 12
+                        // Each key its own keycap, as on Web; " / " between
+                        // two combinations stays a word.
+                        Row {
+                            objectName: "shortcutKeys"
+                            spacing: 4
+                            Repeater {
+                                // " / " between combinations; a bare "/" is a key.
+                                model: String(modelData.keys).split(" / ").reduce((parts, combination, at) =>
+                                    parts.concat(at > 0 ? [" / "] : [], combination.split("+")), [])
+                                delegate: Rectangle {
+                                    required property string modelData
+                                    readonly property bool separator: modelData === " / "
+                                    objectName: separator ? "shortcutSeparator" : "shortcutKeycap"
+                                    width: separator ? keyLabel.implicitWidth : Math.max(24, keyLabel.implicitWidth + 12)
+                                    height: 24
+                                    radius: 4
+                                    color: separator ? "transparent" : Theme.surfaceMuted
+                                    border.width: separator ? 0 : 1
+                                    border.color: Theme.border
+                                    Label {
+                                        id: keyLabel
+                                        anchors.centerIn: parent
+                                        text: parent.modelData
+                                        color: Theme.textMuted
+                                        font.pixelSize: 12
+                                    }
+                                }
                             }
                         }
                     }
@@ -4976,63 +6193,139 @@ ApplicationWindow {
             onAccepted: if (newListDialog.acceptEnabled) newListDialog.accept()
         }
     }
+    // Muting asks for how long, as WhatsApp's apps do; unmuting is one tap.
+    function requestChatMute(muted) {
+        if (!backend.selectedChat.jid)
+            return
+        if (muted)
+            muteDialog.open()
+        else
+            backend.setChatMuted(backend.selectedChat.jid, false)
+    }
+    WhatsAppDialog {
+        id: muteDialog
+        // Chats picked in the list name themselves; otherwise it is the open chat.
+        property var bulkJids: []
+        chatScoped: bulkJids.length === 0
+        objectName: "muteNotificationsDialog"
+        title: qsTr("Mute message notifications")
+        subtitle: qsTr("Other members will not see that you muted this chat. You will still be notified if you are mentioned.")
+        acceptText: qsTr("OK")
+        onOpened: muteEightHours.checked = true
+        onClosed: bulkJids = []
+        // Zero is "Always" to the daemon.
+        onAccepted: {
+            const seconds = muteEightHours.checked ? 8 * 60 * 60 : muteWeek.checked ? 7 * 24 * 60 * 60 : 0
+            const targets = bulkJids.length > 0 ? bulkJids : [confirmationChat]
+            for (let i = 0; i < targets.length; ++i)
+                backend.setChatMuted(targets[i], true, seconds)
+            if (bulkJids.length > 0)
+                window.endChatSelection()
+        }
+        ColumnLayout {
+            Layout.fillWidth: true
+            spacing: 8
+            ButtonGroup { id: muteGroup }
+            DialogRadioButton {
+                id: muteEightHours
+                objectName: "muteEightHours"
+                Layout.fillWidth: true
+                checked: true
+                text: qsTr("8 hours")
+                ButtonGroup.group: muteGroup
+            }
+            DialogRadioButton {
+                id: muteWeek
+                objectName: "muteWeek"
+                Layout.fillWidth: true
+                text: qsTr("1 week")
+                ButtonGroup.group: muteGroup
+            }
+            DialogRadioButton {
+                id: muteAlways
+                objectName: "muteAlways"
+                Layout.fillWidth: true
+                text: qsTr("Always")
+                ButtonGroup.group: muteGroup
+            }
+        }
+    }
+    WhatsAppDialog {
+        id: clearPickedChatDialog
+        objectName: "clearPickedChatDialog"
+        title: qsTr("Clear this chat?")
+        subtitle: qsTr("The messages are removed from %1 and from your other devices. The chat itself stays in the list.").arg(Theme.thisDevice)
+        acceptText: qsTr("Clear chat")
+        destructive: true
+        onAccepted: {
+            if (window.selectedChatJids.length === 1)
+                backend.clearChat(window.selectedChatJids[0])
+            window.endChatSelection()
+        }
+    }
+    WhatsAppDialog {
+        id: deleteChatsDialog
+        objectName: "deleteChatsDialog"
+        readonly property int count: window.selectedChatJids.length
+        title: count === 1 ? qsTr("Delete this chat?") : qsTr("Delete %1 chats?").arg(count)
+        subtitle: qsTr("The conversation is removed from %1 and from your other devices. This cannot be undone.").arg(Theme.thisDevice)
+        acceptText: qsTr("Delete")
+        destructive: true
+        onAccepted: {
+            const chosen = window.selectedChatJids
+            for (let i = 0; i < chosen.length; ++i)
+                backend.deleteChat(chosen[i])
+            window.endChatSelection()
+        }
+    }
     WhatsAppDialog {
         id: disappearingDialog
         chatScoped: true
         objectName: "disappearingMessagesDialog"
         title: qsTr("Disappearing messages")
-        subtitle: qsTr("New messages in this chat disappear after the chosen time. Messages already sent are not affected.")
-        acceptText: qsTr("Save")
-        // Whatever WhatsApp currently keeps for the chat is what the dialog
-        // opens on, so saving without touching anything changes nothing.
+        subtitle: qsTr("New messages in this chat disappear after the chosen time. Messages already sent are not affected, and WhatsAppGo still keeps its copies on %1.").arg(Theme.thisDevice)
+        // As in WhatsApp's app and on the Web, a tap on a timer applies it:
+        // there is no Save.
+        showAccept: false
+        cancelText: qsTr("Close")
+        readonly property int current: Number(backend.selectedChat.disappearing_seconds || 0)
+        // The chat's timer is marked on each opening; a timer the app does
+        // not offer shows as Off.
         onOpened: {
-            const current = Number(backend.selectedChat.disappearing_seconds || 0)
-            disappearingOff.checked = current === 0
-            disappearingDay.checked = current === 86400
-            disappearingWeek.checked = current === 604800
-            disappearingQuarter.checked = current === 7776000
-            if (!disappearingOff.checked && !disappearingDay.checked
-                    && !disappearingWeek.checked && !disappearingQuarter.checked)
-                disappearingOff.checked = true
+            const offered = [86400, 604800, 7776000].indexOf(current) >= 0
+            for (let i = 0; i < disappearingOptions.count; ++i) {
+                const option = disappearingOptions.itemAt(i)
+                option.checked = offered ? option.modelData.seconds === current : option.modelData.seconds === 0
+            }
         }
-        onAccepted: {
-            let seconds = 0
-            if (disappearingDay.checked)
-                seconds = 86400
-            else if (disappearingWeek.checked)
-                seconds = 604800
-            else if (disappearingQuarter.checked)
-                seconds = 7776000
-            backend.setChatDisappearing(backend.selectedChat.jid, seconds)
+        function choose(seconds) {
+            if (!visible || !confirmationMatches)
+                return
+            if (seconds !== current)
+                backend.setChatDisappearing(confirmationChat, seconds)
+            close()
         }
         ColumnLayout {
             Layout.fillWidth: true
             spacing: 8
             ButtonGroup { id: disappearingGroup }
-            DialogRadioButton {
-                id: disappearingQuarter
-                Layout.fillWidth: true
-                text: qsTr("90 days")
-                ButtonGroup.group: disappearingGroup
-            }
-            DialogRadioButton {
-                id: disappearingWeek
-                Layout.fillWidth: true
-                text: qsTr("7 days")
-                ButtonGroup.group: disappearingGroup
-            }
-            DialogRadioButton {
-                id: disappearingDay
-                Layout.fillWidth: true
-                text: qsTr("24 hours")
-                ButtonGroup.group: disappearingGroup
-            }
-            DialogRadioButton {
-                id: disappearingOff
-                Layout.fillWidth: true
-                checked: true
-                text: qsTr("Off")
-                ButtonGroup.group: disappearingGroup
+            Repeater {
+                id: disappearingOptions
+                // The app's order: shortest first, Off last.
+                model: [
+                    { seconds: 86400, label: qsTr("24 hours") },
+                    { seconds: 604800, label: qsTr("7 days") },
+                    { seconds: 7776000, label: qsTr("90 days") },
+                    { seconds: 0, label: qsTr("Off") }
+                ]
+                DialogRadioButton {
+                    required property var modelData
+                    objectName: "disappearingOption_" + modelData.seconds
+                    Layout.fillWidth: true
+                    text: modelData.label
+                    ButtonGroup.group: disappearingGroup
+                    onClicked: disappearingDialog.choose(modelData.seconds)
+                }
             }
         }
     }
@@ -5068,7 +6361,8 @@ ApplicationWindow {
     }
     WhatsAppDialog {
         id: forwardDialog
-        chatScoped: true
+        // Pairs name their own chat, so they need no open chat behind them.
+        chatScoped: messagePairs.length === 0
         objectName: "forwardMessageDialog"
         acceptName: "forwardSendAction"
         property string messageId: ""
@@ -5165,6 +6459,15 @@ ApplicationWindow {
             }
         }
     }
+    SenderSheet {
+        id: senderSheet
+        onMessageRequested: (jid, name) => backend.openChat(jid, name)
+        onInfoRequested: (jid, name) => {
+            backend.openChat(jid, name)
+            Qt.callLater(window.openContactInfo)
+        }
+        onSaveRequested: (phone, name) => backend.saveContact(phone, name)
+    }
     WhatsAppDialog {
         id: editDialog
         chatScoped: true
@@ -5187,6 +6490,8 @@ ApplicationWindow {
             ownerProfile = backend.profile
             ownerChat = String(backend.selectedChat.jid || "")
             editField.forceActiveFocus()
+            // Typing goes after the words, not before them.
+            editField.cursorPosition = editField.length
         }
         onAccepted: {
             if (settingsPane.replaceEmoticons) editedText.convertEmoticons(true)
@@ -5253,16 +6558,74 @@ ApplicationWindow {
             }
         }
     }
+    // WhatsApp's "Delete message?": its choices stacked at the right, "for
+    // everyone" only when every message is one's own and still there.
+    component DeleteChoice: AbstractButton {
+        id: choice
+        Layout.alignment: Qt.AlignRight
+        implicitWidth: choiceLabel.implicitWidth + 36
+        // A phone's are plain green words, as in WhatsApp's app.
+        implicitHeight: window.touchFirst ? 48 : 38
+        Accessible.name: text
+        background: Rectangle {
+            radius: 19
+            color: choice.hovered || choice.visualFocus ? Theme.hoverRow : "transparent"
+            border.width: window.touchFirst ? 0 : 1
+            border.color: Theme.border
+        }
+        contentItem: Label {
+            id: choiceLabel
+            text: choice.text
+            color: Theme.primary
+            font.pixelSize: window.touchFirst ? 16 : 14
+            font.weight: Font.Medium
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+        }
+    }
     WhatsAppDialog {
         id: deleteDialog
         chatScoped: true
         objectName: "deleteMessageDialog"
-        property string messageId: ""
-        property string senderJid: ""
-        title: qsTr("Delete this message for everyone?")
-        acceptText: qsTr("Delete")
-        destructive: true
-        onAccepted: backend.deleteMessage(messageId, senderJid)
+        // Each is { id, sender_jid, from_me, revoked, fresh }, from the menu or the selection.
+        property var messages: []
+        readonly property bool everyoneAllowed: messages.length > 0 && messages.every(m => m.from_me && !m.revoked && m.fresh)
+        title: messages.length > 1 ? qsTr("Delete %1 messages?").arg(messages.length) : qsTr("Delete message?")
+        showAccept: false
+        showCancel: false
+        function deleteAll(forEveryone) {
+            if (!visible || !confirmationMatches || (forEveryone && !everyoneAllowed))
+                return
+            const chosen = messages
+            close()
+            chosen.forEach(m => forEveryone ? backend.deleteMessage(m.id, m.sender_jid) : backend.deleteMessageForMe(m.id))
+        }
+        ColumnLayout {
+            Layout.fillWidth: true
+            // A layout of buttons that do not stretch is no wider than they
+            // are, and the dialog's body with it; then "right" is the body's
+            // right, not the dialog's.
+            Layout.maximumWidth: Number.POSITIVE_INFINITY
+            Layout.alignment: Qt.AlignRight
+            Layout.bottomMargin: 20
+            spacing: 8
+            DeleteChoice {
+                objectName: "deleteForEveryoneButton"
+                visible: deleteDialog.everyoneAllowed
+                text: qsTr("Delete for everyone")
+                onClicked: deleteDialog.deleteAll(true)
+            }
+            DeleteChoice {
+                objectName: "deleteForMeButton"
+                text: qsTr("Delete for me")
+                onClicked: deleteDialog.deleteAll(false)
+            }
+            DeleteChoice {
+                objectName: "deleteCancelButton"
+                text: qsTr("Cancel")
+                onClicked: deleteDialog.reject()
+            }
+        }
     }
 
     // Dropping a file onto the conversation attaches it, as WhatsApp Web does.

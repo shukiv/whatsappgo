@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/shukiv/whatsappgo/internal/gateway"
 	"github.com/shukiv/whatsappgo/internal/model"
@@ -29,18 +30,26 @@ func (c *Client) readGroup(ctx context.Context, value string) (*types.GroupInfo,
 	if info == nil {
 		return nil, errors.New("WhatsApp returned no group information")
 	}
+	// The server's own word on the group's timer, taken whatever is kept.
+	seconds := int64(0)
+	if info.IsEphemeral {
+		seconds = int64(info.DisappearingTimer)
+	}
+	c.adoptTimer(ctx, jid, seconds, 0, time.Time{})
 	return info, nil
 }
 
 func (c *Client) describeGroupMember(ctx context.Context, p types.GroupParticipant) model.GroupMember {
 	m := model.GroupMember{JID: p.JID.ToNonAD().String(), Name: p.DisplayName, IsAdmin: p.IsAdmin || p.IsSuperAdmin, IsOwner: p.IsSuperAdmin, Aliases: []string{}}
 	seen := map[string]bool{}
+	var addresses []types.JID
 	for _, jid := range []types.JID{p.JID, p.PhoneNumber, p.LID} {
 		jid = jid.ToNonAD()
 		if jid.IsEmpty() || seen[jid.String()] {
 			continue
 		}
 		seen[jid.String()] = true
+		addresses = append(addresses, jid)
 		m.Aliases = append(m.Aliases, jid.String())
 		if jid.Server == types.DefaultUserServer {
 			m.Phone = jid.User
@@ -62,8 +71,10 @@ func (c *Client) describeGroupMember(ctx context.Context, p types.GroupParticipa
 			}
 		}
 	}
+	m.ContactName, m.ContactFirstName, m.PushName = c.memberNames(ctx, addresses)
 	if m.Name == "" && m.Phone != "" {
-		m.Name = "+" + m.Phone
+		// Written as WhatsApp writes a number, as the rest of the app does.
+		m.Name = firstNonEmpty(displayPhone(m.Phone), "+"+m.Phone)
 	}
 	// An LID is not a phone number. Do not mislabel its opaque digits as one.
 	if m.Name == "" {

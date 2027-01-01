@@ -10,6 +10,8 @@ ScrollBar {
     padding: 1
     implicitWidth: 6
     implicitHeight: 6
+    // A phone shows the bar only while the view moves, as Android does.
+    property bool hideAtRest: false
 
     // Flickable lays out attached bars automatically, but ScrollView's style
     // supplies that geometry. Replacing its bar also replaces those bindings.
@@ -48,7 +50,7 @@ ScrollBar {
         implicitHeight: 36
         radius: width / 2
         color: control.hovered || control.pressed ? Theme.scrollbarHandleHover : Theme.scrollbarHandle
-        opacity: control.active || control.hovered || control.pressed ? 0.9 : 0.55
+        opacity: control.active || control.hovered || control.pressed ? 0.9 : control.hideAtRest ? 0 : 0.55
 
         Behavior on color { ColorAnimation { duration: 100 } }
         Behavior on opacity { NumberAnimation { duration: 100 } }

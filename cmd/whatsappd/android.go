@@ -18,6 +18,9 @@ static void whatsappgo_logcat(const char *line) {
 	__android_log_write(ANDROID_LOG_INFO, "whatsappd", line);
 }
 
+static void whatsappgo_log_entered(void) {
+	__android_log_write(ANDROID_LOG_INFO, "whatsappd", "start requested");
+}
 static int whatsappgo_property_on(const char *name) {
 	char value[PROP_VALUE_MAX] = {0};
 	return __system_property_get(name, value) > 0 && value[0] == '1';
@@ -34,9 +37,10 @@ static int whatsappgo_notify_test_wanted(void) {
 }
 
 // The app's function that posts an Android notification. Go cannot call a C
-// function pointer itself, so these hold it and call it.
-typedef void (*whatsappgo_notify_fn)(const char *chat, const char *title, const char *body,
-                                     const char *icon, int silent);
+// function pointer itself, so these hold it and call it. The notification
+// crosses as one JSON object: the function is a bare pointer, and a list of
+// arguments that changed on one side only would compile and then fail.
+typedef void (*whatsappgo_notify_fn)(const char *notification);
 static whatsappgo_notify_fn whatsappgo_notify_handler;
 
 static void whatsappgo_set_notify_handler(void *handler) {
@@ -47,17 +51,18 @@ static int whatsappgo_has_notify_handler(void) {
 	return __atomic_load_n(&whatsappgo_notify_handler, __ATOMIC_ACQUIRE) != NULL;
 }
 
-static int whatsappgo_notify(const char *chat, const char *title, const char *body, const char *icon, int silent) {
+static int whatsappgo_notify(const char *notification) {
 	whatsappgo_notify_fn handler = __atomic_load_n(&whatsappgo_notify_handler, __ATOMIC_ACQUIRE);
 	if (handler == NULL)
 		return 0;
-	handler(chat, title, body, icon, silent);
+	handler(notification);
 	return 1;
 }
 */
 import "C"
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"io"
@@ -91,26 +96,26 @@ func init() {
 // registers the function that does it before it starts a daemon. Android has
 // no notification service a process can reach without Java, and the window
 // cannot present them: its event loop stops while it is in the background,
-// which is when they matter.
-type androidNotifier struct{}
+// which is when they matter. socket is the daemon's own, so that what is done
+// from a notification reaches the account it came from.
+type androidNotifier struct{ socket string }
+
+// forSocket is the notifier of the daemon listening on socket.
+func (n androidNotifier) forSocket(socket string) notify.Notifier {
+	n.socket = socket
+	return n
+}
 
 var errNoNotificationHandler = errors.New("the app registered no notification handler")
 
-func (androidNotifier) Notify(_ context.Context, message notify.Message) error {
-	texts := make([]*C.char, 0, 4)
-	for _, text := range []string{message.ChatJID, message.Title, message.Body, message.IconPath} {
-		texts = append(texts, C.CString(text))
+func (n androidNotifier) Notify(_ context.Context, message notify.Message) error {
+	payload, err := androidPayload(message, n.socket)
+	if err != nil {
+		return err
 	}
-	defer func() {
-		for _, text := range texts {
-			C.free(unsafe.Pointer(text))
-		}
-	}()
-	silent := C.int(0)
-	if message.Silent {
-		silent = 1
-	}
-	if C.whatsappgo_notify(texts[0], texts[1], texts[2], texts[3], silent) == 0 {
+	text := C.CString(string(payload))
+	defer C.free(unsafe.Pointer(text))
+	if C.whatsappgo_notify(text) == 0 {
 		return errNoNotificationHandler
 	}
 	return nil
@@ -134,7 +139,7 @@ func notificationSelfTest() {
 		if C.whatsappgo_notify_test_wanted() == 0 {
 			continue
 		}
-		message := notify.Message{ChatJID: notificationTestChat, Title: "WhatsAppGo", Body: "Notification test"}
+		message := notify.Message{ChatJID: notificationTestChat, Title: "WhatsAppGo", Body: "Notification test", Text: "Notification test"}
 		if err := (androidNotifier{}).Notify(context.Background(), message); err != nil {
 			log.Printf("the test notification was not posted: %v", err)
 		} else {
@@ -145,8 +150,8 @@ func notificationSelfTest() {
 }
 
 // WhatsAppGoSetNotificationHandler registers the app's function that posts a
-// notification: void (const char *chat, const char *title, const char *body,
-// const char *icon, int silent). It is called on one of the daemon's threads.
+// notification: void (const char *notification), a JSON object (see
+// androidPayload). It is called on one of the daemon's threads.
 //
 //export WhatsAppGoSetNotificationHandler
 func WhatsAppGoSetNotificationHandler(handler unsafe.Pointer) {
@@ -164,6 +169,8 @@ var (
 	logOnce   sync.Once
 )
 
+var enteredOnce sync.Once
+
 // WhatsAppGoStartDaemon starts the daemon for profile unless it already runs.
 // The directories are the app's own: Go in a library does not see the
 // environment the app sets, so the window passes them here, and the daemon
@@ -172,6 +179,9 @@ var (
 //
 //export WhatsAppGoStartDaemon
 func WhatsAppGoStartDaemon(profile, dataHome, cacheHome, runtimeDir *C.char) C.int {
+	// Reached only once Go's runtime is up: the smoke test's checkpoint, the
+	// first time only, as the window calls this on every failed dial.
+	enteredOnce.Do(func() { C.whatsappgo_log_entered() })
 	name := C.GoString(profile)
 	dirs := [][2]string{
 		{"XDG_DATA_HOME", C.GoString(dataHome)},
@@ -193,6 +203,21 @@ func WhatsAppGoStartDaemon(profile, dataHome, cacheHome, runtimeDir *C.char) C.i
 	logOnce.Do(func() {
 		if C.whatsappgo_logs_wanted() != 0 {
 			log.SetOutput(logcat{})
+			// The WhatsApp library writes to stdout, which Android drops. At
+			// INFO it says what it receives, history and app state included,
+			// without the messages' contents.
+			if reader, writer, err := os.Pipe(); err == nil {
+				os.Stdout = writer
+				go func() {
+					lines := bufio.NewScanner(reader)
+					for lines.Scan() {
+						_, _ = logcat{}.Write(lines.Bytes())
+					}
+				}()
+				if os.Getenv("WHATSAPPGO_LOG_LEVEL") == "" {
+					os.Setenv("WHATSAPPGO_LOG_LEVEL", "INFO")
+				}
+			}
 			go notificationSelfTest()
 		} else {
 			log.SetOutput(io.Discard)

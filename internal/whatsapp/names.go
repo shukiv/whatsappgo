@@ -42,6 +42,101 @@ func (c *Client) NameUnsavedChats(ctx context.Context, chats []model.Chat) {
 	}
 }
 
+// NameGroupSenders fills in SenderContact, or SenderPhone for someone this
+// phone has not saved, and SenderAvatarPath when their picture is here, on
+// group messages from other people. The writer of a quoted message is named
+// the same way.
+func (c *Client) NameGroupSenders(ctx context.Context, messages []model.Message) {
+	if c.store == nil {
+		return
+	}
+	known := make(map[string]senderLabel)
+	for i := range messages {
+		m := &messages[i]
+		if !strings.HasSuffix(m.ChatJID, "@"+types.GroupServer) {
+			continue
+		}
+		label := func(sender string) senderLabel {
+			found, ok := known[sender]
+			if !ok {
+				found = c.groupSenderLabel(ctx, sender)
+				known[sender] = found
+			}
+			return found
+		}
+		if !m.FromMe && m.SenderJID != "" {
+			found := label(m.SenderJID)
+			m.SenderContact, m.SenderPhone, m.SenderAvatarPath = found.contact, found.phone, found.avatar
+		}
+		if m.ReplyTo != "" && !m.ReplyFromMe && m.ReplySenderJID != "" {
+			found := label(m.ReplySenderJID)
+			m.ReplySenderContact, m.ReplySenderPhone = found.contact, found.phone
+		}
+	}
+}
+
+type senderLabel struct{ contact, phone, avatar string }
+
+func (c *Client) groupSenderLabel(ctx context.Context, sender string) (result senderLabel) {
+	jid, err := types.ParseJID(sender)
+	if err != nil || (jid.Server != types.DefaultUserServer && jid.Server != types.HiddenUserServer) {
+		return result
+	}
+	jid = jid.ToNonAD()
+	phone := c.store.ChatPhone(ctx, jid.String())
+	if phone == "" && jid.Server == types.HiddenUserServer {
+		phone = c.mappedIdentity(ctx, jid).User
+	}
+	// Their picture is their own chat's, filed under either address.
+	addresses := []string{jid.String()}
+	if phone != "" && jid.Server == types.HiddenUserServer {
+		addresses = append(addresses, types.NewJID(phone, types.DefaultUserServer).String())
+	}
+	for _, address := range addresses {
+		if chat, err := c.store.GetChat(ctx, address); err == nil && chat.AvatarPath != "" {
+			result.avatar = chat.AvatarPath
+			break
+		}
+	}
+	// As for a direct chat, the saved name may sit on either address.
+	contacts := []types.ContactInfo{c.contactInfo(ctx, jid)}
+	if phone != "" && jid.Server == types.HiddenUserServer {
+		contacts = append(contacts, c.contactInfo(ctx, types.NewJID(phone, types.DefaultUserServer)))
+	}
+	// A business names itself, so its name does not count as saved: it still
+	// reads as someone the phone does not know, with its number.
+	for _, info := range contacts {
+		if name := strings.TrimSpace(firstNonEmpty(info.FullName, info.FirstName)); name != "" {
+			result.contact = name
+			return result
+		}
+	}
+	result.phone = displayPhone(phone)
+	return result
+}
+
+// memberNames is how WhatsApp names someone in a group's list: the name
+// this phone saved them under, with its first name, else the name they gave
+// themselves. Either may sit on any of their addresses. A business's own
+// name is not a saved one.
+func (c *Client) memberNames(ctx context.Context, addresses []types.JID) (contact, first, push string) {
+	for _, jid := range addresses {
+		info := c.contactInfo(ctx, jid)
+		if contact == "" {
+			if name := strings.TrimSpace(firstNonEmpty(info.FullName, info.FirstName)); name != "" {
+				contact = name
+				if first = strings.TrimSpace(info.FirstName); first == "" {
+					first = strings.Fields(name)[0]
+				}
+			}
+		}
+		if push == "" {
+			push = strings.TrimSpace(info.PushName)
+		}
+	}
+	return contact, first, push
+}
+
 // contactInfo is the address book's entry for jid, or nothing.
 func (c *Client) contactInfo(ctx context.Context, jid types.JID) types.ContactInfo {
 	if c.lookupContact != nil {

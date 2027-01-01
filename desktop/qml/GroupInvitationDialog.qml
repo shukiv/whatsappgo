@@ -23,7 +23,7 @@ WhatsAppDialog {
     DialogTextField { id: link; objectName: "joinGroupLinkField"; Layout.fillWidth: true; placeholderText: "https://chat.whatsapp.com/…"; enabled: !read.busy && !root.submitted; onTextEdited: read.reset() }
     GroupInfoRow { objectName: "groupInvitationPreview"; Layout.fillWidth: true; text: read.busy ? qsTr("Loading…") : qsTr("Preview group"); enabled: link.text.trim()!=="" && !read.busy && !root.submitted; onClicked: read.run("group.invite_preview",{link:link.text}) }
     Label { Layout.fillWidth: true; text: read.result.name || ""; textFormat: Text.PlainText; color: Theme.text; font.bold: true; wrapMode: Text.Wrap }
-    Label { Layout.fillWidth: true; visible: Boolean(read.result.jid); text: qsTr("%1 participants").arg(read.result.participant_count || 0); color: Theme.textMuted }
+    Label { Layout.fillWidth: true; visible: Boolean(read.result.jid); text: (read.result.participant_count === 1 ? qsTr("1 participant") : qsTr("%1 participants").arg(read.result.participant_count || 0)); color: Theme.textMuted }
     Label { Layout.fillWidth: true; text: read.result.description || ""; textFormat: Text.PlainText; color: Theme.text; wrapMode: Text.Wrap; maximumLineCount: 6; elide: Text.ElideRight }
     Label { Layout.fillWidth: true; text: read.error || write.error; visible: text!==""; textFormat: Text.PlainText; color: Theme.danger; wrapMode: Text.Wrap }
     Label { Layout.fillWidth: true; visible: root.submitted; text: !write.busy && !write.error ? qsTr("Request submitted. Membership is not yet confirmed; check for admin approval in WhatsApp.") : qsTr("Closing does not cancel this request. If confirmation fails, check WhatsApp before trying again."); color: Theme.textMuted; wrapMode: Text.Wrap }

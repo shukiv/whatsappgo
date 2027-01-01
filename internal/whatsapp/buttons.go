@@ -105,6 +105,7 @@ func (c *Client) SendButtonPrompt(ctx context.Context, req gateway.ButtonPromptR
 	if err != nil {
 		return model.Message{}, err
 	}
+	c.stampExpiration(ctx, chat, payload)
 	resp, err := c.wa.SendMessage(ctx, chat, payload, whatsmeow.SendRequestExtra{AdditionalNodes: &nodes})
 	if err != nil {
 		return model.Message{}, err
@@ -255,6 +256,7 @@ func (c *Client) SendListPrompt(ctx context.Context, req gateway.ListPromptReque
 	if err != nil {
 		return model.Message{}, err
 	}
+	c.stampExpiration(ctx, chat, payload)
 	resp, err := c.wa.SendMessage(ctx, chat, payload, whatsmeow.SendRequestExtra{AdditionalNodes: &nodes})
 	if err != nil {
 		return model.Message{}, err

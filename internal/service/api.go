@@ -149,6 +149,7 @@ var apiMethods = []MethodDescription{
 	method("message.forward", "Forward a message into another conversation", true, map[string]any{"chat_jid": "123@lid", "message_id": "MESSAGE_ID", "to_chat_jid": "456@lid"}),
 	method("message.edit", "Edit a sent text message", true, map[string]any{"chat_jid": "123@lid", "message_id": "MESSAGE_ID", "text": "Corrected"}),
 	method("message.delete", "Delete a message for everyone", true, map[string]any{"chat_jid": "123@lid", "message_id": "MESSAGE_ID", "sender_jid": ""}),
+	method("message.delete_for_me", "Delete a message for this account only, on every linked device; the others in the chat keep it", true, map[string]any{"chat_jid": "123@lid", "message_id": "MESSAGE_ID"}),
 	method("contact.resolve", "Resolve a phone number to a WhatsApp chat", true, map[string]any{"phone": "15551234567"}),
 	method("contact.save", "Resolve a phone number and save a local WhatsAppGo label", true, map[string]any{"phone": "15551234567", "name": "Alice"}),
 }
