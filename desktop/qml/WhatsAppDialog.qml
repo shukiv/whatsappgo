@@ -18,6 +18,7 @@ Popup {
     // WhatsApp Web's larger dialogs have a larger, regular-weight title.
     property int titlePixelSize: 17
     property int titleWeight: Font.Medium
+    property color cancelColour: textButtons ? Theme.primary : Theme.text
     property bool acceptEnabled: true
     property bool closeOnAccept: true
     // Opt-in ownership for operations whose target is the selected chat.
@@ -169,7 +170,7 @@ Popup {
                 contentItem: Label {
                     id: cancelLabel
                     text: root.cancelText
-                    color: root.textButtons ? Theme.primary : Theme.text
+                    color: root.cancelColour
                     font.pixelSize: 14
                     font.weight: Font.Medium
                     horizontalAlignment: Text.AlignHCenter

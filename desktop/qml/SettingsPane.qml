@@ -57,8 +57,9 @@ ColumnLayout {
     signal logoutRequested()
     signal saveAccountFileRequested()
     signal shortcutsRequested()
-    readonly property var themeModes: ["system", "light", "dark"]
-    readonly property var themeLabels: [qsTr("System default"), qsTr("Light"), qsTr("Dark")]
+    // In Web's order.
+    readonly property var themeModes: ["light", "dark", "system"]
+    readonly property var themeLabels: [qsTr("Light"), qsTr("Dark"), qsTr("System default")]
     signal bugReportRequested()
     signal appSettingsRequested()
     signal addAccountRequested()
@@ -917,6 +918,8 @@ ColumnLayout {
                     id: themeDialog
                     objectName: "themeDialog"
                     title: qsTr("Theme")
+                    titleWeight: Font.Normal
+                    cancelColour: Theme.primary
                     property string pending: Theme.preferredMode
                     onAboutToShow: pending = Theme.preferredMode
                     onAccepted: Theme.preferredMode = pending

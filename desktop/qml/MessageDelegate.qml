@@ -704,7 +704,14 @@ Item {
     readonly property real unreadSeparatorHeight: unreadCount > 0 ? 52 : 0
     // WhatsApp's app keeps one writer's run about 3 apart and leaves about 12
     // before the next writer's run.
-    readonly property real runGap: touchFirst && !continuesRun ? 9 : 0
+    // On the desktop, Web's 12 px under a timer notice: the notice keeps 4,
+    // the list's spacing is 1.
+    readonly property real runGap: touchFirst && !continuesRun ? 9
+        : !touchFirst && !noticeRow && Boolean(modelData.follows_notice) ? 7 : 0
+    // Room above and below a timer notice's chip: Web's 12 px between items
+    // and 20 above the composer on the desktop, the app's on a phone.
+    readonly property real noticeAbove: touchFirst ? 6 : 7
+    readonly property real noticeBelow: touchFirst ? 6 : 4
     // WhatsApp's app, in a group: the writer's picture beside the first
     // bubble of their run, and each of their bubbles moved in after it.
     readonly property bool senderPictureShown: touchFirst && !modelData.from_me && !noticeRow
@@ -718,7 +725,7 @@ Item {
 
     width: ListView.view ? ListView.view.width : 640
     implicitHeight: root.daySeparatorHeight + root.unreadSeparatorHeight
-        + (timerNotice ? timerNoticeChip.height + 12
+        + (timerNotice ? timerNoticeChip.height + noticeAbove + noticeBelow
            : root.runGap + bubble.implicitHeight + (reactionsFlow.visible ? 24 : touchFirst ? 2 : 4))
 
     Rectangle {
@@ -806,7 +813,7 @@ Item {
         width: Math.min(root.width - 78, 480, timerNoticeText.implicitWidth + 24)
         height: visible ? timerNoticeText.height + 12 : 0
         x: Math.round((root.width - width) / 2)
-        y: root.daySeparatorHeight + root.unreadSeparatorHeight + 6
+        y: root.daySeparatorHeight + root.unreadSeparatorHeight + root.noticeAbove
         radius: 8
         color: Theme.daySeparator
         // Where the centred first line starts, for the clock in front of it.

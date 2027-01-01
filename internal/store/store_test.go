@@ -1284,6 +1284,44 @@ func TestDeletedMessagePreviewReadsAsInTheConversation(t *testing.T) {
 	}
 }
 
+// A timer notice as the newest item reads in the chat list as it does when
+// it arrives, not as "Message".
+func TestTimerNoticePreviewInTheChatList(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	notices := map[string]model.Message{}
+	for i, tc := range []struct {
+		fromMe  bool
+		seconds int64
+	}{{true, 86400}, {true, 0}, {false, 604800}, {false, 0}} {
+		chat := fmt.Sprintf("1555000000%d@s.whatsapp.net", i+1)
+		notice := model.Message{ID: fmt.Sprintf("timer-%d", i), ChatJID: chat, Timestamp: 10, Kind: "timer",
+			FromMe: tc.fromMe, TimerSeconds: tc.seconds}
+		if err := s.UpsertMessage(ctx, notice, "C", false); err != nil {
+			t.Fatal(err)
+		}
+		notices[chat] = notice
+	}
+	chats, err := s.ListChats(ctx, 10, 0, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := 0
+	for _, chat := range chats {
+		notice, ok := notices[chat.JID]
+		if !ok {
+			continue
+		}
+		found++
+		if want := preview(notice); chat.LastMessagePreview != want || chat.LastMessageKind != "timer" {
+			t.Errorf("%s reads %q (%s), want %q (timer)", chat.JID, chat.LastMessagePreview, chat.LastMessageKind, want)
+		}
+	}
+	if found != len(notices) {
+		t.Fatalf("found %d of the %d chats", found, len(notices))
+	}
+}
+
 func TestPagingKeepsMessagesThatShareOneSecond(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()

@@ -215,6 +215,10 @@ void MessageListModel::refreshDayStarts(int first, int end)
     for (int row = first - 1; row >= 0 && !previous.isValid(); --row)
         previous = dayOf(m_messages.at(row).toMap());
     QString previousWriter = first > 0 && first <= count() ? runKey(m_messages.at(first - 1).toMap()) : QString();
+    // On the desktop Web leaves 12 px under a timer notice; the row after one
+    // keeps that room itself.
+    bool previousNotice = first > 0 && first <= count()
+        && m_messages.at(first - 1).toMap().value(QStringLiteral("kind")).toString() == QStringLiteral("timer");
     for (int row = first; row < count(); ++row) {
         auto message = m_messages.at(row).toMap();
         const auto day = dayOf(message);
@@ -226,10 +230,14 @@ void MessageListModel::refreshDayStarts(int first, int end)
         const auto writer = runKey(message);
         const bool continues = !starts && !writer.isEmpty() && writer == previousWriter;
         previousWriter = writer;
+        const bool followsNotice = !starts && previousNotice;
+        previousNotice = message.value(QStringLiteral("kind")).toString() == QStringLiteral("timer");
         if (message.value(QStringLiteral("starts_day")).toBool() != starts
-                || message.value(QStringLiteral("continues_run")).toBool() != continues) {
+                || message.value(QStringLiteral("continues_run")).toBool() != continues
+                || message.value(QStringLiteral("follows_notice")).toBool() != followsNotice) {
             message.insert(QStringLiteral("starts_day"), starts);
             message.insert(QStringLiteral("continues_run"), continues);
+            message.insert(QStringLiteral("follows_notice"), followsNotice);
             m_messages[row] = message;
             const auto changed = index(count() - 1 - row, 0);
             emit dataChanged(changed, changed, {MessageRole});
@@ -317,7 +325,7 @@ void MessageListModel::upsert(const QVariantMap &message)
         // the date pill above that message with it.
         const auto stored = m_messages.at(row).toMap();
         auto merged = prepared;
-        for (const auto &key : {QStringLiteral("starts_day"), QStringLiteral("continues_run")}) {
+        for (const auto &key : {QStringLiteral("starts_day"), QStringLiteral("continues_run"), QStringLiteral("follows_notice")}) {
             if (stored.contains(key))
                 merged.insert(key, stored.value(key));
         }

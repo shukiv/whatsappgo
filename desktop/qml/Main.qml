@@ -2978,22 +2978,25 @@ ApplicationWindow {
                                     source: Theme.fileUrl(backend.selectedChat.avatar_path)
                                     Accessible.ignored: true
                                     // While the chat's timer is on, Web marks the
-                                    // picture with the timer's clock.
+                                    // picture with the timer's clock: a disc 60 %
+                                    // of the picture, centred a quarter in from
+                                    // the corner, the clock 40 %.
                                     Rectangle {
                                         objectName: "conversationTimerBadge"
                                         visible: Number(backend.selectedChat.disappearing_seconds || 0) > 0
-                                        width: 18
-                                        height: 18
-                                        radius: 9
-                                        x: parent.width - width + 2
-                                        y: parent.height - height + 2
+                                        width: Math.round(parent.width * 0.6)
+                                        height: width
+                                        radius: width / 2
+                                        x: Math.round(parent.width * 0.75 - width / 2)
+                                        y: Math.round(parent.height * 0.75 - height / 2)
                                         color: Theme.surface
                                         TintedIcon {
+                                            objectName: "conversationTimerClock"
                                             anchors.centerIn: parent
-                                            width: 14
-                                            height: 14
-                                            source: Qt.resolvedUrl("icons/clock-dashed.svg")
-                                            tint: Theme.textMuted
+                                            width: Math.round(parent.parent.width * 0.4)
+                                            height: width
+                                            source: Qt.resolvedUrl("icons/timer-badge.svg")
+                                            tint: Theme.iconMuted
                                         }
                                     }
                                 }
@@ -3319,8 +3322,12 @@ ApplicationWindow {
                         // Web leaves 20 px between the newest bubble and the
                         // composer, as much as a tip on the composer's
                         // buttons reaches above it; a row ends 2 px below its
-                        // bubble.
-                        bottomMargin: window.narrow ? 10 : 18
+                        // bubble. A header, not bottomMargin: running bottom
+                        // to top, positionViewAtBeginning() leaves the margin
+                        // out, and the newest row of a long chat sat on the
+                        // composer. The header is at the bottom here.
+                        // A desktop row ends 4 px under its bubble, a phone's 2.
+                        header: Item { width: 1; height: window.narrow ? 10 : window.touchFirst ? 18 : 16 }
                         boundsBehavior: Flickable.StopAtBounds
                         ScrollBar.vertical: OverlayScrollBar {
                             objectName: "messageScrollBar"
@@ -5820,11 +5827,12 @@ ApplicationWindow {
                             objectName: "shortcutKeys"
                             spacing: 4
                             Repeater {
+                                // " / " between combinations; a bare "/" is a key.
                                 model: String(modelData.keys).split(" / ").reduce((parts, combination, at) =>
-                                    parts.concat(at > 0 ? ["/"] : [], combination.split("+")), [])
+                                    parts.concat(at > 0 ? [" / "] : [], combination.split("+")), [])
                                 delegate: Rectangle {
                                     required property string modelData
-                                    readonly property bool separator: modelData === "/"
+                                    readonly property bool separator: modelData === " / "
                                     objectName: separator ? "shortcutSeparator" : "shortcutKeycap"
                                     width: separator ? keyLabel.implicitWidth : Math.max(24, keyLabel.implicitWidth + 12)
                                     height: 24

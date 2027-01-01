@@ -7120,6 +7120,18 @@ QtObject {
                         + messageList->property("contentHeight").toReal()
                         - messageList->height() - 48.0,
                 QStringLiteral("a full conversation did not open at its newest message"));
+        // A long chat opens with Web's room between its newest row and the
+        // composer, as a short one does.
+        {
+            QQuickItem *newest = nullptr;
+            QMetaObject::invokeMethod(messageList, "forceLayout");
+            QMetaObject::invokeMethod(messageList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, newest), Q_ARG(int, 0));
+            const bool narrowWindow = applicationWindow && applicationWindow->property("narrow").toBool();
+            const bool touchWindow = applicationWindow && applicationWindow->property("touchFirst").toBool();
+            const qreal room = newest ? messageList->height() - newest->mapToItem(messageList, QPointF(0, newest->height())).y() : -1;
+            require(qAbs(room - (narrowWindow ? 10 : touchWindow ? 18 : 16)) <= 1,
+                    QStringLiteral("a long chat's newest row ends %1 px above the list's bottom").arg(room));
+        }
 
         // Exercise the same event path as a physical mouse wheel, delivered
         // directly to WhatsAppGo's QQuickWindow so desktop focus or another
@@ -7267,13 +7279,13 @@ QtObject {
 
         // Check the newest delegate itself, not Qt's estimated contentHeight:
         // an estimate can say "near tail" while the final lines are clipped.
-        // Qt may retain the bottom margin or place the row flush with the
-        // viewport after polish. Both show the final line; overshoot does not.
+        // The row ends the list's header above the composer: flush with the
+        // viewport sat it on the composer, and overshoot clips it.
         const auto newestAtBottom = [&] {
             QQmlExpression bottom(qmlContext(messageList), messageList, QStringLiteral(
                 "(function() { var row = itemAtIndex(0); if (!row) return -1; "
                 "var edge = mapFromItem(row, 0, row.height).y; "
-                "return Math.max(0, edge - height, height - bottomMargin - edge); })()"));
+                "return Math.abs(height - (headerItem ? headerItem.height : 0) - edge); })()"));
             const auto distance = bottom.evaluate().toDouble();
             if (bottom.hasError() || distance < 0 || distance > 2.0) {
                 qInfo() << "Newest row outside bottom padding:" << distance;
@@ -10566,8 +10578,25 @@ QtObject {
                               .arg(messageList->mapToScene(QPointF(0, messageList->height())).y())
                               .arg(pill->mapToScene(QPointF(0, 0)).y());
             }
-            require(!mainRoot->property("narrow").toBool() && qAbs(composerGap - 20) <= 1,
-                    QStringLiteral("the newest bubble ends %1 px above the composer (%2)").arg(composerGap).arg(gapRow));
+            // And with a mouse, where a row ends 4 px under its bubble.
+            qreal desktopComposerGap = -1;
+            if (auto *pill = item("composerPill")) {
+                mainRoot->setProperty("touchFirst", false);
+                settle(300);
+                QMetaObject::invokeMethod(messageList, "returnToTail");
+                settle(300);
+                QQuickItem *last = nullptr;
+                QMetaObject::invokeMethod(messageList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, last), Q_ARG(int, 0));
+                if (auto *bubble = last ? last->findChild<QQuickItem *>(QStringLiteral("messageBubble")) : nullptr)
+                    desktopComposerGap = pill->mapToScene(QPointF(0, 0)).y() - bubble->mapToScene(QPointF(0, bubble->height())).y();
+                mainRoot->setProperty("touchFirst", true);
+                settle(300);
+                QMetaObject::invokeMethod(messageList, "returnToTail");
+                settle(300);
+            }
+            require(!mainRoot->property("narrow").toBool() && qAbs(composerGap - 20) <= 1 && qAbs(desktopComposerGap - 20) <= 1,
+                    QStringLiteral("the newest bubble ends %1 px above the composer on a touch screen, %2 with a mouse (%3)")
+                        .arg(composerGap).arg(desktopComposerGap).arg(gapRow));
             std::function<QQuickItem *(QQuickItem *, const QString &)> pageItem = [&pageItem](QQuickItem *from, const QString &name) -> QQuickItem * {
                 if (!from)
                     return nullptr;
@@ -10619,6 +10648,39 @@ QtObject {
                 return plain.trimmed() + (bubble && bubble->isVisible() ? QStringLiteral(" +bubble") : QString());
             };
             snap(QStringLiteral("timer-notice"));
+            // Rows that arrived while the chat was open keep the list's room
+            // above the composer: the newest notice ends 24 px above it (Web
+            // 21); it sat on the composer.
+            qreal noticeGap = -1;
+            if (auto *pill = item("composerPill"); pill && rows.contains(QStringLiteral("timer-off"))) {
+                if (auto *chip = pageItem(rows.value(QStringLiteral("timer-off")), QStringLiteral("timerNotice")))
+                    noticeGap = pill->mapToScene(QPointF(0, 0)).y() - chip->mapToScene(QPointF(0, chip->height())).y();
+            }
+            require(qAbs(noticeGap - 24) <= 1, QStringLiteral("the newest notice ends %1 px above the composer").arg(noticeGap));
+            {
+                // The rows were laid out for a phone; the desktop's come
+                // from the same model.
+                mainRoot->setProperty("touchFirst", false);
+                settle(300);
+                QMetaObject::invokeMethod(messageList, "forceLayout");
+                settle(200);
+                const auto edge = [&](const QString &id, const char *name, bool bottom) {
+                    auto *row = rows.value(id);
+                    auto *part = row ? pageItem(row, QLatin1String(name)) : nullptr;
+                    return part ? part->mapToScene(QPointF(0, bottom ? part->height() : 0)).y() : -999.0;
+                };
+                auto *pill = item("composerPill");
+                const QString desktopGaps = QStringLiteral("%1 %2 %3")
+                    .arg(edge(QStringLiteral("after-timer"), "messageBubble", false) - edge(QStringLiteral("timer-on"), "timerNotice", true))
+                    .arg(edge(QStringLiteral("timer-off"), "timerNotice", false) - edge(QStringLiteral("after-timer"), "messageBubble", true))
+                    .arg((pill ? pill->mapToScene(QPointF(0, 0)).y() : 0) - edge(QStringLiteral("timer-off"), "timerNotice", true));
+                mainRoot->setProperty("touchFirst", true);
+                settle(300);
+                // Web on the desktop: 12 px on both sides of a notice, 20
+                // between the newest notice and the composer.
+                require(desktopGaps == QStringLiteral("12 12 20"),
+                        QStringLiteral("desktop gaps notice to bubble, bubble to notice, notice to composer: %1").arg(desktopGaps));
+            }
             // Web's notice is at most 480 px wide, and the header's picture
             // carries the timer's clock while one is on.
             auto *onChip = rows.contains(QStringLiteral("timer-on")) ? pageItem(rows.value(QStringLiteral("timer-on")), QStringLiteral("timerNotice")) : nullptr;
@@ -10632,6 +10694,17 @@ QtObject {
                 return badge && badge->isVisible();
             };
             const bool badgeOn = setTimer(86400);
+            // Web's badge: a disc 60 % of the picture, centred a quarter in
+            // from its lower right corner.
+            bool badgeSized = false;
+            QString badgeLook = QStringLiteral("none");
+            if (auto *picture = badge ? badge->parentItem() : nullptr; picture && picture->width() > 0) {
+                const qreal side = picture->width();
+                const qreal centreX = badge->x() + badge->width() / 2;
+                const qreal centreY = badge->y() + badge->height() / 2;
+                badgeSized = qAbs(badge->width() / side - 0.6) < 0.03 && qAbs(centreX - side * 0.75) <= 1 && qAbs(centreY - side * 0.75) <= 1;
+                badgeLook = QStringLiteral("%1 on %2, centre %3,%4").arg(badge->width()).arg(side).arg(centreX).arg(centreY);
+            }
             snap(QStringLiteral("timer-badge"));
             const bool badgeOff = setTimer(0);
             // Web's Ctrl+Alt+Shift+R starts a voice message in the open chat.
@@ -10670,6 +10743,7 @@ QtObject {
             }
             require(rates.join(QLatin1Char(' ')).startsWith(QStringLiteral("1 1.5 2 2 1.5 (field 0, key on 1")),
                     QStringLiteral("voice speed keys, in the composer first: %1").arg(rates.join(QLatin1Char(' '))));
+            require(badgeSized, QStringLiteral("the header's timer badge is %1").arg(badgeLook));
             require(onChipWidth > 300 && onChipWidth <= 480 && badgeOn && !badgeOff && voiceKey,
                     QStringLiteral("the notice is %1 px wide; the header's timer badge with a timer %2, without %3; Ctrl+Alt+Shift+R started a voice message %4")
                         .arg(onChipWidth).arg(badgeOn).arg(badgeOff).arg(voiceKey));
@@ -11145,6 +11219,27 @@ QtObject {
                     if (cap->objectName() == QStringLiteral("shortcutKeycap"))
                         firstKeys << cap->property("modelData").toString();
             }
+            // Every combination: keycaps by name, "|" where " / " parts two.
+            QStringList allKeys;
+            const std::function<void(QQuickItem *)> gather = [&](QQuickItem *from) {
+                if (!from)
+                    return;
+                if (from->objectName() == QStringLiteral("shortcutKeys")) {
+                    QStringList caps;
+                    for (auto *cap : from->childItems())
+                        if (cap->objectName() == QStringLiteral("shortcutKeycap"))
+                            caps << cap->property("modelData").toString();
+                        else if (cap->objectName() == QStringLiteral("shortcutSeparator"))
+                            caps << QStringLiteral("|");
+                    allKeys << caps.join(QLatin1Char(' '));
+                    return;
+                }
+                for (auto *child : from->childItems())
+                    gather(child);
+            };
+            gather(dialogItem);
+            require(allKeys.contains(QStringLiteral("Ctrl Alt /")) && allKeys.contains(QStringLiteral("Ctrl Alt Shift ] | [")),
+                    QStringLiteral("the shortcut keycaps read \"%1\"").arg(allKeys.join(QStringLiteral(", "))));
             auto *okLabel = ok ? qvariant_cast<QObject *>(ok->property("contentItem")) : nullptr;
             const QString okText = okLabel ? okLabel->property("text").toString() : QStringLiteral("no OK");
             const QString look = QStringLiteral("%1 %2|%3|%4|%5")
@@ -11181,6 +11276,20 @@ QtObject {
                 if (row)
                     QMetaObject::invokeMethod(row, "clicked");
                 wait(300);
+                // Web's order, top to bottom, and its green Cancel.
+                QString order;
+                if (auto *body = themeDialog ? qvariant_cast<QQuickItem *>(themeDialog->property("contentItem")) : nullptr) {
+                    QMap<qreal, QString> byY;
+                    for (const char *mode : {"light", "dark", "system"})
+                        if (auto *choice = walk(body, QLatin1String("themeChoice_") + QLatin1String(mode)))
+                            byY.insert(choice->mapToScene(QPointF(0, 0)).y(), QLatin1String(mode));
+                    order = QStringList(byY.values()).join(QLatin1Char(' '));
+                    auto *cancel = walk(body, QStringLiteral("dialogCancelButton"));
+                    if (!cancel)
+                        cancel = walk(qvariant_cast<QQuickItem *>(themeDialog->property("footer")), QStringLiteral("dialogCancelButton"));
+                    auto *words = cancel ? qvariant_cast<QObject *>(cancel->property("contentItem")) : nullptr;
+                    order += QStringLiteral(" cancel ") + (words ? words->property("color").value<QColor>().name() : QStringLiteral("none"));
+                }
                 pick("dark");
                 const QString beforeOk = themeObject->property("preferredMode").toString();
                 if (themeDialog)
@@ -11195,14 +11304,14 @@ QtObject {
                 if (themeDialog)
                     QMetaObject::invokeMethod(themeDialog, "reject");
                 wait(300);
-                themeFlow = QStringLiteral("%1|%2|%3 %4|%5").arg(shown, beforeOk, afterOk, shownDark,
-                                                             themeObject->property("preferredMode").toString());
+                themeFlow = QStringLiteral("%1|%2|%3 %4|%5|%6").arg(shown, beforeOk, afterOk, shownDark,
+                                                                themeObject->property("preferredMode").toString(), order);
                 themeObject->setProperty("preferredMode", before);
                 settings->setProperty("openSection", QString());
                 QMetaObject::invokeMethod(mainRoot, "showSection", Q_ARG(QVariant, QStringLiteral("chats")));
                 wait(200);
             }
-            require(themeFlow == QStringLiteral("Light|light|dark Dark|dark"),
+            require(themeFlow == QStringLiteral("Light|light|dark Dark|dark|light dark system cancel #1daa61"),
                     QStringLiteral("Settings > Chats > Theme: \"%1\"").arg(themeFlow));
         }
 

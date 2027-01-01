@@ -832,6 +832,10 @@ func (s *Store) listChats(ctx context.Context, limit, offset int, query string, 
   WHEN m.revoked=1 AND m.from_me=1 THEN 'You deleted this message'
   WHEN m.revoked=1 THEN 'This message was deleted'
   WHEN m.kind='view_once' THEN 'View once message'
+  WHEN m.kind='timer' AND m.from_me=1 AND m.timer_seconds>0 THEN 'You turned on disappearing messages'
+  WHEN m.kind='timer' AND m.from_me=1 THEN 'You turned off disappearing messages'
+  WHEN m.kind='timer' AND m.timer_seconds>0 THEN 'Disappearing messages were turned on'
+  WHEN m.kind='timer' THEN 'Disappearing messages were turned off'
   WHEN TRIM(m.body)<>'' THEN TRIM(m.body)
   WHEN m.kind='image' THEN 'Image'
   WHEN m.kind='video' THEN 'Video'
@@ -2751,6 +2755,7 @@ func preview(m model.Message) string {
 	}
 	if m.Kind == "timer" {
 		// As the notice itself says it; the window names the other person.
+		// ListChats says the same in SQL.
 		switch {
 		case m.FromMe && m.TimerSeconds > 0:
 			return "You turned on disappearing messages"
