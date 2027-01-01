@@ -34,6 +34,7 @@
         android:dataExtractionRules="@xml/data_extraction_rules">
         <activity
             android:name="org.whatsappgo.app.WhatsAppGoActivity"
+            android:theme="@style/WhatsAppGoLaunch"
             android:configChanges="orientation|uiMode|screenLayout|screenSize|smallestScreenSize|layoutDirection|locale|fontScale|keyboard|keyboardHidden|navigation|mcc|mnc|density"
             android:label="-- %%INSERT_APP_NAME%% --"
             android:launchMode="singleTop"

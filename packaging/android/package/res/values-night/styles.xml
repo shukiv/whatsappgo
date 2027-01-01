@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="WhatsAppGoLaunch" parent="@android:style/Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowBackground">@color/whatsappgo_launch</item>
+    </style>
+    <color name="whatsappgo_launch">#0A0F15</color>
+</resources>
