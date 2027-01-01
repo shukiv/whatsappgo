@@ -10591,7 +10591,11 @@ QtObject {
         if (auto *menuButton = qobject_cast<QQuickItem *>(chatList)) {
             QQmlExpression show(qmlContext(menuButton), menuButton, QStringLiteral("ToolTip.show('Menu'); ToolTip.toolTip"));
             auto *tip = qvariant_cast<QObject *>(show.evaluate());
-            QCoreApplication::processEvents();
+            // Qt 6.12 gives the shared tip the platform's wake-up delay.
+            QElapsedTimer tipWait;
+            tipWait.start();
+            while (tip && !tip->property("opened").toBool() && tipWait.elapsed() < 3000)
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
             auto *box = tip ? qvariant_cast<QQuickItem *>(tip->property("background")) : nullptr;
             auto *words = tip ? qvariant_cast<QQuickItem *>(tip->property("contentItem")) : nullptr;
             const qreal tipX = tip ? tip->property("x").toReal() : 0;
@@ -10599,7 +10603,7 @@ QtObject {
             const qreal tipWidth = tip ? tip->property("width").toReal() : 0;
             const qreal tipHeight = tip ? tip->property("height").toReal() : 0;
             const QString look = !tip || show.hasError() ? QStringLiteral("no tip ") + show.error().toString()
-                : QStringLiteral("%1 r%2 %3 %4px pad %5/%6/%7/%8 above %9 centred %10")
+                : QStringLiteral("%1 r%2 %3 %4px pad %5/%6/%7/%8 above %9 centred %10 open %11")
                       .arg(box ? box->property("color").value<QColor>().name() : QStringLiteral("?"))
                       .arg(box ? box->property("radius").toReal() : -1)
                       .arg(words ? words->property("color").value<QColor>().name() : QStringLiteral("?"))
@@ -10607,11 +10611,12 @@ QtObject {
                       .arg(tip->property("leftPadding").toReal()).arg(tip->property("rightPadding").toReal())
                       .arg(tip->property("topPadding").toReal()).arg(tip->property("bottomPadding").toReal())
                       .arg(qRound(-tipY - tipHeight))
-                      .arg(qAbs(tipX + tipWidth / 2 - menuButton->width() / 2) < 1 || tipX + tipWidth > menuButton->width());
+                      .arg(qAbs(tipX + tipWidth / 2 - menuButton->width() / 2) < 1 || tipX + tipWidth > menuButton->width())
+                      .arg(tip->property("opened").toBool());
             QQmlExpression hide(qmlContext(menuButton), menuButton, QStringLiteral("ToolTip.hide()"));
             hide.evaluate();
             QCoreApplication::processEvents();
-            require(look == QStringLiteral("#242626 r4 #ffffff 13px pad 8/8/6/5 above 3 centred 1"),
+            require(look == QStringLiteral("#242626 r4 #ffffff 13px pad 8/8/6/5 above 3 centred 1 open 1"),
                     QStringLiteral("a tip looks \"%1\"").arg(look));
         } else {
             require(false, QStringLiteral("the chat list is not an item"));
