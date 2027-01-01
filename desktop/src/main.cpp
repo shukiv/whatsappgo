@@ -1593,6 +1593,7 @@ int main(int argc, char *argv[])
     if (applicationWindow != nullptr)
         installResizeRepaintGuard(applicationWindow);
 #ifdef Q_OS_ANDROID
+    qInfo("whatsappgo: window loaded %d", applicationWindow != nullptr);
     if (applicationWindow != nullptr) {
         applicationWindow->installEventFilter(new AndroidCloseToBackground(applicationWindow));
         followThemeWithSystemBars(applicationWindow);

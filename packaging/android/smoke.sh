@@ -44,6 +44,8 @@ done
 # the window stayed blank with nothing logged after "qt started". A
 # google_apis emulator lets adb run as root, which debuggerd needs.
 if [ "${listening}" -ne 1 ]; then
+    # How far start-up got: the window's and the daemon's checkpoints.
+    adb logcat -d | grep -E 'whatsappgo: |whatsappd.*start requested|qt started' || true
     hung=$(adb shell pidof "${package}" || true)
     if [ -n "${hung}" ]; then
         adb root >/dev/null 2>&1 || true

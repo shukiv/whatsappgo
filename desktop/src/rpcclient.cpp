@@ -616,7 +616,12 @@ void RpcClient::startBackendForProfile(const QString &profile)
     auto dataHome = qgetenv("XDG_DATA_HOME");
     auto cacheHome = qgetenv("XDG_CACHE_HOME");
     auto runtimeDir = qgetenv("XDG_RUNTIME_DIR");
-    if (WhatsAppGoStartDaemon(profileName.data(), dataHome.data(), cacheHome.data(), runtimeDir.data()) != 0) {
+    // Start-up checkpoints for the emulator smoke test, which once in a while
+    // sees nothing after "qt started"; they name no account.
+    qInfo("whatsappgo: starting the bundled daemon");
+    const int started = WhatsAppGoStartDaemon(profileName.data(), dataHome.data(), cacheHome.data(), runtimeDir.data());
+    qInfo("whatsappgo: the bundled daemon start returned %d", started);
+    if (started != 0) {
         emit errorOccurred(tr("Could not start the bundled WhatsApp backend for account '%1'.").arg(profile));
         return;
     }

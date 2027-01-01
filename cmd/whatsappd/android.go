@@ -18,6 +18,9 @@ static void whatsappgo_logcat(const char *line) {
 	__android_log_write(ANDROID_LOG_INFO, "whatsappd", line);
 }
 
+static void whatsappgo_log_entered(void) {
+	__android_log_write(ANDROID_LOG_INFO, "whatsappd", "start requested");
+}
 static int whatsappgo_property_on(const char *name) {
 	char value[PROP_VALUE_MAX] = {0};
 	return __system_property_get(name, value) > 0 && value[0] == '1';
@@ -174,6 +177,8 @@ var (
 //
 //export WhatsAppGoStartDaemon
 func WhatsAppGoStartDaemon(profile, dataHome, cacheHome, runtimeDir *C.char) C.int {
+	// Reached only once Go's runtime is up: the smoke test's checkpoint.
+	C.whatsappgo_log_entered()
 	name := C.GoString(profile)
 	dirs := [][2]string{
 		{"XDG_DATA_HOME", C.GoString(dataHome)},
