@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The window Android shows while the app starts, before the logo's
+         animation: the animation's own background, so nothing flashes black.
+         Qt sets its own theme once the activity is created. -->
+    <style name="WhatsAppGoLaunch" parent="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+        <item name="android:windowBackground">@color/whatsappgo_launch</item>
+        <!-- Android 12 and later draw the app's icon over it first; the logo's
+             animation follows at once, so the icon would be a second splash. -->
+        <item name="android:windowSplashScreenBackground">@color/whatsappgo_launch</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@android:color/transparent</item>
+    </style>
+    <color name="whatsappgo_launch">#FFFFFF</color>
+</resources>

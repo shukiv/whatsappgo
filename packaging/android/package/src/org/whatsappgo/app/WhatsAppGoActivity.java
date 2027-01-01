@@ -2,10 +2,9 @@ package org.whatsappgo.app;
 
 import android.content.Intent;
 import android.content.res.Configuration;
+import android.media.MediaPlayer;
 import android.net.Uri;
 import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
 import android.provider.Settings;
 import android.util.Log;
 import android.view.Gravity;
@@ -21,17 +20,15 @@ import org.qtproject.qt.android.bindings.QtActivity;
 // onNewIntent, and getIntent() would otherwise keep returning the launch
 // intent), the app knows whether it is on screen, so a message that arrives
 // while the reader is looking at it does not also ring, and the logo's
-// animation covers the seconds the window takes to load at each start.
+// animation covers the time the window takes to load at each start, and no
+// more: it ends as soon as the window has drawn.
 public class WhatsAppGoActivity extends QtActivity
 {
-    // The animation moves for about 1.4 s, then holds on the finished logo.
-    private static final long INTRO_MINIMUM_MS = 1500;
     private static volatile WhatsAppGoActivity current;
     // Set once the window has drawn, by main.cpp through windowReady().
     private static volatile boolean drawn;
     private FrameLayout intro;
     private VideoView introVideo;
-    private boolean introPlayed;
 
     @Override
     public void onCreate(Bundle savedInstanceState)
@@ -59,7 +56,7 @@ public class WhatsAppGoActivity extends QtActivity
         drawn = true;
         WhatsAppGoActivity activity = current;
         if (activity != null)
-            activity.runOnUiThread(activity::maybeEndIntro);
+            activity.runOnUiThread(activity::endIntro);
     }
 
     private void showIntro()
@@ -69,38 +66,43 @@ public class WhatsAppGoActivity extends QtActivity
             Log.i("whatsappgo", "whatsappgo: intro skipped, animations are off");
             return;
         }
+        // The app was already running: its window is drawn and there is
+        // nothing to wait for.
+        if (drawn) {
+            Log.i("whatsappgo", "whatsappgo: intro skipped, the window is already drawn");
+            return;
+        }
         boolean dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
             == Configuration.UI_MODE_NIGHT_YES;
         int video = getResources().getIdentifier(dark ? "intro_dark" : "intro_light", "raw", getPackageName());
         if (video == 0)
             return;
-        intro = new FrameLayout(this);
         // The colour each video's background decodes to, so no edge shows.
-        intro.setBackgroundColor(dark ? 0xFF0A0F15 : 0xFFFFFFFF);
+        final int background = dark ? 0xFF0A0F15 : 0xFFFFFFFF;
+        intro = new FrameLayout(this);
+        intro.setBackgroundColor(background);
         intro.setContentDescription("WhatsAppGo");
         // A tap ends it at once.
         intro.setOnClickListener(tapped -> endIntro());
-        introVideo = new VideoView(this);
-        introVideo.setVideoURI(Uri.parse("android.resource://" + getPackageName() + "/" + video));
+        final VideoView player = new VideoView(this);
+        introVideo = player;
+        player.setVideoURI(Uri.parse("android.resource://" + getPackageName() + "/" + video));
+        // A video's surface is black until its first frame. The background
+        // covers it until then, so a light start never flashes black.
+        player.setBackgroundColor(background);
+        player.setOnInfoListener((media, what, extra) -> {
+            if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START)
+                player.setBackground(null);
+            return false;
+        });
         // A video that cannot play leaves the plain background until the
         // window is ready, rather than an error dialog.
-        introVideo.setOnErrorListener((player, what, extra) -> true);
+        player.setOnErrorListener((media, what, extra) -> true);
         int width = Math.round(getResources().getDisplayMetrics().widthPixels * 0.75f);
         intro.addView(introVideo, new FrameLayout.LayoutParams(width, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
         addContentView(intro, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        introVideo.start();
+        player.start();
         Log.i("whatsappgo", "whatsappgo: intro shown");
-        new Handler(Looper.getMainLooper()).postDelayed(() -> {
-            introPlayed = true;
-            maybeEndIntro();
-        }, INTRO_MINIMUM_MS);
-    }
-
-    // It stays until it has played and the window has something to show.
-    private void maybeEndIntro()
-    {
-        if (introPlayed && drawn)
-            endIntro();
     }
 
     private void endIntro()
