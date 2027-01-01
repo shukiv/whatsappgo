@@ -260,7 +260,7 @@ CREATE TABLE IF NOT EXISTS metadata (
 	// A reply's own copy of what it quotes, and who wrote that: shown when
 	// the quoted message is not in this chat here (a private reply to a
 	// group's message, a status, or history not loaded).
-	for _, column := range []string{"reply_copy", "reply_copy_sender"} {
+	for _, column := range []string{"reply_copy", "reply_copy_sender", "reply_copy_chat"} {
 		if err := s.ensureColumn(ctx, "messages", column, "TEXT NOT NULL DEFAULT ''"); err != nil {
 			return err
 		}
@@ -567,12 +567,12 @@ const mergeAliasMessagesSQL = `INSERT INTO messages
  media_mime,media_name,media_path,media_thumbnail,media_size,delivered_at,read_at,played_at,
  link_url,link_title,link_description,link_thumbnail,media_duration,audio_waveform,starred,
  forwarding_score,contact_name,contact_phone,contact_count,latitude,longitude,gif_playback,reply_view_once,mentions,prompt,timer_seconds,
- reply_copy,reply_copy_sender)
+ reply_copy,reply_copy_sender,reply_copy_chat)
  SELECT id,?,sender_jid,sender_name,timestamp,kind,body,from_me,status,reply_to,edited,revoked,
  media_mime,media_name,media_path,media_thumbnail,media_size,delivered_at,read_at,played_at,
  link_url,link_title,link_description,link_thumbnail,media_duration,audio_waveform,starred,
  forwarding_score,contact_name,contact_phone,contact_count,latitude,longitude,gif_playback,reply_view_once,mentions,prompt,timer_seconds,
- reply_copy,reply_copy_sender
+ reply_copy,reply_copy_sender,reply_copy_chat
  FROM messages WHERE chat_jid=?
  ON CONFLICT(chat_jid,id) DO UPDATE SET
  sender_jid=COALESCE(NULLIF(messages.sender_jid,''),excluded.sender_jid),
@@ -600,9 +600,11 @@ const mergeAliasMessagesSQL = `INSERT INTO messages
    WHEN messages.status='sent' OR excluded.status='sent' THEN 'sent' ELSE messages.status END,
  reply_to=COALESCE(NULLIF(messages.reply_to,''),excluded.reply_to),
  reply_copy=CASE WHEN messages.reply_view_once OR excluded.reply_view_once THEN ''
+   WHEN 'This message was deleted' IN (messages.reply_copy,excluded.reply_copy) THEN 'This message was deleted'
    ELSE COALESCE(NULLIF(messages.reply_copy,''),excluded.reply_copy) END,
  reply_copy_sender=CASE WHEN messages.reply_view_once OR excluded.reply_view_once THEN ''
    ELSE COALESCE(NULLIF(messages.reply_copy_sender,''),excluded.reply_copy_sender) END,
+ reply_copy_chat=COALESCE(NULLIF(messages.reply_copy_chat,''),excluded.reply_copy_chat),
  media_mime=COALESCE(NULLIF(messages.media_mime,''),excluded.media_mime),
  media_name=COALESCE(NULLIF(messages.media_name,''),excluded.media_name),
  media_path=COALESCE(NULLIF(messages.media_path,''),excluded.media_path),
@@ -646,9 +648,13 @@ func (s *Store) UpsertMessage(ctx context.Context, msg model.Message, chatTitle 
 	}
 	// What a reply quotes, as it carried it, for when the quoted message is
 	// not stored in this chat.
-	var replyCopy, replyCopySender string
+	var replyCopy, replyCopySender, replyCopyChat string
 	if msg.ReplyTo != "" && !msg.ReplyViewOnce {
 		replyCopy, replyCopySender = msg.ReplyPreview, msg.ReplySenderJID
+		replyCopyChat = msg.ChatJID
+		if msg.ReplyChatJID != "" {
+			replyCopyChat = s.canonicalChatJID(ctx, msg.ReplyChatJID)
+		}
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -656,6 +662,21 @@ func (s *Store) UpsertMessage(ctx context.Context, msg model.Message, chatTitle 
 	}
 	defer tx.Rollback()
 	isGroup := strings.HasSuffix(msg.ChatJID, "@g.us")
+	if replyCopy != "" {
+		// What is already known of the quoted message wins over the copy:
+		// deleted for everyone, or view-once.
+		var quotedRevoked bool
+		var quotedKind string
+		if tx.QueryRowContext(ctx, `SELECT revoked,kind FROM messages WHERE chat_jid=? AND id=?`, replyCopyChat, msg.ReplyTo).
+			Scan(&quotedRevoked, &quotedKind) == nil {
+			switch {
+			case quotedKind == "view_once":
+				replyCopy, replyCopySender, msg.ReplyViewOnce = "", "", true
+			case quotedRevoked:
+				replyCopy = replyCopyDeleted
+			}
+		}
+	}
 	var alreadyExists bool
 	var existingKind string
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM messages WHERE chat_jid=? AND id=?),
@@ -690,8 +711,8 @@ func (s *Store) UpsertMessage(ctx context.Context, msg model.Message, chatTitle 
 		return err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO messages
-	 (id,chat_jid,sender_jid,sender_name,timestamp,kind,body,from_me,status,reply_to,edited,revoked,media_mime,media_name,media_path,media_thumbnail,media_size,link_url,link_title,link_description,link_thumbnail,media_duration,audio_waveform,contact_name,contact_phone,contact_count,latitude,longitude,delivered_at,read_at,played_at,forwarding_score,gif_playback,reply_view_once,mentions,prompt,timer_seconds,reply_copy,reply_copy_sender)
-	 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+	 (id,chat_jid,sender_jid,sender_name,timestamp,kind,body,from_me,status,reply_to,edited,revoked,media_mime,media_name,media_path,media_thumbnail,media_size,link_url,link_title,link_description,link_thumbnail,media_duration,audio_waveform,contact_name,contact_phone,contact_count,latitude,longitude,delivered_at,read_at,played_at,forwarding_score,gif_playback,reply_view_once,mentions,prompt,timer_seconds,reply_copy,reply_copy_sender,reply_copy_chat)
+	 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
  ON CONFLICT(chat_jid,id) DO UPDATE SET
   sender_jid=excluded.sender_jid,sender_name=excluded.sender_name,timestamp=excluded.timestamp,
 	  -- A deletion is a tombstone. History synchronisation redelivers the
@@ -749,9 +770,13 @@ func (s *Store) UpsertMessage(ctx context.Context, msg model.Message, chatTitle 
   timer_seconds=excluded.timer_seconds,
   -- A quote of a view-once message keeps no copy, whichever side knew it.
   reply_copy=CASE WHEN messages.reply_view_once OR excluded.reply_view_once THEN ''
+    -- A deletion is a tombstone here too: a redelivered copy does not bring
+    -- the words back.
+    WHEN messages.reply_copy='This message was deleted' THEN messages.reply_copy
     WHEN excluded.reply_copy<>'' THEN excluded.reply_copy ELSE messages.reply_copy END,
   reply_copy_sender=CASE WHEN messages.reply_view_once OR excluded.reply_view_once THEN ''
     WHEN excluded.reply_copy_sender<>'' THEN excluded.reply_copy_sender ELSE messages.reply_copy_sender END,
+  reply_copy_chat=CASE WHEN excluded.reply_copy_chat<>'' THEN excluded.reply_copy_chat ELSE messages.reply_copy_chat END,
   gif_playback=MAX(messages.gif_playback,excluded.gif_playback),
   reply_view_once=MAX(messages.reply_view_once,excluded.reply_view_once),
   audio_waveform=CASE WHEN excluded.audio_waveform IS NOT NULL THEN excluded.audio_waveform ELSE messages.audio_waveform END,
@@ -769,7 +794,7 @@ func (s *Store) UpsertMessage(ctx context.Context, msg model.Message, chatTitle 
 		msg.LinkURL, msg.LinkTitle, msg.LinkDescription, msg.LinkThumbnail, msg.MediaDuration, packWaveform(msg.AudioWaveform),
 		msg.ContactName, msg.ContactPhone, msg.ContactCount, msg.Latitude, msg.Longitude,
 		msg.DeliveredAt, msg.ReadAt, msg.PlayedAt, msg.ForwardingScore, msg.GIFPlayback, msg.ReplyViewOnce,
-		packMentions(msg.Mentions), packPrompt(msg.Prompt), msg.TimerSeconds, replyCopy, replyCopySender)
+		packMentions(msg.Mentions), packPrompt(msg.Prompt), msg.TimerSeconds, replyCopy, replyCopySender, replyCopyChat)
 	if err != nil {
 		return err
 	}
@@ -2583,6 +2608,10 @@ func (s *Store) ListMessageRevisions(ctx context.Context, chatJID, messageID str
 // MarkRevoked records what the message said before deleting it for everyone.
 // The row keeps only the tombstone afterwards, so the recorded version is the
 // one way back to the text.
+// replyCopyDeleted stands for a reply's copy of a quote deleted for
+// everyone; the SQL above spells it out too.
+const replyCopyDeleted = "This message was deleted"
+
 func (s *Store) MarkRevoked(ctx context.Context, chatJID, messageID string) error {
 	chatJID = s.canonicalChatJID(ctx, chatJID)
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -2596,10 +2625,11 @@ func (s *Store) MarkRevoked(ctx context.Context, chatJID, messageID string) erro
 	if _, err := tx.ExecContext(ctx, `UPDATE messages SET revoked=1,body='',mentions='',kind=CASE WHEN kind='view_once' THEN kind ELSE 'revoked' END WHERE chat_jid=? AND id=?`, chatJID, messageID); err != nil {
 		return err
 	}
-	// Replies elsewhere that carry a copy of it (a private reply to a group's
-	// message) stop showing its words.
-	if _, err := tx.ExecContext(ctx, `UPDATE messages SET reply_copy='This message was deleted'
- WHERE reply_to=? AND reply_copy<>'' AND chat_jid<>?`, messageID, chatJID); err != nil {
+	// Replies that carry a copy of it, here or in another chat (a private
+	// reply to a group's message), stop showing its words. Only copies of a
+	// message of this chat: an ID is not unique across chats.
+	if _, err := tx.ExecContext(ctx, `UPDATE messages SET reply_copy=?
+ WHERE reply_to=? AND reply_copy<>'' AND COALESCE(NULLIF(reply_copy_chat,''),chat_jid)=?`, replyCopyDeleted, messageID, chatJID); err != nil {
 		return err
 	}
 	return tx.Commit()

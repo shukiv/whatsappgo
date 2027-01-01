@@ -2135,6 +2135,9 @@ func applyContext(m *model.Message, ctx *waE2E.ContextInfo) {
 			}
 		}
 		m.ReplyTo = ctx.GetStanzaID()
+		if remote := ctx.GetRemoteJID(); remote != "" && remote != m.ChatJID {
+			m.ReplyChatJID = remote
+		}
 		// A reply carries its own copy of what it answers, which is what the
 		// preview shows until - and unless - the quoted message itself is
 		// found in this device's history.

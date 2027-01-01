@@ -165,8 +165,11 @@ type Message struct {
 	ChatTitle        string    `json:"chat_title,omitempty"`
 	ForwardingScore  int       `json:"forwarding_score,omitempty"`
 	ReplyTo          string    `json:"reply_to,omitempty"`
-	ReplyPreview     string    `json:"reply_preview,omitempty"`
-	ReplySender      string    `json:"reply_sender,omitempty"`
+	// The chat the quoted message is in, when it is not this one: a private
+	// reply to a group's message, or a reply to a status.
+	ReplyChatJID string `json:"reply_chat_jid,omitempty"`
+	ReplyPreview string `json:"reply_preview,omitempty"`
+	ReplySender  string `json:"reply_sender,omitempty"`
 	// Who wrote the quoted message, and in a group, as SenderContact and
 	// SenderPhone do for the writer: their saved name, or their number when
 	// this phone has not saved them.

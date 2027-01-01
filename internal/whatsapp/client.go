@@ -453,6 +453,7 @@ func (c *Client) SendText(ctx context.Context, req gateway.TextRequest) (model.M
 		// The quoted message is in another chat: the reply shows the copy
 		// it carries, as a received one does.
 		withQuotedCopy(&result, quote)
+		result.ReplyChatJID = quoteChatJID
 	}
 	return c.withCachedOutgoingLinkPreview(result, req.Preview), nil
 }

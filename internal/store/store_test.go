@@ -2369,7 +2369,7 @@ func TestAReplysCopyKeepsNothingOfADeletedOrViewOnceQuote(t *testing.T) {
 	}
 	reply := func(id, quotes, copy string, viewOnce bool) model.Message {
 		return model.Message{ID: id, ChatJID: chat, Timestamp: 20, Kind: "text", Body: "Privately", FromMe: true, Status: "sent",
-			ReplyTo: quotes, ReplyPreview: copy, ReplySenderJID: "15550000003@s.whatsapp.net", ReplyViewOnce: viewOnce}
+			ReplyTo: quotes, ReplyChatJID: group, ReplyPreview: copy, ReplySenderJID: "15550000003@s.whatsapp.net", ReplyViewOnce: viewOnce}
 	}
 	upsert(model.Message{ID: "g1", ChatJID: group, Timestamp: 10, Kind: "text", Body: "Plan A", SenderJID: "15550000003@s.whatsapp.net", Status: "read"})
 	upsert(reply("r1", "g1", "Plan A", false))
@@ -2380,6 +2380,26 @@ func TestAReplysCopyKeepsNothingOfADeletedOrViewOnceQuote(t *testing.T) {
 	upsert(model.Message{ID: "g2", ChatJID: group, Timestamp: 11, Kind: "view_once", SenderJID: "15550000003@s.whatsapp.net", Status: "read"})
 	upsert(reply("r3", "x3", "Old words", false))
 	upsert(reply("r3", "x3", "", true))
+	// A copy redelivered after the deletion stays deleted.
+	upsert(reply("r1", "g1", "Plan A", false))
+	// A reply stored after its quote was deleted, or turned out view-once.
+	upsert(reply("r4", "g1", "Plan A", false))
+	upsert(reply("r5", "g2", "Secret caption", false))
+	// The same ID deleted in an unrelated chat leaves a copy alone.
+	upsert(reply("r6", "g6", "Kept words", false))
+	if err := s.MarkRevoked(ctx, "15550000009@s.whatsapp.net", "g6"); err != nil {
+		t.Fatal(err)
+	}
+	// A quote from this chat whose message is not stored here.
+	upsert(model.Message{ID: "r7", ChatJID: chat, Timestamp: 21, Kind: "text", Body: "Same chat", Status: "read",
+		ReplyTo: "n7", ReplyPreview: "Unloaded words", ReplySenderJID: chat})
+	if err := s.MarkRevoked(ctx, chat, "n7"); err != nil {
+		t.Fatal(err)
+	}
+	// Redelivered with its copy, the quote of a message never stored stays
+	// deleted too.
+	upsert(model.Message{ID: "r7", ChatJID: chat, Timestamp: 21, Kind: "text", Body: "Same chat", Status: "read",
+		ReplyTo: "n7", ReplyPreview: "Unloaded words", ReplySenderJID: chat})
 	page, err := s.ListMessages(ctx, chat, 0, 10)
 	if err != nil {
 		t.Fatal(err)
@@ -2388,11 +2408,15 @@ func TestAReplysCopyKeepsNothingOfADeletedOrViewOnceQuote(t *testing.T) {
 	for _, m := range page.Messages {
 		got[m.ID] = m.ReplyPreview
 	}
-	if got["r1"] != "This message was deleted" || got["r2"] != "View once message" || got["r3"] != "View once message" {
-		t.Fatalf("the list reads r1 %q, r2 %q, r3 %q", got["r1"], got["r2"], got["r3"])
+	want := map[string]string{"r1": "This message was deleted", "r2": "View once message", "r3": "View once message",
+		"r4": "This message was deleted", "r5": "View once message", "r6": "Kept words", "r7": "This message was deleted"}
+	for id, preview := range want {
+		if got[id] != preview {
+			t.Errorf("%s reads %q, want %q", id, got[id], preview)
+		}
 	}
 	var kept int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM messages WHERE reply_copy IN ('Plan A','Secret caption','Old words')`).Scan(&kept); err != nil || kept != 0 {
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM messages WHERE reply_copy IN ('Plan A','Secret caption','Old words','Unloaded words')`).Scan(&kept); err != nil || kept != 0 {
 		t.Fatalf("%d copies kept the words (%v)", kept, err)
 	}
 }
