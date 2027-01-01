@@ -261,7 +261,7 @@ func (c *Client) handleEvent(raw any) {
 			if evt.Ephemeral.IsEphemeral {
 				seconds = int64(evt.Ephemeral.DisappearingTimer)
 			}
-			c.adoptTimer(context.Background(), evt.JID, seconds, evt.Timestamp.Unix())
+			c.adoptTimer(context.Background(), evt.JID, seconds, evt.Timestamp.Unix(), evt.Timestamp)
 		}
 		if evt.Name != nil {
 			_ = c.store.UpdateChatTitle(context.Background(), evt.JID.String(), evt.Name.Name)
@@ -938,7 +938,8 @@ func (c *Client) handleMessage(evt *waEvents.Message) {
 		// Either person in a one-to-one chat may set its timer this way; in a
 		// group the group's own settings do, so a member's message is not taken.
 		if oneToOne(evt.Info.Chat) {
-			c.adoptTimer(context.Background(), evt.Info.Chat, int64(protocol.GetEphemeralExpiration()), protocol.GetEphemeralSettingTimestamp())
+			c.linkChatIdentity(context.Background(), evt.Info.Chat, messageAltAddress(evt))
+			c.adoptTimer(context.Background(), evt.Info.Chat, int64(protocol.GetEphemeralExpiration()), protocol.GetEphemeralSettingTimestamp(), evt.Info.Timestamp)
 		}
 		return
 	}
@@ -1004,7 +1005,7 @@ func (c *Client) handleMessage(evt *waEvents.Message) {
 	// Every message in a timed chat carries the timer and when it was set,
 	// so a change made while this device was away still reaches it.
 	if info := messageContextInfo(evt.Message, false); info != nil && info.GetEphemeralSettingTimestamp() > 0 && oneToOne(evt.Info.Chat) {
-		c.adoptTimer(context.Background(), evt.Info.Chat, int64(info.GetExpiration()), info.GetEphemeralSettingTimestamp())
+		c.adoptTimer(context.Background(), evt.Info.Chat, int64(info.GetExpiration()), info.GetEphemeralSettingTimestamp(), evt.Info.Timestamp)
 	}
 	if err := c.store.UpsertMessage(context.Background(), msg, title, !msg.FromMe); err != nil {
 		c.emit(gateway.Event{Name: "daemon.error", Data: map[string]string{"message": "save message: " + err.Error()}})
@@ -1262,7 +1263,7 @@ func (c *Client) handleHistorySync(evt *waEvents.HistorySync) {
 		}
 		// The phone's record of the chat's timer; a newer one kept here stays.
 		if setAt := conversation.GetEphemeralSettingTimestamp(); setAt > 0 || conversation.GetEphemeralExpiration() > 0 {
-			c.adoptTimer(context.Background(), chatJID, int64(conversation.GetEphemeralExpiration()), setAt)
+			c.adoptTimer(context.Background(), chatJID, int64(conversation.GetEphemeralExpiration()), setAt, time.Time{})
 		}
 		for _, historyMessage := range conversation.GetMessages() {
 			parsed, err := c.wa.ParseWebMessage(chatJID, historyMessage.GetMessage())

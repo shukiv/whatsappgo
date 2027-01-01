@@ -74,9 +74,14 @@ func TestChatTimerFollowsTheNewerChange(t *testing.T) {
 	})
 	person := types.NewJID("15550000001", types.DefaultUserServer)
 	group := types.NewJID("120363000000000001", types.GroupServer)
+	sentAt := int64(0)
 	change := func(chat types.JID, id string, seconds uint32, setAt int64) {
+		sent := setAt
+		if sentAt != 0 {
+			sent = sentAt
+		}
 		c.handleMessage(&waEvents.Message{
-			Info: types.MessageInfo{MessageSource: types.MessageSource{Chat: chat, Sender: person}, ID: types.MessageID(id), Timestamp: time.Unix(setAt, 0)},
+			Info: types.MessageInfo{MessageSource: types.MessageSource{Chat: chat, Sender: person}, ID: types.MessageID(id), Timestamp: time.Unix(sent, 0)},
 			Message: &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{
 				Type: waE2E.ProtocolMessage_EPHEMERAL_SETTING.Enum(), EphemeralExpiration: proto.Uint32(seconds),
 				EphemeralSettingTimestamp: proto.Int64(setAt),
@@ -106,6 +111,19 @@ func TestChatTimerFollowsTheNewerChange(t *testing.T) {
 	})
 	if kept(person) != 604800 {
 		t.Fatalf("a message under a newer timer left the chat at %d", kept(person))
+	}
+	// A setting stamped later than its message cannot lock the timer: it
+	// counts as set when the message was sent, so a later change still wins.
+	sentAt = 4000
+	change(person, "ahead", 86400, 1<<40)
+	if seconds, setAt, _ := st.ChatDisappearing(ctx, person.String()); seconds != 86400 || setAt != 4000 {
+		t.Fatalf("a setting from the future was kept as %d set at %d", seconds, setAt)
+	}
+	sentAt = 0
+	change(person, "later", 0, 5000)
+	change(person, "absurd", 1<<31, 6000)
+	if kept(person) != 0 {
+		t.Fatalf("after a later change and an absurd one the chat is at %d", kept(person))
 	}
 	// The group's own change event is the group's word.
 	c.handleEvent(&waEvents.GroupInfo{JID: group, Timestamp: time.Unix(3000, 0),

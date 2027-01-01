@@ -358,6 +358,7 @@ func (c *Client) SendPromptAnswer(ctx context.Context, req gateway.PromptAnswerR
 			Text:        proto.String(chosen.Title),
 			ContextInfo: c.replyContext(ctx, req.ChatJID, req.MessageID),
 		}}
+		c.stampExpiration(ctx, chat, payload)
 		resp, err = c.wa.SendMessage(ctx, chat, payload)
 	}
 	if err != nil {

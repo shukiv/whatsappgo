@@ -473,8 +473,8 @@ func (s *Store) LinkChatAliases(ctx context.Context, canonicalJID, aliasJID stri
 	}
 	defer tx.Rollback()
 	if _, err := tx.ExecContext(ctx, `INSERT INTO chats
-	 (jid,title,local_title,avatar_path,last_message_id,last_message_at,last_message_preview,unread_count,read_through_at,muted_until,pinned,pinned_at,pin_action_at,favorite,archived,is_group,last_seen)
-	 SELECT ?,title,local_title,avatar_path,last_message_id,last_message_at,last_message_preview,unread_count,read_through_at,muted_until,pinned,pinned_at,pin_action_at,favorite,archived,is_group,last_seen
+	 (jid,title,local_title,avatar_path,last_message_id,last_message_at,last_message_preview,unread_count,read_through_at,muted_until,pinned,pinned_at,pin_action_at,favorite,archived,is_group,last_seen,disappearing_seconds,disappearing_set_at)
+	 SELECT ?,title,local_title,avatar_path,last_message_id,last_message_at,last_message_preview,unread_count,read_through_at,muted_until,pinned,pinned_at,pin_action_at,favorite,archived,is_group,last_seen,disappearing_seconds,disappearing_set_at
 	 FROM chats WHERE jid=? ON CONFLICT(jid) DO NOTHING`, canonicalJID, aliasJID); err != nil {
 		return err
 	}
@@ -492,11 +492,15 @@ func (s *Store) LinkChatAliases(ctx context.Context, canonicalJID, aliasJID stri
 	 read_through_at=MAX(read_through_at,COALESCE((SELECT read_through_at FROM chats WHERE jid=?),0)),
 	 muted_until=MAX(muted_until,COALESCE((SELECT muted_until FROM chats WHERE jid=?),0)),
 	 favorite=MAX(favorite,COALESCE((SELECT favorite FROM chats WHERE jid=?),0)),
+	 disappearing_seconds=CASE WHEN COALESCE((SELECT disappearing_set_at FROM chats WHERE jid=?),0)>disappearing_set_at
+	  OR (disappearing_set_at=0 AND disappearing_seconds=0)
+	  THEN COALESCE((SELECT disappearing_seconds FROM chats WHERE jid=?),disappearing_seconds) ELSE disappearing_seconds END,
+	 disappearing_set_at=MAX(disappearing_set_at,COALESCE((SELECT disappearing_set_at FROM chats WHERE jid=?),0)),
 	 archived=MIN(archived,COALESCE((SELECT archived FROM chats WHERE jid=?),archived)),
 	 is_group=MAX(is_group,COALESCE((SELECT is_group FROM chats WHERE jid=?),0)),
 	 last_seen=MAX(last_seen,COALESCE((SELECT last_seen FROM chats WHERE jid=?),0))
 	 WHERE jid=?`, aliasJID, aliasJID, aliasJID, aliasJID, aliasJID, aliasJID, aliasJID,
-		aliasJID, aliasJID, aliasJID, aliasJID, aliasJID, aliasJID, aliasJID, aliasJID, canonicalJID); err != nil {
+		aliasJID, aliasJID, aliasJID, aliasJID, aliasJID, aliasJID, aliasJID, aliasJID, aliasJID, aliasJID, aliasJID, canonicalJID); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, mergeAliasMessagesSQL, canonicalJID, aliasJID); err != nil {
@@ -2093,12 +2097,13 @@ func (s *Store) ExportChatTranscript(ctx context.Context, chatJID string, write 
 	return rows.Err()
 }
 
-// SetChatDisappearing records the disappearing-message timer WhatsApp is
-// keeping for a conversation, in seconds; zero means the feature is off.
-func (s *Store) SetChatDisappearing(ctx context.Context, chatJID string, seconds int64) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO chats(jid,title,disappearing_seconds) VALUES(?,?,?)
-	 ON CONFLICT(jid) DO UPDATE SET disappearing_seconds=excluded.disappearing_seconds`,
-		chatJID, displayJID(chatJID), seconds)
+// SetChatDisappearing records the disappearing-message timer this account
+// has just set for a conversation, in seconds (zero is off), and when. The
+// owner's own change is kept whatever was kept before.
+func (s *Store) SetChatDisappearing(ctx context.Context, chatJID string, seconds, setAt int64) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO chats(jid,title,disappearing_seconds,disappearing_set_at) VALUES(?,?,?,?)
+	 ON CONFLICT(jid) DO UPDATE SET disappearing_seconds=excluded.disappearing_seconds,disappearing_set_at=excluded.disappearing_set_at`,
+		chatJID, displayJID(chatJID), seconds, setAt)
 	return err
 }
 

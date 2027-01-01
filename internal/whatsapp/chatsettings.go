@@ -136,7 +136,7 @@ func (c *Client) SetChatDisappearing(ctx context.Context, chatJID string, second
 	if err := c.wa.SetDisappearingTimer(ctx, target, time.Duration(seconds)*time.Second, settingTS); err != nil {
 		return err
 	}
-	if _, err := c.store.SetChatDisappearingAt(ctx, c.store.CanonicalChatJID(ctx, chatJID), seconds, settingTS.Unix()); err != nil {
+	if err := c.store.SetChatDisappearing(ctx, c.store.CanonicalChatJID(ctx, chatJID), seconds, settingTS.Unix()); err != nil {
 		return err
 	}
 	c.emit(gateway.Event{Name: "chat.updated", Data: map[string]any{"jid": chatJID, "disappearing_seconds": seconds}})

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/shukiv/whatsappgo/internal/gateway"
 	"github.com/shukiv/whatsappgo/internal/model"
@@ -34,7 +35,7 @@ func (c *Client) readGroup(ctx context.Context, value string) (*types.GroupInfo,
 	if info.IsEphemeral {
 		seconds = int64(info.DisappearingTimer)
 	}
-	c.adoptTimer(ctx, jid, seconds, 0)
+	c.adoptTimer(ctx, jid, seconds, 0, time.Time{})
 	return info, nil
 }
 

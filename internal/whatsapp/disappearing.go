@@ -2,6 +2,7 @@ package whatsapp
 
 import (
 	"context"
+	"time"
 
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
@@ -76,9 +77,25 @@ func (c *Client) stampExpiration(ctx context.Context, chat types.JID, message *w
 	}
 }
 
+// maxTimer is the longest timer taken from a report: WhatsApp's longest is
+// 90 days, and a year leaves room for one it adds.
+const maxTimer = 366 * 24 * 60 * 60
+
 // adoptTimer keeps a chat's timer as a message or a change reports it, when
-// the report is newer than what is kept, and tells the windows.
-func (c *Client) adoptTimer(ctx context.Context, chat types.JID, seconds, setAt int64) bool {
+// the report is newer than what is kept, and tells the windows. A setting
+// cannot be later than the message that carries it (sentAt, the server's
+// time; zero for the phone's own history) or than now: a time ahead would
+// stop every later change from being taken.
+func (c *Client) adoptTimer(ctx context.Context, chat types.JID, seconds, setAt int64, sentAt time.Time) bool {
+	if seconds < 0 || seconds > maxTimer || setAt < 0 {
+		return false
+	}
+	if !sentAt.IsZero() && setAt > sentAt.Unix() {
+		setAt = sentAt.Unix()
+	}
+	if now := time.Now().Unix(); setAt > now {
+		setAt = now
+	}
 	chatJID := c.store.CanonicalChatJID(ctx, chat.String())
 	changed, err := c.store.SetChatDisappearingAt(ctx, chatJID, seconds, setAt)
 	if err != nil || !changed {
