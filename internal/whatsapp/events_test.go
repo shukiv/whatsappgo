@@ -2307,3 +2307,41 @@ func TestWithQuotedCopyReadsTheQuoteItCarries(t *testing.T) {
 		t.Fatalf("preview %q, sender %q (%q)", m.ReplyPreview, m.ReplySender, m.ReplySenderJID)
 	}
 }
+
+// A chat opened at a person's LID, as Reply privately does from a group,
+// finds the chat kept under their phone number, and the window is told the
+// list changed. Opening it again changes nothing and says nothing.
+func TestOpeningAChatAtTheOtherAddressFindsTheKeptOne(t *testing.T) {
+	st, err := localstore.OpenMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	ctx := context.Background()
+	const phone, lid = "15550000001@s.whatsapp.net", "100000000000099@lid"
+	if err := st.UpsertMessage(ctx, model.Message{ID: "p1", ChatJID: phone, SenderJID: phone, Timestamp: 1, Kind: "text", Body: "earlier", Status: "received"}, "Dana Test", true); err != nil {
+		t.Fatal(err)
+	}
+	c := &Client{store: st, subs: make(map[uint64]func(gateway.Event)), lookupIdentity: func(_ context.Context, jid types.JID) types.JID {
+		if jid.String() == lid {
+			return types.NewJID("15550000001", types.DefaultUserServer)
+		}
+		return types.JID{}
+	}}
+	var updates []string
+	c.Subscribe(func(event gateway.Event) {
+		if event.Name == "chat.updated" {
+			updates = append(updates, event.Data.(map[string]string)["jid"])
+		}
+	})
+	c.LinkChatIdentity(ctx, lid)
+	page, err := st.ListMessages(ctx, lid, 0, 10)
+	if err != nil || len(page.Messages) != 1 || page.Messages[0].ID != "p1" {
+		t.Fatalf("the chat at the LID shows %#v (%v)", page.Messages, err)
+	}
+	c.LinkChatIdentity(ctx, lid)
+	c.LinkChatIdentity(ctx, "120363000000000001@g.us")
+	if len(updates) != 1 || updates[0] != lid {
+		t.Fatalf("chat.updated for %v", updates)
+	}
+}

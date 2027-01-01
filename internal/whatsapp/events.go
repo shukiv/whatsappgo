@@ -738,6 +738,30 @@ func (c *Client) linkChatIdentity(ctx context.Context, chat, alt types.JID) {
 	_ = c.store.LinkChatAliases(ctx, lid.String(), pn.String())
 }
 
+var _ gateway.ChatIdentityLinker = (*Client)(nil)
+
+// LinkChatIdentity links a person's two addresses before their chat is read,
+// as a message from them would. Reply privately opens the writer's chat at the
+// address the group gave them, their LID; their chat was kept under their
+// phone number, and the store, which had not yet seen the two together,
+// opened an empty second chat. The window is told when the list changed.
+func (c *Client) LinkChatIdentity(ctx context.Context, chatJID string) {
+	chat, err := types.ParseJID(chatJID)
+	if err != nil || c.store == nil || (chat.Server != types.HiddenUserServer && chat.Server != types.DefaultUserServer) {
+		return
+	}
+	chat = chat.ToNonAD()
+	other := c.mappedIdentity(ctx, chat)
+	if other.IsEmpty() {
+		return
+	}
+	before := c.store.CanonicalChatJID(ctx, other.String())
+	c.linkChatIdentity(ctx, chat, other)
+	if after := c.store.CanonicalChatJID(ctx, other.String()); after != before {
+		c.emit(gateway.Event{Name: "chat.updated", Data: map[string]string{"jid": after}})
+	}
+}
+
 // mappedIdentity asks the device's own table for a user's other address.
 func (c *Client) mappedIdentity(ctx context.Context, jid types.JID) types.JID {
 	if c.lookupIdentity != nil {

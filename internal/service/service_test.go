@@ -83,6 +83,51 @@ func TestMessagesListNamesGroupSendersAsTheAddressBookDoes(t *testing.T) {
 	}
 }
 
+// identityLinkingGateway links a LID to the phone number its chat was kept
+// under, as the WhatsApp client does from its own table.
+type identityLinkingGateway struct {
+	fakeGateway
+	store  *store.Store
+	linked []string
+}
+
+func (g *identityLinkingGateway) LinkChatIdentity(ctx context.Context, chatJID string) {
+	g.linked = append(g.linked, chatJID)
+	_ = g.store.LinkChatAliases(ctx, chatJID, "15550000001@s.whatsapp.net")
+}
+
+// Reply privately opens the writer's chat at the address the group gave
+// them; opening it links that address first, so it finds the chat kept under
+// their phone number. Paging back through it does not link again.
+func TestOpeningAChatLinksThePersonsOtherAddress(t *testing.T) {
+	st, err := store.Open("file:" + t.Name() + "?mode=memory&cache=shared")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	if err := st.UpsertMessage(ctx, model.Message{ID: "p1", ChatJID: "15550000001@s.whatsapp.net", SenderJID: "15550000001@s.whatsapp.net",
+		Timestamp: 1, Kind: "text", Body: "earlier", Status: "received"}, "Dana Test", true); err != nil {
+		t.Fatal(err)
+	}
+	gw := &identityLinkingGateway{store: st}
+	svc := New(st, gw, events.New())
+	defer svc.Close()
+	result, err := svc.Handle(ctx, "messages.list", json.RawMessage(`{"chat_jid":"100000000000099@lid","limit":10}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page := result.(model.MessagePage); len(page.Messages) != 1 || page.Messages[0].ID != "p1" {
+		t.Fatalf("the chat opened at the LID shows %#v", page.Messages)
+	}
+	if _, err := svc.Handle(ctx, "messages.list", json.RawMessage(`{"chat_jid":"100000000000099@lid","before":5,"limit":10}`)); err != nil {
+		t.Fatal(err)
+	}
+	if len(gw.linked) != 1 || gw.linked[0] != "100000000000099@lid" {
+		t.Fatalf("linked %v", gw.linked)
+	}
+}
+
 func TestStarredMessagesNameGroupSendersAsTheAddressBookDoes(t *testing.T) {
 	st, err := store.Open("file:" + t.Name() + "?mode=memory&cache=shared")
 	if err != nil {
