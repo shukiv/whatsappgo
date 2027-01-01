@@ -593,7 +593,8 @@ ApplicationWindow {
         objectName: "toolTipStyle"
         Component {
             id: toolTipBox
-            Rectangle { color: "#242626"; radius: 4 }
+            // Web turns its tips light in the dark theme.
+            Rectangle { color: Theme.dark && !Theme.androidPalette ? "#EEEEEE" : "#242626"; radius: 4 }
         }
         Component {
             id: toolTipWords
@@ -602,7 +603,7 @@ ApplicationWindow {
                 text: tip.text
                 // No tip here is markup; names in tips must never be.
                 textFormat: Text.PlainText
-                color: "#FFFFFF"
+                color: Theme.dark && !Theme.androidPalette ? "#0A0A0A" : "#FFFFFF"
                 font.pixelSize: 13
                 wrapMode: Text.Wrap
             }

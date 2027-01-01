@@ -2374,10 +2374,10 @@ ApplicationWindow {
                 const QString webLightQuotes = quotes();
                 theme->setProperty("preferredMode", previousMode);
                 if (androidDark != QStringLiteral("#0a1014 #0a1014 #20272b #20272b #144d37 #21c063 #12181c #8d9599 #12181c #f7f8fa")
-                        || webDark != QStringLiteral("#0b141a #111b21 #202c33 #202c33 #005c4b #00a884 #202c33 #8696a0 #202c33 #e9edef")
+                        || webDark != QStringLiteral("#161717 #161717 #242626 #242626 #144d37 #21c063 #1d1f1f #abacac #1d1f1f #fafafa")
                         || androidLight != webLight
                         || androidDarkQuotes != QStringLiteral("#1d2429 #134333 #8d9599 #a1b4ad #a6e5c0 #21c063 #dbd3ff #a791ff")
-                        || webDarkQuotes != QStringLiteral("#111b21 #111b21 #8696a0 #8696a0 #00a884 #00a884 #00a884 #00a884")
+                        || webDarkQuotes != QStringLiteral("#111b21 #111b21 #abacac #abacac #21c063 #21c063 #21c063 #21c063")
                         || androidLightQuotes != QStringLiteral("#f6f5f4 #d6f3cf #5b6368 #4d5c56 #144634 #1daa61 #28285a #5e47de")
                         || webLightQuotes != QStringLiteral("#f6f5f4 #f0efed #626262 #54545a #c4532d #c4532d #027eb5 #027eb5")) {
                     qWarning() << "palettes: Android dark" << androidDark << "Web dark" << webDark

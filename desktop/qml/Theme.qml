@@ -52,39 +52,39 @@ QtObject {
     // The light tokens follow the current WhatsApp Web surfaces rather than
     // the older blue-grey/teal palette. Dark mode retains the familiar
     // high-contrast linked-device palette until it is measured independently.
-    readonly property color primary: androidDark ? "#21C063" : dark ? "#00A884" : "#1DAA61"
+    readonly property color primary: dark ? "#21C063" : "#1DAA61"
     readonly property color primaryText: "#FFFFFF"
     readonly property color primaryContainer: dark ? "#005C4B" : "#D9FDD3"
     // QML reserves onXxx names for signal handlers.
     readonly property color primaryContainerText: dark ? "#E9EDEF" : "#0A0A0A"
-    readonly property color navigation: androidDark ? "#0A1014" : dark ? "#111B21" : "#F7F5F3"
-    readonly property color navigationSelected: dark ? "#2A3942" : "#E4E2DF"
-    readonly property color navigationHover: dark ? "#26343C" : "#ECEAE7"
-    readonly property color navigationPressed: dark ? "#31414A" : "#DCDAD7"
-    readonly property color surface: androidDark ? "#0A1014" : dark ? "#111B21" : "#FFFFFF"
-    readonly property color surfaceRaised: androidDark ? "#20272B" : dark ? "#202C33" : "#FFFFFF"
-    readonly property color surfaceMuted: dark ? "#2A3942" : "#F6F5F4"
-    readonly property color chatBackground: androidDark ? "#0A1014" : dark ? "#0B141A" : "#F5F1EB"
-    readonly property color emptyBackground: androidDark ? "#0A1014" : dark ? "#0B141A" : "#F7F5F3"
-    readonly property color composer: androidDark ? "#20272B" : dark ? "#202C33" : "#FFFFFF"
-    readonly property color input: dark ? "#2A3942" : "#FFFFFF"
-    readonly property color text: dark ? "#E9EDEF" : "#0A0A0A"
-    readonly property color textMuted: androidDark ? "#8D9599" : dark ? "#8696A0" : "#54545A"
+    readonly property color navigation: androidDark ? "#0A1014" : dark ? "#1D1F1F" : "#F7F5F3"
+    readonly property color navigationSelected: androidDark ? "#2A3942" : dark ? "#343636" : "#E4E2DF"
+    readonly property color navigationHover: androidDark ? "#26343C" : dark ? "#2E2F2F" : "#ECEAE7"
+    readonly property color navigationPressed: androidDark ? "#31414A" : dark ? "#343636" : "#DCDAD7"
+    readonly property color surface: androidDark ? "#0A1014" : dark ? "#161717" : "#FFFFFF"
+    readonly property color surfaceRaised: androidDark ? "#20272B" : dark ? "#1D1F1F" : "#FFFFFF"
+    readonly property color surfaceMuted: androidDark ? "#2A3942" : dark ? "#2E2F2F" : "#F6F5F4"
+    readonly property color chatBackground: androidDark ? "#0A1014" : dark ? "#161717" : "#F5F1EB"
+    readonly property color emptyBackground: androidDark ? "#0A1014" : dark ? "#161717" : "#F7F5F3"
+    readonly property color composer: androidDark ? "#20272B" : dark ? "#242626" : "#FFFFFF"
+    readonly property color input: androidDark ? "#2A3942" : dark ? "#2E2F2F" : "#FFFFFF"
+    readonly property color text: androidDark ? "#E9EDEF" : dark ? "#FAFAFA" : "#0A0A0A"
+    readonly property color textMuted: androidDark ? "#8D9599" : dark ? "#ABACAC" : "#54545A"
     // The small marks along a chat row - pinned, muted, and the rest. WhatsApp
     // Web draws these a shade lighter than its secondary text.
-    readonly property color iconMuted: dark ? "#8696A0" : "#666666"
+    readonly property color iconMuted: androidDark ? "#8696A0" : dark ? "#A5A5A5" : "#666666"
     // The date pill between one day of a conversation and the next. WhatsApp
     // Web floats it over the wallpaper: white in the light theme, and the same
     // panel colour it uses for received bubbles in the dark one.
-    readonly property color daySeparator: androidDark ? "#12181C" : dark ? "#202C33" : "#FFFFFF"
+    readonly property color daySeparator: androidDark ? "#12181C" : dark ? "#1D1F1F" : "#FFFFFF"
     // The encryption notice at the top of a chat, sampled off the app.
     readonly property color encryptionNotice: androidDark ? "#12181C" : androidLight ? "#FFF0D4" : daySeparator
-    readonly property color encryptionNoticeText: androidDark ? "#FFD279" : androidLight ? "#5B6368" : textMuted
-    readonly property color unreadSeparator: androidDark ? "#12181C" : dark ? "#202C33" : "#FFFFFF"
+    readonly property color encryptionNoticeText: androidDark ? "#FFD279" : androidLight ? "#5B6368" : dark ? "#A5A5A5" : textMuted
+    readonly property color unreadSeparator: androidDark ? "#12181C" : dark ? "#1D1F1F" : "#FFFFFF"
     readonly property color unreadSeparatorText: androidDark ? "#F7F8FA" : text
     readonly property color unreadSeparatorBand: dark ? "#33202C33" : "#08000000"
-    readonly property color border: dark ? "#2A3942" : "#DDDAD6"
-    readonly property color icon: dark ? "#AEBAC1" : "#54545A"
+    readonly property color border: androidDark ? "#2A3942" : dark ? "#343636" : "#DDDAD6"
+    readonly property color icon: androidDark ? "#AEBAC1" : dark ? "#A5A5A5" : "#54545A"
     readonly property color avatar: dark ? "#374248" : "#E7E5E2"
     readonly property color avatarText: dark ? "#DDE5EA" : "#54545A"
     // WhatsApp Web's default-avatar colours (light theme), picked by the last
@@ -123,8 +123,8 @@ QtObject {
         const colors = dark ? senderColorsDark : senderColorsLight
         return colors[hash % colors.length]
     }
-    readonly property color incomingBubble: androidDark ? "#20272B" : dark ? "#202C33" : "#FFFFFF"
-    readonly property color outgoingBubble: androidDark ? "#144D37" : dark ? "#005C4B" : "#D9FDD3"
+    readonly property color incomingBubble: androidDark ? "#20272B" : dark ? "#242626" : "#FFFFFF"
+    readonly property color outgoingBubble: dark ? "#144D37" : "#D9FDD3"
     readonly property color bubbleBorder: dark ? "#00000000" : "#14000000"
     readonly property color replyBackground: dark ? "#111B21" : "#F0EFED"
     // The quoted message inside a bubble. WhatsApp's Android app, dark, gives
@@ -154,7 +154,7 @@ QtObject {
     readonly property color voicePlayed: "#4FC3F7"
     // A link inside a bubble is drawn a shade deeper than the accent green so it
     // stays legible on the outgoing bubble's pale fill.
-    readonly property color link: dark ? "#53BDEB" : "#1B8755"
+    readonly property color link: androidDark ? "#53BDEB" : dark ? "#21C063" : "#1B8755"
     // A phone draws what a message names the way WhatsApp's app does: a link
     // green and underlined, a number, an address or a date in the text's own
     // colour with a dotted line under it. A desktop keeps Web's links. Not
@@ -187,11 +187,11 @@ QtObject {
     readonly property color touchSelection: dark ? "#3321C063" : "#3325D366"
     // Chat-filter pills. The live client draws one hairline for every state and
     // marks the selected filter with the fill and a darker green label.
-    readonly property color filterChipBorder: dark ? "#3B4A54" : "#33000000"
-    readonly property color filterChipSelectedText: dark ? "#E9EDEF" : "#15603E"
-    readonly property color selectedRow: dark ? "#2A3942" : "#F6F5F4"
-    readonly property color hoverRow: dark ? "#26343C" : "#F7F5F3"
-    readonly property color pressedRow: dark ? "#31414A" : "#EEECE9"
+    readonly property color filterChipBorder: androidDark ? "#3B4A54" : dark ? "#2E2F2F" : "#33000000"
+    readonly property color filterChipSelectedText: androidDark ? "#E9EDEF" : dark ? "#D9FDD3" : "#15603E"
+    readonly property color selectedRow: androidDark ? "#2A3942" : dark ? "#2E2F2F" : "#F6F5F4"
+    readonly property color hoverRow: androidDark ? "#26343C" : dark ? "#2E2F2F" : "#F7F5F3"
+    readonly property color pressedRow: androidDark ? "#31414A" : dark ? "#343636" : "#EEECE9"
     readonly property color scrollbarHandle: dark ? "#667781" : "#8D8B88"
     readonly property color scrollbarHandleHover: dark ? "#AEBAC1" : "#666461"
     // WhatsApp Web keeps the light-theme doodles faint so the canvas reads as
@@ -435,7 +435,9 @@ QtObject {
     // The phone keeps the app's box at the body's size.
     readonly property string inlineCodeStyle: androidPalette
         ? "background-color:" + (dark ? "#2a3237" : "#eceff1") + ";"
-        : dark ? "background-color:#2a3237;font-size:13px;"
+        // Web's dark: #1d1e1e with #a5a5a5 in a received bubble, #103e2c
+        // with #9fb2ab in a sent one; black at 19% and white at 60% give both.
+        : dark ? "background-color:#30000000;color:#99ffffff;font-size:13px;"
         : "background-color:#0a0b141a;color:#a60b141a;font-size:13px;"
     // A ``` block is monospace on the bubble itself, without the inline box.
     readonly property var blockTags: ["<code style=\"" + monoFamilies + "\">", "</code>"]
