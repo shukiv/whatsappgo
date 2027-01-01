@@ -2354,3 +2354,45 @@ func TestAReplyKeepsItsCopyOfAQuoteFromElsewhere(t *testing.T) {
 		t.Fatalf("the detail reads %q (%v)", detail.ReplyPreview, err)
 	}
 }
+
+// A reply's copy of its quote keeps nothing of a message deleted for
+// everyone or of a view-once one, whenever that becomes known.
+func TestAReplysCopyKeepsNothingOfADeletedOrViewOnceQuote(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	const chat, group = "15550000001@s.whatsapp.net", "120363000000000001@g.us"
+	upsert := func(m model.Message) {
+		t.Helper()
+		if err := s.UpsertMessage(ctx, m, "C", false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reply := func(id, quotes, copy string, viewOnce bool) model.Message {
+		return model.Message{ID: id, ChatJID: chat, Timestamp: 20, Kind: "text", Body: "Privately", FromMe: true, Status: "sent",
+			ReplyTo: quotes, ReplyPreview: copy, ReplySenderJID: "15550000003@s.whatsapp.net", ReplyViewOnce: viewOnce}
+	}
+	upsert(model.Message{ID: "g1", ChatJID: group, Timestamp: 10, Kind: "text", Body: "Plan A", SenderJID: "15550000003@s.whatsapp.net", Status: "read"})
+	upsert(reply("r1", "g1", "Plan A", false))
+	if err := s.MarkRevoked(ctx, group, "g1"); err != nil {
+		t.Fatal(err)
+	}
+	upsert(reply("r2", "g2", "Secret caption", false))
+	upsert(model.Message{ID: "g2", ChatJID: group, Timestamp: 11, Kind: "view_once", SenderJID: "15550000003@s.whatsapp.net", Status: "read"})
+	upsert(reply("r3", "x3", "Old words", false))
+	upsert(reply("r3", "x3", "", true))
+	page, err := s.ListMessages(ctx, chat, 0, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, m := range page.Messages {
+		got[m.ID] = m.ReplyPreview
+	}
+	if got["r1"] != "This message was deleted" || got["r2"] != "View once message" || got["r3"] != "View once message" {
+		t.Fatalf("the list reads r1 %q, r2 %q, r3 %q", got["r1"], got["r2"], got["r3"])
+	}
+	var kept int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM messages WHERE reply_copy IN ('Plan A','Secret caption','Old words')`).Scan(&kept); err != nil || kept != 0 {
+		t.Fatalf("%d copies kept the words (%v)", kept, err)
+	}
+}

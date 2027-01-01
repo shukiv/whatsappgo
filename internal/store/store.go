@@ -599,8 +599,10 @@ const mergeAliasMessagesSQL = `INSERT INTO messages
    WHEN messages.status='delivered' OR excluded.status='delivered' THEN 'delivered'
    WHEN messages.status='sent' OR excluded.status='sent' THEN 'sent' ELSE messages.status END,
  reply_to=COALESCE(NULLIF(messages.reply_to,''),excluded.reply_to),
- reply_copy=COALESCE(NULLIF(messages.reply_copy,''),excluded.reply_copy),
- reply_copy_sender=COALESCE(NULLIF(messages.reply_copy_sender,''),excluded.reply_copy_sender),
+ reply_copy=CASE WHEN messages.reply_view_once OR excluded.reply_view_once THEN ''
+   ELSE COALESCE(NULLIF(messages.reply_copy,''),excluded.reply_copy) END,
+ reply_copy_sender=CASE WHEN messages.reply_view_once OR excluded.reply_view_once THEN ''
+   ELSE COALESCE(NULLIF(messages.reply_copy_sender,''),excluded.reply_copy_sender) END,
  media_mime=COALESCE(NULLIF(messages.media_mime,''),excluded.media_mime),
  media_name=COALESCE(NULLIF(messages.media_name,''),excluded.media_name),
  media_path=COALESCE(NULLIF(messages.media_path,''),excluded.media_path),
@@ -745,8 +747,11 @@ func (s *Store) UpsertMessage(ctx context.Context, msg model.Message, chatTitle 
    WHEN excluded.link_thumbnail<>'' THEN excluded.link_thumbnail ELSE messages.link_thumbnail END,
   media_duration=CASE WHEN excluded.media_duration>0 THEN excluded.media_duration ELSE messages.media_duration END,
   timer_seconds=excluded.timer_seconds,
-  reply_copy=CASE WHEN excluded.reply_copy<>'' THEN excluded.reply_copy ELSE messages.reply_copy END,
-  reply_copy_sender=CASE WHEN excluded.reply_copy_sender<>'' THEN excluded.reply_copy_sender ELSE messages.reply_copy_sender END,
+  -- A quote of a view-once message keeps no copy, whichever side knew it.
+  reply_copy=CASE WHEN messages.reply_view_once OR excluded.reply_view_once THEN ''
+    WHEN excluded.reply_copy<>'' THEN excluded.reply_copy ELSE messages.reply_copy END,
+  reply_copy_sender=CASE WHEN messages.reply_view_once OR excluded.reply_view_once THEN ''
+    WHEN excluded.reply_copy_sender<>'' THEN excluded.reply_copy_sender ELSE messages.reply_copy_sender END,
   gif_playback=MAX(messages.gif_playback,excluded.gif_playback),
   reply_view_once=MAX(messages.reply_view_once,excluded.reply_view_once),
   audio_waveform=CASE WHEN excluded.audio_waveform IS NOT NULL THEN excluded.audio_waveform ELSE messages.audio_waveform END,
@@ -1283,11 +1288,13 @@ func (s *Store) ListMessagesBefore(ctx context.Context, chatJID string, before i
 		m.AudioWaveform = unpackWaveform(waveform)
 		m.Mentions = unpackMentions(mentions)
 		m.Prompt = unpackPrompt(prompt)
-		if m.ReplyTo != "" && quotedKind == "" && replyCopy != "" {
-			// Not quoted from this chat's stored messages: the reply's own copy.
-			m.ReplyPreview, m.ReplySenderJID = replyCopy, replyCopySender
-		} else if m.ReplyTo != "" {
-			m.ReplyPreview = preview(model.Message{Kind: quotedKind, Body: quotedBody})
+		if m.ReplyTo != "" {
+			if quotedKind == "" && replyCopy != "" {
+				// Not quoted from this chat's stored messages: the reply's own copy.
+				m.ReplyPreview, m.ReplySenderJID = replyCopy, replyCopySender
+			} else {
+				m.ReplyPreview = preview(model.Message{Kind: quotedKind, Body: quotedBody})
+			}
 			m.ReplyViewOnce = m.ReplyViewOnce || quotedKind == "view_once"
 			if m.ReplyViewOnce {
 				m.ReplyPreview = "View once message"
@@ -2587,6 +2594,12 @@ func (s *Store) MarkRevoked(ctx context.Context, chatJID, messageID string) erro
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE messages SET revoked=1,body='',mentions='',kind=CASE WHEN kind='view_once' THEN kind ELSE 'revoked' END WHERE chat_jid=? AND id=?`, chatJID, messageID); err != nil {
+		return err
+	}
+	// Replies elsewhere that carry a copy of it (a private reply to a group's
+	// message) stop showing its words.
+	if _, err := tx.ExecContext(ctx, `UPDATE messages SET reply_copy='This message was deleted'
+ WHERE reply_to=? AND reply_copy<>'' AND chat_jid<>?`, messageID, chatJID); err != nil {
 		return err
 	}
 	return tx.Commit()
