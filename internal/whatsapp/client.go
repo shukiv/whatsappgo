@@ -96,6 +96,8 @@ type Client struct {
 	// prepareClient adjusts each whatsmeow client before it is used. Tests
 	// keep it off the network; production clients leave it nil.
 	prepareClient func(*whatsmeow.Client)
+	// family dials the websocket; it outlives a device renewed after logout.
+	family        *addressFamily
 	fetchAppState func(context.Context, appstate.WAPatchName, bool, bool) error
 	sendAppState  func(context.Context, appstate.PatchInfo) error
 	// lookupIdentity answers with a user's other address. It stands in for
@@ -164,6 +166,11 @@ func (c *Client) useDevice(device *waStore.Device) {
 	// Required for the one-time call-history recovery sync. Without this,
 	// whatsmeow intentionally suppresses generic app-state events on snapshots.
 	wa.EmitAppStateEventsOnFullSync = true
+	if c.family == nil {
+		c.family = newAddressFamily()
+	}
+	wa.SetWebsocketHTTPClient(c.family.client())
+	wa.AutoReconnectHook = c.family.failed(wa)
 	wa.AddEventHandler(c.handleEvent)
 	if c.prepareClient != nil {
 		c.prepareClient(wa)
@@ -245,6 +252,12 @@ func (c *Client) Connect(ctx context.Context) error {
 }
 
 func (c *Client) connectNow(ctx context.Context) error {
+	// A linked device's first connection that fails, as on a phone that has
+	// just changed networks, is tried again in the background like a dropped
+	// one; without this whatsmeow gave up after one attempt and nothing
+	// arrived. Not while pairing: whatsmeow would not retry an unlinked
+	// device, and the failure would go unreported.
+	c.wa.InitialAutoReconnect = c.wa.Store.ID != nil
 	if err := c.wa.Connect(); err != nil {
 		c.setStatus(func(s *model.ConnectionStatus) { s.State = "error"; s.LastError = err.Error() })
 		return err

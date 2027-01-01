@@ -38,7 +38,8 @@ public class ConnectionService extends Service
         Notification notification = new Notification.Builder(this, Notifications.CHANNEL_CONNECTION)
             .setSmallIcon(Notifications.smallIcon(this))
             .setContentTitle("WhatsAppGo")
-            .setContentText("Connected, so new messages arrive")
+            // Not "Connected": this notice does not follow the connection.
+            .setContentText("Staying connected so new messages arrive")
             .setContentIntent(PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE))
             .setOngoing(true)
             .build();
