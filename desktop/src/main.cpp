@@ -5819,6 +5819,24 @@ QtObject {
         }
 
         QQmlComponent messageComponent(&engine, QUrl(QStringLiteral("qrc:/qt/qml/org/whatsappgo/qml/MessageDelegate.qml")));
+        // A group's timer notice names someone by their number when this
+        // phone has not saved them, even when their address hides it.
+        QString groupNotice;
+        {
+            std::unique_ptr<QObject> notice(messageComponent.createWithInitialProperties({
+                {QStringLiteral("width"), 800},
+                {QStringLiteral("modelData"), QVariantMap{
+                    {QStringLiteral("id"), QStringLiteral("timer-3000000-604800")},
+                    {QStringLiteral("chat_jid"), QStringLiteral("120363000000000001@g.us")},
+                    {QStringLiteral("sender_jid"), QStringLiteral("100000000000099@lid")},
+                    {QStringLiteral("sender_phone"), QStringLiteral("+1 555-000-0003")},
+                    {QStringLiteral("kind"), QStringLiteral("timer")},
+                    {QStringLiteral("timer_seconds"), 604800},
+                    {QStringLiteral("timestamp"), 0},
+                    {QStringLiteral("status"), QStringLiteral("received")}}}}));
+            QCoreApplication::processEvents();
+            groupNotice = notice ? notice->property("timerNoticeWords").toString() : QString();
+        }
         const auto shortLine = QStringLiteral("This is one short quoted line.");
         const auto multiline = QStringList(10, shortLine).join(QLatin1Char('\n'));
         const QVariantMap message{
@@ -5912,6 +5930,8 @@ QtObject {
                 && note(ownVoiceUnmarked, "our own recording not marked as waiting")
                 && note(deletedMarked, "a deleted last message has no no-entry mark in the list")
                 && note(noticePlain, "a timer notice in the list has a \"You:\" or ticks")
+                && note(groupNotice.startsWith(QStringLiteral("+1 555-000-0003 turned on disappearing messages. New messages will disappear from this chat 7 days")),
+                        "a group's timer notice does not name an unsaved member by number")
                 && note(bubble && bubble->width() < 360.0, "bubble width")
                 && note(tail && qFuzzyIsNull(tail->rotation()) && tail->z() >= 0.0, "bubble tail")
                 && note(runTailHidden, "a bubble that continues a run has a tail or a square corner")

@@ -659,7 +659,9 @@ Item {
         const number = jid.endsWith("@s.whatsapp.net") ? "+" + user : ""
         if (!String(modelData.chat_jid || "").endsWith("@g.us") && chatTitle !== "")
             return /^[0-9]{6,}$/.test(chatTitle) ? "+" + chatTitle : chatTitle
-        return String(modelData.sender_contact || "") || String(modelData.sender_name || "") || number || qsTr("Someone")
+        // As a group names a writer: their saved name, else their number.
+        return String(modelData.sender_contact || "") || String(modelData.sender_phone || "")
+            || String(modelData.sender_name || "") || number || qsTr("Someone")
     }
     function timerDuration(seconds) {
         if (seconds === 86400)

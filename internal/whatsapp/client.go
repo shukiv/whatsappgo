@@ -429,6 +429,9 @@ func (c *Client) SendText(ctx context.Context, req gateway.TextRequest) (model.M
 		quoteChatJID = req.ChatJID
 	}
 	quote := c.replyContextIn(ctx, req.ChatJID, quoteChatJID, req.ReplyTo)
+	if quote == nil {
+		req.ReplyTo = ""
+	}
 	if quote != nil && quoteChatJID != req.ChatJID {
 		// A reply to another chat's message (a group's, privately, or a
 		// status) says which chat it quotes.
@@ -1446,10 +1449,15 @@ func (c *Client) replyContextIn(ctx context.Context, destination, chatJID, reply
 	if replyTo == "" {
 		return nil
 	}
+	quoted, err := c.store.GetMessage(ctx, chatJID, replyTo)
+	// A timer notice is this app's own note, not a message WhatsApp knows.
+	if err == nil && quoted.Kind == "timer" {
+		return nil
+	}
 	// No RemoteJID: that names another chat the quote comes from, and a
 	// phone given this chat there took the quote for one from elsewhere.
 	info := &waE2E.ContextInfo{StanzaID: proto.String(replyTo)}
-	if quoted, err := c.store.GetMessage(ctx, chatJID, replyTo); err == nil {
+	if err == nil {
 		if participant := c.quotedParticipant(ctx, destination, chatJID, quoted); participant != "" {
 			info.Participant = proto.String(participant)
 		}

@@ -1218,7 +1218,7 @@ func (s *Store) ListMessagesBefore(ctx context.Context, chatJID string, before i
 		// unread total to locate the boundary, excluding outgoing messages and
 		// protocol rows. Do not invent a boundary if that history is not local.
 		err := tx.QueryRowContext(ctx, `SELECT unread_count, COALESCE(CASE WHEN unread_count>0 THEN (
-		 SELECT id FROM messages WHERE chat_jid=? AND from_me=0 AND kind NOT IN ('unknown','system','')
+		 SELECT id FROM messages WHERE chat_jid=? AND from_me=0 AND kind NOT IN ('unknown','system','timer','')
 		 ORDER BY timestamp DESC,id DESC LIMIT 1 OFFSET
 		 (SELECT MAX(unread_count-1,0) FROM chats WHERE jid=?)
 		) END,'') FROM chats WHERE jid=?`, chatJID, chatJID, chatJID).Scan(&page.UnreadCount, &page.FirstUnreadID)
@@ -1428,19 +1428,21 @@ func (s *Store) OldestMessage(ctx context.Context, chatJID string) (model.Messag
 	var m model.Message
 	err := s.db.QueryRowContext(ctx, `SELECT id,chat_jid,sender_jid,sender_name,timestamp,kind,body,from_me,status,
  reply_to,edited,revoked,media_mime,media_name,media_path,media_thumbnail,media_size
- FROM messages WHERE chat_jid=? AND kind NOT IN ('unknown','') ORDER BY timestamp ASC,id ASC LIMIT 1`, chatJID).Scan(
+ FROM messages WHERE chat_jid=? AND kind NOT IN ('unknown','timer','') ORDER BY timestamp ASC,id ASC LIMIT 1`, chatJID).Scan(
 		&m.ID, &m.ChatJID, &m.SenderJID, &m.SenderName, &m.Timestamp, &m.Kind, &m.Body, &m.FromMe, &m.Status,
 		&m.ReplyTo, &m.Edited, &m.Revoked, &m.MediaMIME, &m.MediaName, &m.MediaPath, &m.MediaThumbnail, &m.MediaSize)
 	return m, err
 }
 
 // NewestMessage is the anchor WhatsApp wants when a conversation is archived
-// or marked read: its app-state patches carry the last message's key.
+// or marked read: its app-state patches carry the last message's key. A timer
+// notice is this app's own note and its key is not WhatsApp's, so it is never
+// an anchor; nor for OldestMessage, the anchor of a history request.
 func (s *Store) NewestMessage(ctx context.Context, chatJID string) (model.Message, error) {
 	chatJID = s.canonicalChatJID(ctx, chatJID)
 	var m model.Message
 	err := s.db.QueryRowContext(ctx, `SELECT id,chat_jid,sender_jid,timestamp,from_me
- FROM messages WHERE chat_jid=? AND kind NOT IN ('unknown','') ORDER BY timestamp DESC,id DESC LIMIT 1`, chatJID).Scan(
+ FROM messages WHERE chat_jid=? AND kind NOT IN ('unknown','timer','') ORDER BY timestamp DESC,id DESC LIMIT 1`, chatJID).Scan(
 		&m.ID, &m.ChatJID, &m.SenderJID, &m.Timestamp, &m.FromMe)
 	return m, err
 }
@@ -1801,7 +1803,7 @@ func (s *Store) MarkChatReadThrough(ctx context.Context, chatJID string, through
 	 unread_count=CASE
 	  WHEN EXISTS(SELECT 1 FROM messages r WHERE r.chat_jid=chats.jid AND r.from_me=0 AND r.status IN ('read','played'))
 	  THEN (SELECT COUNT(*) FROM messages m WHERE m.chat_jid=chats.jid AND m.from_me=0
-	        AND m.kind NOT IN ('unknown','system','') AND m.timestamp>(
+	        AND m.kind NOT IN ('unknown','system','timer','') AND m.timestamp>(
 	          SELECT MAX(r.timestamp) FROM messages r WHERE r.chat_jid=chats.jid AND r.from_me=0 AND r.status IN ('read','played')))
 	  WHEN last_message_at<=? THEN 0 ELSE unread_count END,
 	 read_through_at=MAX(read_through_at,?)
@@ -1832,7 +1834,7 @@ func (s *Store) ApplyHistoryReadState(ctx context.Context, chatJID string, unrea
 	// An empty answer means this device holds fewer messages than the phone
 	// counts as unread, so there is nothing here that was read.
 	err := s.db.QueryRowContext(ctx, `SELECT timestamp FROM messages
-	 WHERE chat_jid=? AND from_me=0 AND kind NOT IN ('unknown','system','') AND timestamp<=?
+	 WHERE chat_jid=? AND from_me=0 AND kind NOT IN ('unknown','system','timer','') AND timestamp<=?
 	 ORDER BY timestamp DESC LIMIT 1 OFFSET ?`, chatJID, through, unreadCount).Scan(&boundary)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
@@ -1849,7 +1851,7 @@ func (s *Store) ApplyHistoryReadState(ctx context.Context, chatJID string, unrea
 func (s *Store) RecalculateUnreadCounts(ctx context.Context) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE chats SET unread_count=(
 	 SELECT COUNT(*) FROM messages m WHERE m.chat_jid=chats.jid AND m.from_me=0
-	 AND m.kind NOT IN ('unknown','system','') AND m.timestamp>(
+	 AND m.kind NOT IN ('unknown','system','timer','') AND m.timestamp>(
 	  SELECT MAX(r.timestamp) FROM messages r WHERE r.chat_jid=chats.jid AND r.from_me=0 AND r.status IN ('read','played')))
 	 WHERE EXISTS(SELECT 1 FROM messages r WHERE r.chat_jid=chats.jid AND r.from_me=0 AND r.status IN ('read','played'))`)
 	return err
@@ -1859,7 +1861,7 @@ func (s *Store) RecalculateChatUnread(ctx context.Context, chatJID string) error
 	chatJID = s.canonicalChatJID(ctx, chatJID)
 	_, err := s.db.ExecContext(ctx, `UPDATE chats SET unread_count=(
 	 SELECT COUNT(*) FROM messages m WHERE m.chat_jid=chats.jid AND m.from_me=0
-	 AND m.kind NOT IN ('unknown','system','') AND m.timestamp>(
+	 AND m.kind NOT IN ('unknown','system','timer','') AND m.timestamp>(
 	  SELECT MAX(r.timestamp) FROM messages r WHERE r.chat_jid=chats.jid AND r.from_me=0 AND r.status IN ('read','played')))
 	 WHERE jid=? AND EXISTS(SELECT 1 FROM messages r WHERE r.chat_jid=chats.jid AND r.from_me=0 AND r.status IN ('read','played'))`, chatJID)
 	return err

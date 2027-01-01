@@ -2,6 +2,8 @@ package whatsapp
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
@@ -125,6 +127,11 @@ func (c *Client) recordTimerNotice(ctx context.Context, msg model.Message, secon
 	msg.Mentions = nil
 	msg.TimerSeconds = seconds
 	msg.ChatJID = c.store.CanonicalChatJID(ctx, msg.ChatJID)
+	// Written once and never over another message: a change message's ID is
+	// chosen by whoever sent it, and could be one already stored here.
+	if _, err := c.store.GetMessage(ctx, msg.ChatJID, msg.ID); !errors.Is(err, sql.ErrNoRows) {
+		return
+	}
 	if msg.Status == "" {
 		msg.Status = "received"
 	}

@@ -78,6 +78,15 @@ func (s *Service) presentNotifications(ctx context.Context) (map[string]bool, er
 // OnShutdownRequest gives the service a way to end the daemon it belongs to.
 func (s *Service) OnShutdownRequest(stop func()) { s.shutdown = stop }
 
+// refuseTimerNotice keeps a timer notice out of anything that names a message
+// to WhatsApp: the daemon wrote it itself, and WhatsApp never sent it.
+func (s *Service) refuseTimerNotice(ctx context.Context, chatJID, messageID string) error {
+	if stored, err := s.store.GetMessage(ctx, chatJID, messageID); err == nil && stored.Kind == "timer" {
+		return errors.New("a timer notice is not a message WhatsApp knows")
+	}
+	return nil
+}
+
 // OwnProfile tells the service which profile's files it is serving, so that
 // profile can be exported. Without it, profile.export is refused rather than
 // guessing at a path.
@@ -1393,6 +1402,9 @@ func (s *Service) handle(ctx context.Context, method string, raw json.RawMessage
 		if p.ChatJID == "" || p.MessageID == "" {
 			return nil, errors.New("chat_jid and message_id are required")
 		}
+		if err := s.refuseTimerNotice(ctx, p.ChatJID, p.MessageID); err != nil {
+			return nil, err
+		}
 		return okResult(), s.gateway.SendReaction(ctx, p.ChatJID, p.MessageID, p.SenderJID, p.Emoji)
 	case "message.pin":
 		var p messagePinParams
@@ -1401,6 +1413,9 @@ func (s *Service) handle(ctx context.Context, method string, raw json.RawMessage
 		}
 		if p.ChatJID == "" || p.MessageID == "" {
 			return nil, errors.New("chat_jid and message_id are required")
+		}
+		if err := s.refuseTimerNotice(ctx, p.ChatJID, p.MessageID); err != nil {
+			return nil, err
 		}
 		duration := time.Duration(p.DurationSeconds) * time.Second
 		if duration != 24*time.Hour && duration != 7*24*time.Hour && duration != 30*24*time.Hour {
@@ -1414,6 +1429,9 @@ func (s *Service) handle(ctx context.Context, method string, raw json.RawMessage
 		}
 		if p.ChatJID == "" || p.MessageID == "" {
 			return nil, errors.New("chat_jid and message_id are required")
+		}
+		if err := s.refuseTimerNotice(ctx, p.ChatJID, p.MessageID); err != nil {
+			return nil, err
 		}
 		return okResult(), s.gateway.UnpinMessage(ctx, p.ChatJID, p.MessageID, p.SenderJID)
 	case "message.star":
@@ -1452,6 +1470,9 @@ func (s *Service) handle(ctx context.Context, method string, raw json.RawMessage
 		if p.ChatJID == "" || p.MessageID == "" {
 			return nil, errors.New("chat_jid and message_id are required")
 		}
+		if err := s.refuseTimerNotice(ctx, p.ChatJID, p.MessageID); err != nil {
+			return nil, err
+		}
 		if err := model.ValidateSendTarget(p.ToChatJID); err != nil {
 			return nil, err
 		}
@@ -1476,6 +1497,9 @@ func (s *Service) handle(ctx context.Context, method string, raw json.RawMessage
 		if p.ChatJID == "" || p.MessageID == "" || strings.TrimSpace(p.Text) == "" {
 			return nil, errors.New("chat_jid, message_id, and text are required")
 		}
+		if err := s.refuseTimerNotice(ctx, p.ChatJID, p.MessageID); err != nil {
+			return nil, err
+		}
 		if err := s.gateway.EditText(ctx, p.ChatJID, p.MessageID, p.Text); err != nil {
 			return nil, err
 		}
@@ -1491,6 +1515,9 @@ func (s *Service) handle(ctx context.Context, method string, raw json.RawMessage
 		}
 		if p.ChatJID == "" || p.MessageID == "" {
 			return nil, errors.New("chat_jid and message_id are required")
+		}
+		if err := s.refuseTimerNotice(ctx, p.ChatJID, p.MessageID); err != nil {
+			return nil, err
 		}
 		if err := s.gateway.DeleteMessage(ctx, p.ChatJID, p.MessageID, p.SenderJID); err != nil {
 			return nil, err
@@ -1622,8 +1649,15 @@ func (s *Service) handle(ctx context.Context, method string, raw json.RawMessage
 		if p.ChatJID == "" {
 			return nil, errors.New("chat_jid is required")
 		}
-		if len(p.MessageIDs) > 0 {
-			if err := s.gateway.MarkRead(ctx, p.ChatJID, p.SenderJID, p.MessageIDs, p.Timestamp); err != nil {
+		// A timer notice is this app's own note: no receipt names it.
+		ids := make([]string, 0, len(p.MessageIDs))
+		for _, id := range p.MessageIDs {
+			if s.refuseTimerNotice(ctx, p.ChatJID, id) == nil {
+				ids = append(ids, id)
+			}
+		}
+		if len(ids) > 0 {
+			if err := s.gateway.MarkRead(ctx, p.ChatJID, p.SenderJID, ids, p.Timestamp); err != nil {
 				return nil, err
 			}
 		}

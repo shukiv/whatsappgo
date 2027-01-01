@@ -12,6 +12,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/shukiv/whatsappgo/internal/gateway"
+	"github.com/shukiv/whatsappgo/internal/model"
 	localstore "github.com/shukiv/whatsappgo/internal/store"
 )
 
@@ -188,5 +189,80 @@ func TestTimerChangesLeaveANotice(t *testing.T) {
 	if len(page.Messages) != 1 || page.Messages[0].Kind != "timer" || page.Messages[0].TimerSeconds != 604800 ||
 		page.Messages[0].SenderJID != by.String() || page.Messages[0].FromMe {
 		t.Fatalf("the group's notice: %+v", page.Messages)
+	}
+}
+
+// A timer notice is this app's own note. It is never written over a message
+// that has its ID (a change message's ID is chosen by whoever sends it), never
+// quoted, never the anchor WhatsApp is given for a chat, and never unread.
+func TestATimerNoticeNeverStandsForAMessage(t *testing.T) {
+	st, err := localstore.OpenMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	ctx := context.Background()
+	c := &Client{store: st, baseCtx: ctx, subs: make(map[uint64]func(gateway.Event))}
+	person := types.NewJID("15550000001", types.DefaultUserServer)
+	for _, m := range []model.Message{
+		{ID: "own-1", SenderJID: "15550000099@s.whatsapp.net", FromMe: true, Timestamp: 500_000, Status: "read"},
+		{ID: "read-1", SenderJID: person.String(), Timestamp: 1_200_000, Status: "read"},
+		{ID: "in-1", SenderJID: person.String(), Timestamp: 1_300_000, Status: "received"},
+	} {
+		m.ChatJID, m.Kind, m.Body = person.String(), "text", "words"
+		if err := st.UpsertMessage(ctx, m, "", false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	change := func(id string, seconds uint32, setAt int64) {
+		c.handleMessage(&waEvents.Message{
+			Info: types.MessageInfo{MessageSource: types.MessageSource{Chat: person, Sender: person}, ID: types.MessageID(id), Timestamp: time.Unix(setAt, 0)},
+			Message: &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{
+				Type: waE2E.ProtocolMessage_EPHEMERAL_SETTING.Enum(), EphemeralExpiration: proto.Uint32(seconds),
+				EphemeralSettingTimestamp: proto.Int64(setAt),
+			}},
+		})
+	}
+	change("own-1", 86400, 2000)
+	change("t2", 0, 2100)
+	if kept, err := st.GetMessage(ctx, person.String(), "own-1"); err != nil || kept.Kind != "text" || kept.Body != "words" {
+		t.Fatalf("a change with a stored message's ID replaced it: %+v, %v", kept, err)
+	}
+	if notice, err := st.GetMessage(ctx, person.String(), "t2"); err != nil || notice.Kind != "timer" {
+		t.Fatalf("the second change left no notice: %+v, %v", notice, err)
+	}
+	if quote := c.replyContext(ctx, person.String(), "t2"); quote != nil {
+		t.Fatalf("a reply quotes the notice: %v", quote)
+	}
+	if quote := c.replyContext(ctx, person.String(), "in-1"); quote.GetStanzaID() != "in-1" {
+		t.Fatalf("a reply to a message does not quote it: %v", quote)
+	}
+	if newest, err := st.NewestMessage(ctx, person.String()); err != nil || newest.ID != "in-1" {
+		t.Fatalf("the chat's anchor is %q (%v), want the last message", newest.ID, err)
+	}
+	group := types.NewJID("120363000000000001", types.GroupServer)
+	by := types.NewJID("15550000003", types.DefaultUserServer)
+	c.handleEvent(&waEvents.GroupInfo{JID: group, Sender: &by, Timestamp: time.Unix(3000, 0),
+		Ephemeral: &types.GroupEphemeral{IsEphemeral: true, DisappearingTimer: 604800}})
+	if err := st.UpsertMessage(ctx, model.Message{ID: "g1", ChatJID: group.String(), SenderJID: by.String(),
+		Timestamp: 4_000_000, Kind: "text", Body: "words", Status: "received"}, "", false); err != nil {
+		t.Fatal(err)
+	}
+	if oldest, err := st.OldestMessage(ctx, group.String()); err != nil || oldest.ID != "g1" {
+		t.Fatalf("the group's history anchor is %q (%v), want its first message", oldest.ID, err)
+	}
+	// One message after the last read one is unread; the notice is not.
+	if err := st.RecalculateChatUnread(ctx, person.String()); err != nil {
+		t.Fatal(err)
+	}
+	if chat, err := st.GetChat(ctx, person.String()); err != nil || chat.UnreadCount != 1 {
+		t.Fatalf("unread after the notice: %d (%v), want 1", chat.UnreadCount, err)
+	}
+	// The phone's count of one unread is that message, not the notice.
+	if err := st.ApplyHistoryReadState(ctx, person.String(), 1, 3_000_000); err != nil {
+		t.Fatal(err)
+	}
+	if in, err := st.GetMessage(ctx, person.String(), "in-1"); err != nil || in.Status != "received" {
+		t.Fatalf("the phone's unread message was marked %q (%v)", in.Status, err)
 	}
 }
