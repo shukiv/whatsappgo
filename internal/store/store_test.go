@@ -2316,3 +2316,41 @@ func TestDeleteMessageForMeRemovesOnlyThatMessage(t *testing.T) {
 		t.Fatal("a delete without a message id was accepted")
 	}
 }
+
+// A reply to a message kept in another chat (a private reply to a group's
+// message, a status) shows the copy of the quote it carried, after a reload
+// too; a quote from this chat still shows the message itself.
+func TestAReplyKeepsItsCopyOfAQuoteFromElsewhere(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	const chat = "15550000001@s.whatsapp.net"
+	for _, message := range []model.Message{
+		{ID: "r1", ChatJID: chat, Timestamp: 10, Kind: "text", Body: "Privately yes", FromMe: true, Status: "sent",
+			ReplyTo: "group-plan", ReplyPreview: "Group plan", ReplySenderJID: "15550000003@s.whatsapp.net"},
+		{ID: "o1", ChatJID: chat, Timestamp: 11, Kind: "text", Body: "Original words", Status: "read"},
+		{ID: "r2", ChatJID: chat, Timestamp: 12, Kind: "text", Body: "Same chat", FromMe: true, Status: "sent",
+			ReplyTo: "o1", ReplyPreview: "an older copy"},
+		// A redelivery that carries no copy keeps the one stored.
+		{ID: "r1", ChatJID: chat, Timestamp: 10, Kind: "text", Body: "Privately yes", FromMe: true, Status: "delivered",
+			ReplyTo: "group-plan"},
+	} {
+		if err := s.UpsertMessage(ctx, message, "C", false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	page, err := s.ListMessages(ctx, chat, 0, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, m := range page.Messages {
+		got[m.ID] = m.ReplyPreview + "|" + m.ReplySenderJID
+	}
+	if got["r1"] != "Group plan|15550000003@s.whatsapp.net" || got["r2"][:len("Original words|")] != "Original words|" {
+		t.Fatalf("the list reads r1 %q, r2 %q", got["r1"], got["r2"])
+	}
+	detail, err := s.MessageDetail(ctx, chat, "r1")
+	if err != nil || detail.ReplyPreview != "Group plan" {
+		t.Fatalf("the detail reads %q (%v)", detail.ReplyPreview, err)
+	}
+}

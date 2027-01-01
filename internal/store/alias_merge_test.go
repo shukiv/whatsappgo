@@ -15,7 +15,8 @@ func TestAliasMergePreservesRichMessages(t *testing.T) {
 			ctx := context.Background()
 			const phone, lid = "15550000001@s.whatsapp.net", "10001@lid"
 			want := model.Message{ID: "rich", ChatJID: phone, Timestamp: 10, Kind: "audio", Body: "caption", Status: "played",
-				SenderJID: phone, SenderName: "Contact", ReplyTo: "quoted", MediaMIME: "audio/ogg", MediaName: "voice.ogg",
+				SenderJID: phone, SenderName: "Contact", ReplyTo: "quoted", ReplyPreview: "Quoted words", ReplySenderJID: "15550000003@s.whatsapp.net",
+				MediaMIME: "audio/ogg", MediaName: "voice.ogg",
 				MediaPath: "/cached/voice.ogg", MediaThumbnail: "/cached/thumb.jpg", MediaSize: 100, MediaDuration: 42,
 				AudioWaveform: []int{1, 2, 3}, LinkURL: "https://example.com", LinkTitle: "Card", LinkDescription: "Description", LinkThumbnail: "/card.jpg",
 				ContactName: "Shared contact", ContactPhone: "15550000002", ContactCount: 1, Latitude: 12.3, Longitude: 45.6,
