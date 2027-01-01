@@ -22,6 +22,17 @@ Item {
     property bool videoMuted: false
     property real videoVolume: 1.0
     property real videoRate: 1.0
+    // A voice note's speed, WhatsApp's 1×, 1.5× and 2×. It stays for the
+    // next voice note, as in WhatsApp.
+    property real voiceRate: 1.0
+    readonly property var voiceRates: [1, 1.5, 2]
+    // A step of 1 is faster, -1 slower, and 0 goes round, as a tap on the
+    // speed button does.
+    function changeVoiceRate(step) {
+        const at = Math.max(0, voiceRates.indexOf(voiceRate))
+        voiceRate = step === 0 ? voiceRates[(at + 1) % voiceRates.length]
+            : voiceRates[Math.max(0, Math.min(voiceRates.length - 1, at + step))]
+    }
     readonly property bool seekable: loader.item ? loader.item.seekable : false
     // Set by the window to the surface video frames are drawn on.
     property var videoSurface: null
@@ -197,7 +208,7 @@ Item {
                     muted: root.isVideo && root.videoMuted
                     volume: root.isVideo ? Math.max(0, Math.min(1, root.videoVolume)) : 1
                 }
-                playbackRate: root.isVideo ? Math.max(0.5, Math.min(2, root.videoRate)) : 1
+                playbackRate: root.isVideo ? Math.max(0.5, Math.min(2, root.videoRate)) : root.voiceRate
                 videoOutput: root.videoSurface
                 onDurationChanged: root.applyStartFraction()
                 onSeekableChanged: root.applyStartFraction()

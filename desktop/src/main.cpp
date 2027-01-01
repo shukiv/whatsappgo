@@ -2911,6 +2911,21 @@ SelectableMessageText { width: 300; height: 40; plainText: "+57 300 1234567" }
                                         .arg(landed).arg(measured);
             return WHATSAPPGO_TEST_FAILURE();
         }
+        // The voice speed reaches the player while it plays.
+        {
+            QObject *player = nullptr;
+            for (auto *child : playback->findChildren<QObject *>())
+                if (QByteArray(child->metaObject()->className()).contains("MediaPlayer"))
+                    player = child;
+            playback->setProperty("voiceRate", 1.5);
+            QCoreApplication::processEvents();
+            const qreal applied = player ? player->property("playbackRate").toReal() : 0;
+            playback->setProperty("voiceRate", 1.0);
+            if (!qFuzzyCompare(applied, 1.5)) {
+                qWarning() << "a voice note at 1.5x plays at" << applied << (player ? "" : "(no player found)");
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+        }
         // And keep moving through it, which is what a second drag does.
         for (const double fraction : {0.2, 0.9, 0.45, 0.05}) {
             QMetaObject::invokeMethod(playback, "seekFraction",
@@ -6871,6 +6886,32 @@ QtObject {
         require(voiceProgress != nullptr && voiceProgress->isVisible(), QStringLiteral("voice note has no waveform"));
         require(voiceAvatar != nullptr && voiceAvatar->isVisible() && voiceAvatar->width() >= 40.0,
                 QStringLiteral("voice note has no sender avatar"));
+        // While it plays, the picture's place is the speed button's: 1x,
+        // 1.5x, 2x and round again, as in WhatsApp.
+        {
+            auto *playback = engine.singletonInstance<QObject *>(QStringLiteral("org.whatsappgo"), QStringLiteral("Playback"));
+            auto *speed = qobject_cast<QQuickItem *>(voiceDelegate->findChild<QObject *>(QStringLiteral("voiceSpeedButton")));
+            const bool hiddenIdle = speed && !speed->isVisible();
+            QStringList seen;
+            bool avatarGone = false;
+            if (playback && speed) {
+                playback->setProperty("currentId", QStringLiteral("voice-1"));
+                QCoreApplication::processEvents();
+                avatarGone = speed->isVisible() && voiceAvatar && !voiceAvatar->isVisible();
+                for (int tap = 0; tap < 4; ++tap) {
+                    seen << speed->property("text").toString();
+                    QMetaObject::invokeMethod(speed, "clicked");
+                    QCoreApplication::processEvents();
+                }
+                playback->setProperty("currentId", QString());
+                playback->setProperty("voiceRate", 1.0);
+                QCoreApplication::processEvents();
+            }
+            require(hiddenIdle && avatarGone && seen.join(QLatin1Char('|')) == QString::fromUtf8("1\u00d7|1.5\u00d7|2\u00d7|1\u00d7")
+                        && voiceAvatar && voiceAvatar->isVisible(),
+                    QStringLiteral("voice speed button: hidden while idle %1, in the picture's place while playing %2, steps %3")
+                        .arg(hiddenIdle).arg(avatarGone).arg(seen.join(QLatin1Char('|'))));
+        }
         auto *waveformRow = qobject_cast<QQuickItem *>(voiceDelegate->findChild<QObject *>(QStringLiteral("voiceWaveform")));
         if (waveformRow != nullptr) {
             // One rounded bar per amplitude the sender recorded.
@@ -10600,6 +10641,35 @@ QtObject {
             const bool voiceKey = !mainRoot->property("voiceRecordingContext").isNull();
             QMetaObject::invokeMethod(mainRoot, "cancelVoiceRecording");
             settle(200);
+            // Web's > and < change the speed of the voice message playing,
+            // but a text field keeps them as characters.
+            QStringList rates;
+            if (auto *playback = qmlEngine(mainRoot)->singletonInstance<QObject *>(QStringLiteral("org.whatsappgo"), QStringLiteral("Playback"))) {
+                playback->setProperty("currentId", QStringLiteral("voice-speed-key"));
+                const auto press = [&](int key, const QString &text) {
+                    qt_sendShortcutOverrideEvent(mainWindow, 0, key, Qt::ShiftModifier, text);
+                    QCoreApplication::processEvents();
+                    rates << playback->property("voiceRate").toString();
+                };
+                if (auto *composerBox = item("messageComposer"))
+                    composerBox->forceActiveFocus();
+                press(Qt::Key_Greater, QStringLiteral(">"));
+                if (auto *list = item("messageList"))
+                    list->forceActiveFocus();
+                press(Qt::Key_Greater, QStringLiteral(">"));
+                press(Qt::Key_Greater, QStringLiteral(">"));
+                press(Qt::Key_Greater, QStringLiteral(">"));
+                press(Qt::Key_Less, QStringLiteral("<"));
+                auto *faster = mainRoot->findChild<QObject *>(QStringLiteral("voiceFasterShortcut"));
+                rates << QStringLiteral("(field %1, key on %2, active item %3)")
+                             .arg(mainRoot->property("typingInField").toBool())
+                             .arg(faster && faster->property("enabled").toBool())
+                             .arg(mainWindow->activeFocusItem() ? QString::fromLatin1(mainWindow->activeFocusItem()->metaObject()->className()) : QStringLiteral("none"));
+                playback->setProperty("currentId", QString());
+                playback->setProperty("voiceRate", 1.0);
+            }
+            require(rates.join(QLatin1Char(' ')).startsWith(QStringLiteral("1 1.5 2 2 1.5 (field 0, key on 1")),
+                    QStringLiteral("voice speed keys, in the composer first: %1").arg(rates.join(QLatin1Char(' '))));
             require(onChipWidth > 300 && onChipWidth <= 480 && badgeOn && !badgeOff && voiceKey,
                     QStringLiteral("the notice is %1 px wide; the header's timer badge with a timer %2, without %3; Ctrl+Alt+Shift+R started a voice message %4")
                         .arg(onChipWidth).arg(badgeOn).arg(badgeOff).arg(voiceKey));

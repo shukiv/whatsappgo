@@ -5333,6 +5333,23 @@ ApplicationWindow {
         enabled: window.conversationShortcutReady
         onActivated: window.messageShortcut("star")
     }
+    // Web's keys for the speed of the voice message playing. They are
+    // characters too, so a text field keeps them.
+    readonly property bool typingInField: activeFocusItem instanceof TextEdit || activeFocusItem instanceof TextInput
+    Shortcut {
+        objectName: "voiceFasterShortcut"
+        sequences: [">", "Shift+>", "Shift+."]
+        enabled: Playback.active && !Playback.isVideo && !window.typingInField
+        onActivated: Playback.changeVoiceRate(1)
+        onActivatedAmbiguously: Playback.changeVoiceRate(1)
+    }
+    Shortcut {
+        objectName: "voiceSlowerShortcut"
+        sequences: ["<", "Shift+<", "Shift+,"]
+        enabled: Playback.active && !Playback.isVideo && !window.typingInField
+        onActivated: Playback.changeVoiceRate(-1)
+        onActivatedAmbiguously: Playback.changeVoiceRate(-1)
+    }
     Shortcut {
         objectName: "editLastMessageShortcut"
         sequence: "Ctrl+Up"
@@ -5779,6 +5796,7 @@ ApplicationWindow {
                         { keys: "Alt+8", label: qsTr("Star / unstar focused or hovered message") },
                         { keys: "Ctrl+Up", label: qsTr("Edit last message (empty composer)") },
                         { keys: "Ctrl+Alt+Shift+R", label: qsTr("Start a voice message") },
+                        { keys: "Shift+. / Shift+,", label: qsTr("Faster / slower voice message playing") },
                         { keys: "Esc", label: qsTr("Back one level (Chats is the starting page)") },
                         { keys: settingsPane.enterIsSend ? "Enter / Ctrl+Enter" : "Ctrl+Enter", label: qsTr("Send the message") },
                         { keys: settingsPane.enterIsSend ? "Shift+Enter" : "Enter", label: qsTr("New line in the message") },

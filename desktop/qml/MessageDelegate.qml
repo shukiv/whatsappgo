@@ -1652,15 +1652,41 @@ Item {
                         }
                     }
 
-                    Avatar {
-                        id: voiceAvatar
-                        objectName: "voiceAvatar"
+                    Item {
                         Layout.preferredWidth: 44
                         Layout.preferredHeight: 44
-                        diameter: 44
-                        title: root.modelData.from_me ? root.ownTitle : root.chatTitle
-                        source: root.modelData.from_me ? "" : root.chatAvatarSource
-                        fallbackIdentity: Boolean(root.modelData.from_me)
+                        Avatar {
+                            id: voiceAvatar
+                            objectName: "voiceAvatar"
+                            anchors.fill: parent
+                            diameter: 44
+                            // While the recording plays, its place is the
+                            // speed button's, as in WhatsApp.
+                            visible: !voiceSpeedButton.visible
+                            title: root.modelData.from_me ? root.ownTitle : root.chatTitle
+                            source: root.modelData.from_me ? "" : root.chatAvatarSource
+                            fallbackIdentity: Boolean(root.modelData.from_me)
+                        }
+                        AbstractButton {
+                            id: voiceSpeedButton
+                            objectName: "voiceSpeedButton"
+                            visible: root.playingThis && !Playback.isVideo
+                            anchors.centerIn: parent
+                            width: 40
+                            height: 24
+                            text: Playback.voiceRate + "×"
+                            Accessible.name: qsTr("Playback speed %1").arg(text)
+                            onClicked: Playback.changeVoiceRate(0)
+                            background: Rectangle { radius: height / 2; color: Theme.textMuted }
+                            contentItem: Label {
+                                text: voiceSpeedButton.text
+                                color: Theme.dark ? Theme.incomingBubble : "#FFFFFF"
+                                font.pixelSize: 13
+                                font.weight: Font.DemiBold
+                                horizontalAlignment: Text.AlignHCenter
+                                verticalAlignment: Text.AlignVCenter
+                            }
+                        }
                     }
                 }
             }
