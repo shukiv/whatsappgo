@@ -1061,6 +1061,7 @@ Item {
 
         Row {
             id: metaRow
+            readonly property color colour: root.modelData.from_me ? Theme.bubbleTimeOutgoing : Theme.bubbleTimeIncoming
             spacing: 4
             x: bubble.width - width - root.horizontalPadding
             // A poll keeps its time above the divider and "View votes".
@@ -1075,7 +1076,7 @@ Item {
                 width: root.metaFontSize
                 height: root.metaFontSize
                 source: Qt.resolvedUrl("icons/star-filled.svg")
-                tint: Theme.textMuted
+                tint: metaRow.colour
                 anchors.verticalCenter: parent.verticalCenter
             }
             Label {
@@ -1083,13 +1084,14 @@ Item {
                 visible: Boolean(root.modelData.edited)
                 // WhatsApp's app and Web both write "Edited" before the time.
                 text: qsTr("Edited")
-                color: Theme.textMuted
+                color: metaRow.colour
                 font.pixelSize: root.metaFontSize
                 anchors.verticalCenter: parent.verticalCenter
             }
             Label {
+                objectName: "messageTime"
                 text: RowTime.clock(new Date(root.modelData.timestamp))
-                color: Theme.textMuted
+                color: metaRow.colour
                 font.pixelSize: root.metaFontSize
                 anchors.verticalCenter: parent.verticalCenter
             }
@@ -1098,6 +1100,7 @@ Item {
                 // A message deleted for everyone has no ticks, on Web or in the app.
                 visible: Boolean(root.modelData.from_me) && !root.modelData.revoked
                 status: root.modelData.status || ""
+                unseenColour: metaRow.colour
                 anchors.verticalCenter: parent.verticalCenter
             }
         }

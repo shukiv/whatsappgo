@@ -2330,6 +2330,42 @@ ApplicationWindow {
                            << "reaction row open" << tray->property("visible").toBool();
                 return WHATSAPPGO_TEST_FAILURE();
             }
+            // In Web's dark theme a sent bubble's time and ticks take the
+            // bubble's green-grey and a read mark is light blue; a phone and
+            // the light theme keep the muted grey and blue.
+            {
+                auto *theme = engine.singletonInstance<QObject *>(QStringLiteral("org.whatsappgo"), QStringLiteral("Theme"));
+                auto *time = delegate->findChild<QObject *>(QStringLiteral("messageTime"));
+                auto *ticks = delegate->findChild<QObject *>(QStringLiteral("readReceipt"));
+                if (!theme || !time || !ticks)
+                    return WHATSAPPGO_TEST_FAILURE();
+                const QString previousMode = theme->property("preferredMode").toString();
+                const bool previousPalette = theme->property("androidPalette").toBool();
+                const auto meta = [&] {
+                    QCoreApplication::processEvents();
+                    const QString read = ticks->property("markColor").value<QColor>().name();
+                    ticks->setProperty("status", QStringLiteral("delivered"));
+                    const QString delivered = ticks->property("markColor").value<QColor>().name();
+                    ticks->setProperty("status", QStringLiteral("read"));
+                    return time->property("color").value<QColor>().name() + QLatin1Char(' ') + read + QLatin1Char(' ') + delivered;
+                };
+                theme->setProperty("preferredMode", QStringLiteral("dark"));
+                theme->setProperty("androidPalette", false);
+                const QString webDark = meta();
+                theme->setProperty("androidPalette", true);
+                const QString androidDark = meta();
+                theme->setProperty("preferredMode", QStringLiteral("light"));
+                theme->setProperty("androidPalette", false);
+                const QString webLight = meta();
+                theme->setProperty("preferredMode", previousMode);
+                theme->setProperty("androidPalette", previousPalette);
+                if (webDark != QStringLiteral("#a1b8af #53bdeb #a1b8af") || androidDark != QStringLiteral("#8d9599 #007bfc #8d9599")
+                        || webLight != QStringLiteral("#54545a #007bfc #54545a")) {
+                    qWarning() << "a sent bubble's time, read mark and unread ticks: Web dark" << webDark << "Android dark" << androidDark
+                               << "light" << webLight;
+                    return WHATSAPPGO_TEST_FAILURE();
+                }
+            }
         }
         // A phone draws a message's link, number, address and date as
         // WhatsApp's app does, and holding one of them opens what can be done
@@ -2377,7 +2413,7 @@ ApplicationWindow {
                         || webDark != QStringLiteral("#161717 #161717 #242626 #242626 #144d37 #21c063 #1d1f1f #abacac #1d1f1f #fafafa")
                         || androidLight != webLight
                         || androidDarkQuotes != QStringLiteral("#1d2429 #134333 #8d9599 #a1b4ad #a6e5c0 #21c063 #dbd3ff #a791ff")
-                        || webDarkQuotes != QStringLiteral("#111b21 #111b21 #abacac #abacac #21c063 #21c063 #21c063 #21c063")
+                        || webDarkQuotes != QStringLiteral("#1d1e1e #103e2c #a5a5a5 #9fb2ab #fc9775 #fc9775 #53bdeb #53bdeb")
                         || androidLightQuotes != QStringLiteral("#f6f5f4 #d6f3cf #5b6368 #4d5c56 #144634 #1daa61 #28285a #5e47de")
                         || webLightQuotes != QStringLiteral("#f6f5f4 #f0efed #626262 #54545a #c4532d #c4532d #027eb5 #027eb5")) {
                     qWarning() << "palettes: Android dark" << androidDark << "Web dark" << webDark

@@ -54,7 +54,7 @@ QtObject {
     // high-contrast linked-device palette until it is measured independently.
     readonly property color primary: dark ? "#21C063" : "#1DAA61"
     readonly property color primaryText: "#FFFFFF"
-    readonly property color primaryContainer: dark ? "#005C4B" : "#D9FDD3"
+    readonly property color primaryContainer: androidDark ? "#005C4B" : dark ? "#103529" : "#D9FDD3"
     // QML reserves onXxx names for signal handlers.
     readonly property color primaryContainerText: dark ? "#E9EDEF" : "#0A0A0A"
     readonly property color navigation: androidDark ? "#0A1014" : dark ? "#1D1F1F" : "#F7F5F3"
@@ -126,25 +126,29 @@ QtObject {
     readonly property color incomingBubble: androidDark ? "#20272B" : dark ? "#242626" : "#FFFFFF"
     readonly property color outgoingBubble: dark ? "#144D37" : "#D9FDD3"
     readonly property color bubbleBorder: dark ? "#00000000" : "#14000000"
-    readonly property color replyBackground: dark ? "#111B21" : "#F0EFED"
+    readonly property color replyBackground: androidDark ? "#111B21" : dark ? "#1D1E1E" : "#F0EFED"
     // The quoted message inside a bubble. WhatsApp's Android app, dark, gives
     // each kind of bubble its own, measured off a phone; Web uses one.
     // Quotes in the light theme, measured off WhatsApp Web and WhatsApp's
     // Android app: "You" in Web's orange-red, the other person of a one-to-one
     // chat in Web's blue; the app's own dark green and indigo.
     readonly property bool androidLight: androidPalette && !dark
-    readonly property color replyBackgroundIncoming: androidDark ? "#1D2429" : dark ? replyBackground : "#F6F5F4"
-    readonly property color replyBackgroundOutgoing: androidDark ? "#134333" : androidLight ? "#D6F3CF" : replyBackground
-    readonly property color replyTextIncoming: androidLight ? "#5B6368" : dark ? textMuted : "#626262"
-    readonly property color replyTextOutgoing: androidDark ? "#A1B4AD" : androidLight ? "#4D5C56" : textMuted
-    readonly property color replyOwnName: androidDark ? "#A6E5C0" : androidLight ? "#144634" : dark ? primary : "#C4532D"
-    readonly property color replyOwnBar: androidPalette || dark ? primary : "#C4532D"
+    readonly property color replyBackgroundIncoming: androidDark ? "#1D2429" : dark ? "#1D1E1E" : "#F6F5F4"
+    readonly property color replyBackgroundOutgoing: androidDark ? "#134333" : androidLight ? "#D6F3CF" : dark ? "#103E2C" : replyBackground
+    readonly property color replyTextIncoming: androidLight ? "#5B6368" : androidDark ? textMuted : dark ? "#A5A5A5" : "#626262"
+    readonly property color replyTextOutgoing: androidDark ? "#A1B4AD" : androidLight ? "#4D5C56" : dark ? "#9FB2AB" : textMuted
+    readonly property color replyOwnName: androidDark ? "#A6E5C0" : androidLight ? "#144634" : dark ? "#FC9775" : "#C4532D"
+    readonly property color replyOwnBar: androidPalette ? primary : dark ? "#FC9775" : "#C4532D"
     // The other person quoted in a one-to-one chat: purple on Android, dark.
-    readonly property color replyOtherName: androidDark ? "#DBD3FF" : androidLight ? "#28285A" : dark ? primary : "#027EB5"
-    readonly property color replyOtherBar: androidDark ? "#A791FF" : androidLight ? "#5E47DE" : dark ? primary : "#027EB5"
+    readonly property color replyOtherName: androidDark ? "#DBD3FF" : androidLight ? "#28285A" : dark ? "#53BDEB" : "#027EB5"
+    readonly property color replyOtherBar: androidDark ? "#A791FF" : androidLight ? "#5E47DE" : dark ? "#53BDEB" : "#027EB5"
     // WhatsApp Web's `--icon-ack`, measured from the live client. It carries the
     // same value in both themes, which is why this one is not a light/dark pair.
-    readonly property color readReceipt: "#007BFC"
+    readonly property color readReceipt: dark && !androidPalette ? "#53BDEB" : "#007BFC"
+    // A bubble's time, "Edited" and unread ticks; Web's dark theme tints them
+    // to the bubble.
+    readonly property color bubbleTimeIncoming: dark && !androidPalette ? "#A7A8A8" : textMuted
+    readonly property color bubbleTimeOutgoing: dark && !androidPalette ? "#A1B8AF" : textMuted
     // The handle on a voice note: green until the recording has been listened
     // to, then blue. Both are read off the web client rather than chosen - its
     // green is brighter than the interface green, and its blue is lighter than
