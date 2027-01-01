@@ -600,15 +600,37 @@ ApplicationWindow {
             Text {
                 required property var tip
                 text: tip.text
+                // No tip here is markup; names in tips must never be.
+                textFormat: Text.PlainText
                 color: "#FFFFFF"
                 font.pixelSize: 13
                 wrapMode: Text.Wrap
             }
         }
+        // A phone has no pointer to move away, so a tip shown by a touch
+        // would stay; Android's own tips go after a moment.
+        Timer {
+            id: touchTipTimer
+            interval: 1500
+            onTriggered: ToolTip.toolTip.close()
+        }
+        Connections {
+            target: ToolTip.toolTip
+            function onOpened() {
+                if (window.touchFirst)
+                    touchTipTimer.restart()
+            }
+        }
         Component.onCompleted: {
             const tip = ToolTip.toolTip
-            tip.background = toolTipBox.createObject(toolTipStyle)
-            tip.contentItem = toolTipWords.createObject(toolTipStyle, { tip: tip })
+            const box = toolTipBox.createObject(toolTipStyle)
+            const words = toolTipWords.createObject(toolTipStyle, { tip: tip })
+            // A control takes in a content item only when it has no parent
+            // yet; left here, the words were drawn here, not in the tip.
+            box.parent = null
+            words.parent = null
+            tip.background = box
+            tip.contentItem = words
             tip.leftPadding = 8
             tip.rightPadding = 8
             tip.topPadding = 6

@@ -10682,11 +10682,45 @@ QtObject {
                       .arg(qRound(-tipY - tipHeight))
                       .arg(qAbs(tipX + tipWidth / 2 - menuButton->width() / 2) < 1 || tipX + tipWidth > menuButton->width())
                       .arg(tip->property("opened").toBool());
+            // The words are drawn inside the box: white pixels where they
+            // stand, on the box's dark colour.
+            int whiteInBox = -1;
+            if (words && box && mainWindow) {
+                const QImage shot = mainWindow->grabWindow();
+                const qreal ratio = shot.width() / qMax<qreal>(1, mainWindow->width());
+                // Inside the round corners, where only the words can be light.
+                const QRectF area = box->mapRectToScene(QRectF(4, 4, box->width() - 8, box->height() - 8));
+                whiteInBox = 0;
+                for (int x = qFloor(area.left() * ratio); x < qCeil(area.right() * ratio); ++x)
+                    for (int y = qFloor(area.top() * ratio); y < qCeil(area.bottom() * ratio); ++y)
+                        if (shot.rect().contains(x, y) && QColor(shot.pixel(x, y)).lightness() > 200)
+                            ++whiteInBox;
+            }
             QQmlExpression hide(qmlContext(menuButton), menuButton, QStringLiteral("ToolTip.hide()"));
             hide.evaluate();
             QCoreApplication::processEvents();
-            require(look == QStringLiteral("#242626 r4 #ffffff 13px pad 8/8/6/5 above 3 centred 1 open 1"),
-                    QStringLiteral("a tip looks \"%1\"").arg(look));
+            require(look == QStringLiteral("#242626 r4 #ffffff 13px pad 8/8/6/5 above 3 centred 1 open 1")
+                        && words && box && words->parentItem() == box->parentItem() && whiteInBox > 20,
+                    QStringLiteral("a tip looks \"%1\", its words in the box %2, white pixels in the box %3")
+                        .arg(look).arg(words && box && words->parentItem() == box->parentItem()).arg(whiteInBox));
+            // On a phone a touch leaves no pointer to move away; the tip goes
+            // by itself, as Android's do.
+            mainRoot->setProperty("touchFirst", true);
+            show.evaluate();
+            QElapsedTimer touchWait;
+            touchWait.start();
+            while (tip && !tip->property("opened").toBool() && touchWait.elapsed() < 3000)
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+            const bool touchOpened = tip && tip->property("opened").toBool();
+            touchWait.restart();
+            while (tip && tip->property("visible").toBool() && touchWait.elapsed() < 4000)
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+            const qint64 touchShown = touchWait.elapsed();
+            mainRoot->setProperty("touchFirst", false);
+            hide.evaluate();
+            QCoreApplication::processEvents();
+            require(touchOpened && touchShown > 1000 && touchShown < 3000,
+                    QStringLiteral("a tip on a phone: opened %1, went after %2 ms").arg(touchOpened).arg(touchShown));
         } else {
             require(false, QStringLiteral("the chat list is not an item"));
         }
