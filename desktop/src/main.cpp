@@ -1615,6 +1615,12 @@ int main(int argc, char *argv[])
     if (applicationWindow != nullptr) {
         applicationWindow->installEventFilter(new AndroidCloseToBackground(applicationWindow));
         followThemeWithSystemBars(applicationWindow);
+        // The first frame drawn ends the logo intro the activity plays while
+        // the window loads (WhatsAppGoActivity.java). frameSwapped comes from
+        // the render thread; once is enough.
+        QObject::connect(applicationWindow, &QQuickWindow::frameSwapped, applicationWindow, [] {
+            QJniObject::callStaticMethod<void>("org/whatsappgo/app/WhatsAppGoActivity", "windowReady", "()V");
+        }, Qt::ConnectionType(Qt::QueuedConnection | Qt::SingleShotConnection));
     }
     // A tap on a notification while the app ran in the background.
     QObject::connect(&app, &QGuiApplication::applicationStateChanged, &backend,

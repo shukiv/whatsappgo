@@ -136,6 +136,14 @@ if [ "${alive}" -ne 1 ]; then
     echo "The app is no longer running; see ${out}/logcat.txt" >&2
     exit 1
 fi
+# The logo intro covers the window while it loads and must go once it has
+# drawn; an intro left up would hide a working app. It is skipped when the
+# system's animations are off, as on some emulators.
+intro=$(grep -E 'whatsappgo: intro (shown|ended|skipped)' "${out}/logcat.txt" || true)
+if ! contains "${intro}" 'intro skipped' && ! contains "${intro}" 'intro ended'; then
+    echo "The logo intro never ended (${intro:-never shown}); see ${out}/logcat.txt and screen-15s.png" >&2
+    exit 1
+fi
 if [ "${service}" -ne 1 ]; then
     echo "The connection service is not running, so nothing would notify in the background; see ${out}/logcat.txt" >&2
     exit 1
