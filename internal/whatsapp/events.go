@@ -762,7 +762,13 @@ func (c *Client) sameWriter(ctx context.Context, info types.MessageInfo, previou
 	if oneWriter(info.Chat) || previous.SenderJID == "" {
 		return true
 	}
-	wrote, err := types.ParseJID(previous.SenderJID)
+	return c.sentBy(ctx, info, previous.SenderJID)
+}
+
+// sentBy reports whether the message's sender is the person at the address,
+// by either of the addresses WhatsApp knows them by.
+func (c *Client) sentBy(ctx context.Context, info types.MessageInfo, address string) bool {
+	wrote, err := types.ParseJID(address)
 	if err != nil {
 		return false
 	}
@@ -787,35 +793,42 @@ func (c *Client) sameWriter(ctx context.Context, info types.MessageInfo, previou
 	return false
 }
 
-// mayRevoke reports whether whoever sent a deletion for everyone may take
-// down the message it names: its writer, or in a group an admin. WhatsApp's
-// apps ignore anything else; taking it let anyone in a group blank another
-// member's message here.
-func (c *Client) mayRevoke(ctx context.Context, info types.MessageInfo, target string) bool {
-	previous, err := c.store.GetMessage(ctx, info.Chat.String(), target)
-	if err == nil && c.sameWriter(ctx, info, previous) {
-		return true
-	}
-	if err != nil {
-		// Not stored here: only replies' copies of it would change, and they
-		// record who wrote it. Every copy must name the sender, since a reply
-		// can claim to quote anyone. This account's own devices are trusted.
-		if info.IsFromMe {
-			return true
-		}
-		writers, copyErr := c.store.QuoteCopyWriters(ctx, info.Chat.String(), target)
-		if copyErr != nil || len(writers) == 0 {
-			return false
-		}
-		all := true
-		for _, writer := range writers {
-			all = all && writer != "" && c.sameWriter(ctx, info, model.Message{SenderJID: writer})
-		}
-		if all {
-			return true
+// applyRevoke takes down what a deletion for everyone may reach: the message
+// and the replies' copies of it, each only if the sender wrote it, or all of
+// them for this account's own devices and a group's admins. WhatsApp's apps
+// ignore anything else; taking it let anyone in a group blank another
+// member's message here. A reply can claim to quote anyone, so each copy is
+// judged by the writer it names.
+func (c *Client) applyRevoke(ctx context.Context, info types.MessageInfo, target string) {
+	chat := info.Chat.String()
+	previous, err := c.store.GetMessage(ctx, chat, target)
+	stored := err == nil
+	row := stored && c.sameWriter(ctx, info, previous)
+	writers, _ := c.store.QuoteCopyWriters(ctx, chat, target)
+	var theirs []string
+	for _, writer := range writers {
+		if (writer == "" && oneWriter(info.Chat)) || (writer != "" && c.sentBy(ctx, info, writer)) {
+			theirs = append(theirs, writer)
 		}
 	}
-	return info.Chat.Server == types.GroupServer && c.groupAdmin(ctx, info.Chat, info.Sender, info.SenderAlt)
+	everything := info.IsFromMe || (row && len(theirs) == len(writers))
+	if !everything && info.Chat.Server == types.GroupServer && ((stored && !row) || len(theirs) < len(writers)) {
+		everything = c.groupAdmin(ctx, info.Chat, info.Sender, info.SenderAlt)
+	}
+	switch {
+	case everything:
+		row = stored
+		_ = c.store.MarkRevoked(ctx, chat, target)
+	case row || len(theirs) > 0:
+		_ = c.store.MarkRevokedBy(ctx, chat, target, row, theirs)
+	default:
+		return
+	}
+	// The window takes this as the message itself deleted; a stored one that
+	// stays is not named.
+	if row || !stored {
+		c.emit(gateway.Event{Name: "message.revoked", Data: map[string]string{"chat_jid": chat, "message_id": target}})
+	}
 }
 
 // groupAdmin reports whether any of the addresses is an admin of the group,
@@ -1011,12 +1024,7 @@ func (c *Client) handleMessage(evt *waEvents.Message) {
 		return
 	}
 	if protocol := evt.Message.GetProtocolMessage(); protocol != nil && protocol.GetType() == waE2E.ProtocolMessage_REVOKE {
-		target := protocol.GetKey().GetID()
-		if !c.mayRevoke(context.Background(), evt.Info, target) {
-			return
-		}
-		_ = c.store.MarkRevoked(context.Background(), evt.Info.Chat.String(), target)
-		c.emit(gateway.Event{Name: "message.revoked", Data: map[string]string{"chat_jid": evt.Info.Chat.String(), "message_id": target}})
+		c.applyRevoke(context.Background(), evt.Info, protocol.GetKey().GetID())
 		return
 	}
 	if protocol := evt.Message.GetProtocolMessage(); protocol != nil && protocol.GetType() == waE2E.ProtocolMessage_MESSAGE_UNSCHEDULE {

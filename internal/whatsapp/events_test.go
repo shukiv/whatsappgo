@@ -2173,6 +2173,12 @@ func TestOnlyTheWriterOrAnAdminCanDeleteForEveryone(t *testing.T) {
 		{ID: "r1", SenderJID: other.String(), Body: "re", ReplyTo: "gone1", ReplyPreview: "Words gone1", ReplySenderJID: writer.String()},
 		{ID: "r2", SenderJID: other.String(), Body: "re", ReplyTo: "gone2", ReplyPreview: "Words gone2", ReplySenderJID: writer.String()},
 		{ID: "r3", SenderJID: other.String(), Body: "re", ReplyTo: "gone2", ReplyPreview: "Words forged", ReplySenderJID: other.String()},
+		{ID: "r4", SenderJID: other.String(), Body: "re", ReplyTo: "gone3", ReplyPreview: "Words gone3", ReplySenderJID: writer.String()},
+		// Another member's own message under the ID the writer's had.
+		{ID: "gone3", SenderJID: other.String(), Body: "mine now"},
+		// The writer's message, and a reply claiming the other member wrote it.
+		{ID: "m3", SenderJID: writer.String(), Body: "third"},
+		{ID: "r5", SenderJID: other.String(), Body: "re", ReplyTo: "m3", ReplyPreview: "Words forged m3", ReplySenderJID: other.String()},
 	} {
 		m.ChatJID, m.Timestamp, m.Kind, m.Status = group.String(), sent.UnixMilli(), "text", "received"
 		if err := st.UpsertMessage(ctx, m, "", false); err != nil {
@@ -2225,11 +2231,26 @@ func TestOnlyTheWriterOrAnAdminCanDeleteForEveryone(t *testing.T) {
 	if quote("r1") == "Words gone1" {
 		t.Fatal("the writer's deletion left a copy's words")
 	}
-	// A reply can claim anyone wrote what it quotes: one naming the
-	// deleter does not let them blank a copy naming someone else.
+	// A reply can claim anyone wrote what it quotes: each copy is judged by
+	// the writer it names, so a forged one neither lets the deleter blank
+	// the others nor keeps the writer from blanking theirs.
 	revoke("gone2", other)
-	if quote("r2") != "Words gone2" {
-		t.Fatalf("a forged copy let another member blank a copy: %q", quote("r2"))
+	if quote("r2") != "Words gone2" || quote("r3") == "Words forged" {
+		t.Fatalf("another member's deletion reached %q and %q", quote("r2"), quote("r3"))
+	}
+	revoke("gone2", writer)
+	if quote("r2") == "Words gone2" {
+		t.Fatal("a forged copy kept the writer's deletion from a copy")
+	}
+	// A copy naming the deleter does not let them take the message itself.
+	revoke("m3", other)
+	if revoked("m3") || quote("r5") == "Words forged m3" {
+		t.Fatalf("a member's deletion of another's message: deleted %v, their copy reads %q", revoked("m3"), quote("r5"))
+	}
+	// Deleting one's own message does not reach copies of another's.
+	revoke("gone3", other)
+	if !revoked("gone3") || quote("r4") != "Words gone3" {
+		t.Fatalf("own message deleted %v, another's copy reads %q", revoked("gone3"), quote("r4"))
 	}
 }
 

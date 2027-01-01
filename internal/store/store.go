@@ -2622,33 +2622,56 @@ func (s *Store) ListMessageRevisions(ctx context.Context, chatJID, messageID str
 const replyCopyDeleted = "This message was deleted"
 
 func (s *Store) MarkRevoked(ctx context.Context, chatJID, messageID string) error {
+	return s.markRevoked(ctx, chatJID, messageID, true, nil, true)
+}
+
+// MarkRevokedBy is MarkRevoked for a deletion from someone who may take down
+// only what they wrote: the message itself only when row is set, and only
+// the replies' copies of it that name one of writers.
+func (s *Store) MarkRevokedBy(ctx context.Context, chatJID, messageID string, row bool, writers []string) error {
+	return s.markRevoked(ctx, chatJID, messageID, row, writers, false)
+}
+
+func (s *Store) markRevoked(ctx context.Context, chatJID, messageID string, row bool, writers []string, allCopies bool) error {
 	chatJID = s.canonicalChatJID(ctx, chatJID)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if err := s.recordRevision(ctx, tx, chatJID, messageID, "deleted", 0); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE messages SET revoked=1,body='',mentions='',kind=CASE WHEN kind='view_once' THEN kind ELSE 'revoked' END WHERE chat_jid=? AND id=?`, chatJID, messageID); err != nil {
-		return err
+	if row {
+		if err := s.recordRevision(ctx, tx, chatJID, messageID, "deleted", 0); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE messages SET revoked=1,body='',mentions='',kind=CASE WHEN kind='view_once' THEN kind ELSE 'revoked' END WHERE chat_jid=? AND id=?`, chatJID, messageID); err != nil {
+			return err
+		}
 	}
 	// Replies that carry a copy of it, here or in another chat (a private
 	// reply to a group's message), stop showing its words. Only copies of a
 	// message of this chat: an ID is not unique across chats.
 	// A copy that does not say its chat is taken to be of this one.
-	if _, err := tx.ExecContext(ctx, `UPDATE messages SET reply_copy=?
- WHERE reply_to=? AND reply_copy<>'' AND reply_copy_chat IN (?,'')`, replyCopyDeleted, messageID, chatJID); err != nil {
+	query := `UPDATE messages SET reply_copy=?
+ WHERE reply_to=? AND reply_copy<>'' AND reply_copy_chat IN (?,'')`
+	args := []any{replyCopyDeleted, messageID, chatJID}
+	if !allCopies {
+		if len(writers) == 0 {
+			return tx.Commit()
+		}
+		query += ` AND reply_copy_sender IN (?` + strings.Repeat(`,?`, len(writers)-1) + `)`
+		for _, writer := range writers {
+			args = append(args, writer)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, query, args...); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
-// QuoteCopyWriters names who wrote a message of this chat that is not
-// stored here, as the replies' copies of it record: every distinct writer
-// they name, none when no reply carries one. It reads the copies
-// MarkRevoked would change.
+// QuoteCopyWriters names who wrote a message of this chat, as the replies'
+// copies of it record: every distinct writer they name, none when no reply
+// carries one. It reads the copies MarkRevoked would change.
 func (s *Store) QuoteCopyWriters(ctx context.Context, chatJID, messageID string) ([]string, error) {
 	chatJID = s.canonicalChatJID(ctx, chatJID)
 	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT reply_copy_sender FROM messages
