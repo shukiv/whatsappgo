@@ -2151,6 +2151,109 @@ func TestOnlyTheWriterCanEditTheirMessageInAGroup(t *testing.T) {
 	}
 }
 
+// A deletion for everyone counts only from the message's writer or a group
+// admin: another member's one must not blank it, nor the replies' copies of
+// a message not stored here.
+func TestOnlyTheWriterOrAnAdminCanDeleteForEveryone(t *testing.T) {
+	st, err := localstore.OpenMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	ctx := context.Background()
+	group := types.NewJID("120363000000000001", types.GroupServer)
+	writer := types.NewJID("573001110001", types.DefaultUserServer)
+	other := types.NewJID("573001110002", types.DefaultUserServer)
+	admin := types.NewJID("15550000003", types.DefaultUserServer)
+	sent := time.Now().Add(-time.Hour).Truncate(time.Second)
+	for _, m := range []model.Message{
+		{ID: "m1", SenderJID: writer.String(), Body: "first"},
+		{ID: "m2", SenderJID: writer.String(), Body: "second"},
+		// Replies quoting messages not stored here: each keeps a copy.
+		{ID: "r1", SenderJID: other.String(), Body: "re", ReplyTo: "gone1", ReplyPreview: "Words gone1", ReplySenderJID: writer.String()},
+		{ID: "r2", SenderJID: other.String(), Body: "re", ReplyTo: "gone2", ReplyPreview: "Words gone2", ReplySenderJID: writer.String()},
+		{ID: "r3", SenderJID: other.String(), Body: "re", ReplyTo: "gone2", ReplyPreview: "Words forged", ReplySenderJID: other.String()},
+		{ID: "r4", SenderJID: other.String(), Body: "re", ReplyTo: "gone3", ReplyPreview: "Words gone3", ReplySenderJID: writer.String()},
+		// Another member's own message under the ID the writer's had.
+		{ID: "gone3", SenderJID: other.String(), Body: "mine now"},
+		// The writer's message, and a reply claiming the other member wrote it.
+		{ID: "m3", SenderJID: writer.String(), Body: "third"},
+		{ID: "r5", SenderJID: other.String(), Body: "re", ReplyTo: "m3", ReplyPreview: "Words forged m3", ReplySenderJID: other.String()},
+	} {
+		m.ChatJID, m.Timestamp, m.Kind, m.Status = group.String(), sent.UnixMilli(), "text", "received"
+		if err := st.UpsertMessage(ctx, m, "", false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := &Client{store: st}
+	c.groupInfo = func(context.Context, types.JID) (*types.GroupInfo, error) {
+		return &types.GroupInfo{JID: group, Participants: []types.GroupParticipant{
+			{JID: writer}, {JID: other}, {JID: admin, IsAdmin: true},
+		}}, nil
+	}
+	revoke := func(id string, from types.JID) {
+		c.handleMessage(&waEvents.Message{
+			Info: types.MessageInfo{MessageSource: types.MessageSource{Chat: group, Sender: from, IsGroup: true},
+				ID: types.MessageID("revoke-" + id + "-" + from.User), Timestamp: sent.Add(time.Minute)},
+			Message: &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{
+				Type: waE2E.ProtocolMessage_REVOKE.Enum(),
+				Key:  &waCommon.MessageKey{ID: proto.String(id)},
+			}},
+		})
+	}
+	revoked := func(id string) bool {
+		got, err := st.GetMessage(ctx, group.String(), id)
+		return err == nil && got.Revoked
+	}
+	quote := func(id string) string {
+		got, _ := st.GetMessage(ctx, group.String(), id)
+		return got.ReplyPreview
+	}
+	revoke("m1", other)
+	if revoked("m1") {
+		t.Fatal("another member's deletion was taken")
+	}
+	revoke("m1", admin)
+	if !revoked("m1") {
+		t.Fatal("an admin's deletion was refused")
+	}
+	onAnotherDevice := writer
+	onAnotherDevice.Device = 5
+	revoke("m2", onAnotherDevice)
+	if !revoked("m2") {
+		t.Fatal("the writer's own deletion was refused")
+	}
+	revoke("gone1", other)
+	if quote("r1") != "Words gone1" {
+		t.Fatalf("another member's deletion blanked a copy: %q", quote("r1"))
+	}
+	revoke("gone1", writer)
+	if quote("r1") == "Words gone1" {
+		t.Fatal("the writer's deletion left a copy's words")
+	}
+	// A reply can claim anyone wrote what it quotes: each copy is judged by
+	// the writer it names, so a forged one neither lets the deleter blank
+	// the others nor keeps the writer from blanking theirs.
+	revoke("gone2", other)
+	if quote("r2") != "Words gone2" || quote("r3") == "Words forged" {
+		t.Fatalf("another member's deletion reached %q and %q", quote("r2"), quote("r3"))
+	}
+	revoke("gone2", writer)
+	if quote("r2") == "Words gone2" {
+		t.Fatal("a forged copy kept the writer's deletion from a copy")
+	}
+	// A copy naming the deleter does not let them take the message itself.
+	revoke("m3", other)
+	if revoked("m3") || quote("r5") == "Words forged m3" {
+		t.Fatalf("a member's deletion of another's message: deleted %v, their copy reads %q", revoked("m3"), quote("r5"))
+	}
+	// Deleting one's own message does not reach copies of another's.
+	revoke("gone3", other)
+	if !revoked("gone3") || quote("r4") != "Words gone3" {
+		t.Fatalf("own message deleted %v, another's copy reads %q", revoked("gone3"), quote("r4"))
+	}
+}
+
 // A message is kept by its chat and ID, so one sent again under another
 // writer's ID must not replace theirs: not as a plain message in a group, and
 // not as an edit of somebody else's status.
@@ -2202,5 +2305,64 @@ func TestWithQuotedCopyReadsTheQuoteItCarries(t *testing.T) {
 	})
 	if m.ReplyPreview != "Group plan" || m.ReplySenderJID != "15550000001@s.whatsapp.net" || m.ReplySender == "" {
 		t.Fatalf("preview %q, sender %q (%q)", m.ReplyPreview, m.ReplySender, m.ReplySenderJID)
+	}
+}
+
+// A chat opened at a person's LID, as Reply privately does from a group,
+// finds the chat kept under their phone number, and the window is told the
+// list changed. Opening it again changes nothing and says nothing.
+func TestOpeningAChatAtTheOtherAddressFindsTheKeptOne(t *testing.T) {
+	st, err := localstore.OpenMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	ctx := context.Background()
+	const phone, lid = "15550000001@s.whatsapp.net", "100000000000099@lid"
+	if err := st.UpsertMessage(ctx, model.Message{ID: "p1", ChatJID: phone, SenderJID: phone, Timestamp: 1, Kind: "text", Body: "earlier", Status: "received"}, "Dana Test", true); err != nil {
+		t.Fatal(err)
+	}
+	c := &Client{store: st, subs: make(map[uint64]func(gateway.Event)), lookupIdentity: func(_ context.Context, jid types.JID) types.JID {
+		if jid.String() == lid {
+			return types.NewJID("15550000001", types.DefaultUserServer)
+		}
+		return types.JID{}
+	}}
+	var updates []string
+	c.Subscribe(func(event gateway.Event) {
+		if event.Name == "chat.updated" {
+			updates = append(updates, event.Data.(map[string]string)["jid"])
+		}
+	})
+	c.LinkChatIdentity(ctx, lid)
+	page, err := st.ListMessages(ctx, lid, 0, 10)
+	if err != nil || len(page.Messages) != 1 || page.Messages[0].ID != "p1" {
+		t.Fatalf("the chat at the LID shows %#v (%v)", page.Messages, err)
+	}
+	c.LinkChatIdentity(ctx, lid)
+	c.LinkChatIdentity(ctx, "120363000000000001@g.us")
+	if len(updates) != 1 || updates[0] != lid {
+		t.Fatalf("chat.updated for %v", updates)
+	}
+}
+
+// A group message names its writer, not the device they wrote on: one
+// person on two devices is one writer, and Reply privately opens their chat
+// at this address. A send to a device's address goes to the person.
+func TestAWriterIsNamedWithoutTheirDevice(t *testing.T) {
+	group := types.NewJID("120363000000000001", types.GroupServer)
+	onComputer := types.JID{User: "100000000000099", Device: 3, Server: types.HiddenUserServer}
+	m := messageFromEvent(&waEvents.Message{
+		Info:    types.MessageInfo{MessageSource: types.MessageSource{Chat: group, Sender: onComputer, IsGroup: true}, ID: "g1", Timestamp: time.Now()},
+		Message: &waE2E.Message{Conversation: proto.String("hi")},
+	})
+	if m.SenderJID != "100000000000099@lid" {
+		t.Fatalf("writer stored as %q", m.SenderJID)
+	}
+	if got := chatAddress(onComputer).String(); got != "100000000000099@lid" {
+		t.Fatalf("a device's address sends to %q", got)
+	}
+	if got := chatAddress(group).String(); got != group.String() {
+		t.Fatalf("a group's address became %q", got)
 	}
 }

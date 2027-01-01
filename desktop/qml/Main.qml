@@ -84,6 +84,11 @@ ApplicationWindow {
     property string composerEditToken: ""
     property string composerEditError: ""
     property int composerEditSerial: 0
+    // A text that did not go stays marked above the box until the next try or
+    // a dismiss. The banner at the bottom leaves after 5 s, and a reader who
+    // looked away found the words back in the box with nothing saying why.
+    property string failedSendKey: ""
+    property string failedSendReason: ""
     // A draft belongs to the conversation it was written in, the way WhatsApp
     // Web keeps one per chat. Without this, switching chats mid-sentence sent
     // one person's words - and the message they were replying to - to another.
@@ -170,6 +175,9 @@ ApplicationWindow {
         const pending = window.pendingTextMentions[key]
         delete window.pendingTextMentions[key]
         if (!success) {
+            // The daemon's reason reached the banner just before this answer.
+            window.failedSendKey = key
+            window.failedSendReason = String(window.transientError || "").replace(/\.$/, "")
             // The words left the box when the message was sent. A send that
             // failed has to put them back - but only into the box they came
             // from, and only while it is still empty. Newer typing, or another
@@ -865,7 +873,9 @@ ApplicationWindow {
     // opens with their group message quoted.
     function requestPrivateReply(message, body) {
         const group = String(backend.selectedChat.jid || "")
-        const writer = String(message && message.sender_jid || "")
+        // The writer's chat, not their device's: messages stored before the
+        // daemon dropped the device part name one ("123:3@lid").
+        const writer = String(message && message.sender_jid || "").replace(/:\d+@/, "@")
         if (!group.endsWith("@g.us") || !writer || message.from_me || writer === group)
             return
         const author = replyAuthorOf(String(message.id || ""), message)
@@ -2583,59 +2593,11 @@ ApplicationWindow {
                 Accessible.ignored: true
             }
 
-            Rectangle {
-                anchors.centerIn: parent
-                width: Math.min(460, parent.width - 80)
-                height: emptyStateColumn.implicitHeight + 64
-                radius: 24
-                color: Theme.surface
+            StartPage {
+                anchors.fill: parent
                 visible: !backend.selectedChat.jid
-                border.width: Theme.dark ? 1 : 0
-                border.color: Theme.border
-
-                Column {
-                    id: emptyStateColumn
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: parent.width - 64
-                    spacing: 14
-
-                    TintedIcon {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        width: 76
-                        height: 76
-                        source: Qt.resolvedUrl("icons/new-chat.svg")
-                        tint: Theme.primary
-                    }
-                    Label {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        text: qsTr("WhatsAppGo for %1").arg(Theme.platformName)
-                        color: Theme.text
-                        font.pixelSize: 28
-                        font.weight: Font.Normal
-                    }
-                    Label {
-                        width: parent.width
-                        text: qsTr("Send and receive messages without keeping your phone online. Your history is stored locally on %1.").arg(Theme.thisDevice)
-                        color: Theme.textMuted
-                        font.pixelSize: 14
-                        wrapMode: Text.Wrap
-                        horizontalAlignment: Text.AlignHCenter
-                        lineHeight: 1.35
-                    }
-                    Rectangle {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        width: 52
-                        height: 1
-                        color: Theme.border
-                    }
-                    Label {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        text: qsTr("End-to-end encrypted")
-                        color: Theme.textMuted
-                        font.pixelSize: 12
-                    }
-                }
+                onNewChatRequested: window.openNewChat()
+                onNewGroupRequested: newGroupDialog.open()
             }
 
             ColumnLayout {
@@ -3774,6 +3736,50 @@ ApplicationWindow {
                         spacing: 6
 
                         Rectangle {
+                            objectName: "composerSendFailedStrip"
+                            Layout.fillWidth: true
+                            visible: window.failedSendKey !== "" && window.failedSendKey === window.draftHeldKey
+                            implicitHeight: sendFailedRow.implicitHeight + 10
+                            radius: 10
+                            color: Theme.composer
+                            border.color: Theme.danger
+                            RowLayout {
+                                id: sendFailedRow
+                                anchors.fill: parent
+                                anchors.leftMargin: 12
+                                anchors.rightMargin: 4
+                                spacing: 8
+                                Label {
+                                    objectName: "composerSendFailedLabel"
+                                    Layout.fillWidth: true
+                                    Layout.minimumWidth: 0
+                                    Layout.topMargin: 4
+                                    Layout.bottomMargin: 4
+                                    text: window.failedSendReason
+                                          ? qsTr("Not sent: %1. Send again to retry.").arg(window.failedSendReason)
+                                          : qsTr("Not sent. Send again to retry.")
+                                    textFormat: Text.PlainText
+                                    color: Theme.danger
+                                    font.pixelSize: 13
+                                    maximumLineCount: 3
+                                    wrapMode: Text.Wrap
+                                    elide: Text.ElideRight
+                                    Accessible.role: Accessible.AlertMessage
+                                    Accessible.name: text
+                                }
+                                ThemedToolButton {
+                                    objectName: "composerSendFailedDismiss"
+                                    Layout.preferredWidth: 36
+                                    Layout.preferredHeight: 36
+                                    iconSource: Qt.resolvedUrl("icons/close.svg")
+                                    iconSize: 18
+                                    Accessible.name: qsTr("Dismiss")
+                                    onClicked: window.failedSendKey = ""
+                                }
+                            }
+                        }
+
+                        Rectangle {
                             objectName: "composerEditStrip"
                             Layout.fillWidth: true
                             visible: window.composerEditId !== ""
@@ -4333,6 +4339,7 @@ ApplicationWindow {
                                             if (settingsPane.replaceEmoticons) composerText.convertEmoticons(true)
                                             const body = composer.text
                                             const replyTo = window.replyTargetId
+                                            window.failedSendKey = ""
                                             window.rememberDraft()
                                             window.pendingTextMentions[window.draftHeldKey] = JSON.stringify(composerMentions.ranges)
                                             messageList.returnToTail()
@@ -4636,34 +4643,15 @@ ApplicationWindow {
                 onAddAccountRequested: addAccountDialog.open()
                 onBackRequested: window.leaveSection()
             }
-            Rectangle {
+            // As on Web: beside Settings, the start page.
+            StartPage {
+                objectName: "settingsStartPage"
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 visible: !window.narrow
-                color: Theme.emptyBackground
-                clip: true
+                onNewChatRequested: window.openNewChat()
+                onNewGroupRequested: newGroupDialog.open()
                 Rectangle { width: 1; height: parent.height; color: Theme.border }
-                Column {
-                    anchors.centerIn: parent
-                    width: Math.max(1, parent.width - 48)
-                    spacing: 12
-                    Label {
-                        width: parent.width
-                        text: qsTr("WhatsAppGo")
-                        color: Theme.primary
-                        font.pixelSize: 26
-                        font.bold: true
-                        horizontalAlignment: Text.AlignHCenter
-                    }
-                    Label {
-                        width: parent.width
-                        text: qsTr("Your profile and preferences")
-                        color: Theme.textMuted
-                        font.pixelSize: 14
-                        wrapMode: Text.Wrap
-                        horizontalAlignment: Text.AlignHCenter
-                    }
-                }
             }
         }
 
@@ -5804,9 +5792,14 @@ ApplicationWindow {
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
-            contentWidth: availableWidth
+            // Room for the bar, which otherwise covers the right column's keys.
+            contentWidth: availableWidth - 12
             ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+            // The style's bar hides at rest, and the list's last rows were
+            // below the edge with no sign of them; Web's bar stays in view.
+            ScrollBar.vertical: OverlayScrollBar { objectName: "shortcutHelpScrollBar" }
             GridLayout {
+                objectName: "shortcutHelpGrid"
                 width: parent.width
                 columns: shortcutsDialog.width >= 700 ? 2 : 1
                 columnSpacing: 28

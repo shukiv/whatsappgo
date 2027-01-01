@@ -1005,6 +1005,12 @@ func (s *Service) handle(ctx context.Context, method string, raw json.RawMessage
 		if err := decode(raw, &p); err != nil {
 			return nil, err
 		}
+		// Opening a chat, not paging back through it: Reply privately opens
+		// the writer's chat at the address the group gave them, which the
+		// store may not yet know as theirs.
+		if linker, ok := s.gateway.(gateway.ChatIdentityLinker); ok && p.Before == 0 && p.BeforeID == "" {
+			linker.LinkChatIdentity(ctx, p.ChatJID)
+		}
 		page, err := s.store.ListMessagesBefore(ctx, p.ChatJID, p.Before, p.BeforeID, p.Limit)
 		if err != nil {
 			return nil, err

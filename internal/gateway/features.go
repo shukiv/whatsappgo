@@ -27,6 +27,13 @@ type MessageForMeDeleter interface {
 	DeleteMessageForMe(ctx context.Context, chatJID, messageID string) error
 }
 
+// ChatIdentityLinker links the two addresses of the person a chat is opened
+// at, so that one opened at the address a group gave them finds the chat kept
+// under their other one.
+type ChatIdentityLinker interface {
+	LinkChatIdentity(ctx context.Context, chatJID string)
+}
+
 // SenderNamer names the people writing in a group the way WhatsApp does:
 // by the name this phone saved them under, else by their own name and their
 // number. See model.Message.SenderContact.

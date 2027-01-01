@@ -11,6 +11,9 @@ Item {
     // number): what the person called themselves.
     property string letterName: ""
     property int diameter: 49
+    // Width of the default person. Web draws it across the circle, except in
+    // Settings' big picture, where it is small in the middle.
+    property int personSize: diameter
     // The address picks the colour, as WhatsApp Web does: the last digit of
     // its user part (0 when that is not a digit). Web takes the LID, which is
     // what a chat is filed under here once its two addresses are linked. A
@@ -64,7 +67,7 @@ Item {
         objectName: "avatarPerson"
         anchors.centerIn: parent
         visible: root.personIcon && avatarSource.status !== Image.Ready
-        width: root.groupIcon ? Math.round(root.diameter * 0.51) : root.diameter
+        width: root.groupIcon ? Math.round(root.diameter * 0.51) : root.personSize
         height: width
         source: Qt.resolvedUrl(root.groupIcon ? "icons/users.svg" : "icons/person-default.svg")
         tint: root.foreground

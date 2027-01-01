@@ -738,6 +738,30 @@ func (c *Client) linkChatIdentity(ctx context.Context, chat, alt types.JID) {
 	_ = c.store.LinkChatAliases(ctx, lid.String(), pn.String())
 }
 
+var _ gateway.ChatIdentityLinker = (*Client)(nil)
+
+// LinkChatIdentity links a person's two addresses before their chat is read,
+// as a message from them would. Reply privately opens the writer's chat at the
+// address the group gave them, their LID; their chat was kept under their
+// phone number, and the store, which had not yet seen the two together,
+// opened an empty second chat. The window is told when the list changed.
+func (c *Client) LinkChatIdentity(ctx context.Context, chatJID string) {
+	chat, err := types.ParseJID(chatJID)
+	if err != nil || c.store == nil || (chat.Server != types.HiddenUserServer && chat.Server != types.DefaultUserServer) {
+		return
+	}
+	chat = chat.ToNonAD()
+	other := c.mappedIdentity(ctx, chat)
+	if other.IsEmpty() {
+		return
+	}
+	before := c.store.CanonicalChatJID(ctx, other.String())
+	c.linkChatIdentity(ctx, chat, other)
+	if after := c.store.CanonicalChatJID(ctx, other.String()); after != before {
+		c.emit(gateway.Event{Name: "chat.updated", Data: map[string]string{"jid": after}})
+	}
+}
+
 // mappedIdentity asks the device's own table for a user's other address.
 func (c *Client) mappedIdentity(ctx context.Context, jid types.JID) types.JID {
 	if c.lookupIdentity != nil {
@@ -762,7 +786,13 @@ func (c *Client) sameWriter(ctx context.Context, info types.MessageInfo, previou
 	if oneWriter(info.Chat) || previous.SenderJID == "" {
 		return true
 	}
-	wrote, err := types.ParseJID(previous.SenderJID)
+	return c.sentBy(ctx, info, previous.SenderJID)
+}
+
+// sentBy reports whether the message's sender is the person at the address,
+// by either of the addresses WhatsApp knows them by.
+func (c *Client) sentBy(ctx context.Context, info types.MessageInfo, address string) bool {
+	wrote, err := types.ParseJID(address)
 	if err != nil {
 		return false
 	}
@@ -782,6 +812,68 @@ func (c *Client) sameWriter(ctx context.Context, info types.MessageInfo, previou
 		}
 		if sender = sender.ToNonAD(); sender == wrote || (!other.IsEmpty() && sender == other.ToNonAD()) {
 			return true
+		}
+	}
+	return false
+}
+
+// applyRevoke takes down what a deletion for everyone may reach: the message
+// and the replies' copies of it, each only if the sender wrote it, or all of
+// them for this account's own devices and a group's admins. WhatsApp's apps
+// ignore anything else; taking it let anyone in a group blank another
+// member's message here. A reply can claim to quote anyone, so each copy is
+// judged by the writer it names.
+func (c *Client) applyRevoke(ctx context.Context, info types.MessageInfo, target string) {
+	chat := info.Chat.String()
+	previous, err := c.store.GetMessage(ctx, chat, target)
+	stored := err == nil
+	row := stored && c.sameWriter(ctx, info, previous)
+	writers, _ := c.store.QuoteCopyWriters(ctx, chat, target)
+	var theirs []string
+	for _, writer := range writers {
+		if (writer == "" && oneWriter(info.Chat)) || (writer != "" && c.sentBy(ctx, info, writer)) {
+			theirs = append(theirs, writer)
+		}
+	}
+	everything := info.IsFromMe || (row && len(theirs) == len(writers))
+	if !everything && info.Chat.Server == types.GroupServer && ((stored && !row) || len(theirs) < len(writers)) {
+		everything = c.groupAdmin(ctx, info.Chat, info.Sender, info.SenderAlt)
+	}
+	switch {
+	case everything:
+		row = stored
+		_ = c.store.MarkRevoked(ctx, chat, target)
+	case row || len(theirs) > 0:
+		_ = c.store.MarkRevokedBy(ctx, chat, target, row, theirs)
+	default:
+		return
+	}
+	// The window takes this as the message itself deleted; a stored one that
+	// stays is not named.
+	if row || !stored {
+		c.emit(gateway.Event{Name: "message.revoked", Data: map[string]string{"chat_jid": chat, "message_id": target}})
+	}
+}
+
+// groupAdmin reports whether any of the addresses is an admin of the group,
+// as WhatsApp lists its members now.
+func (c *Client) groupAdmin(ctx context.Context, group types.JID, addresses ...types.JID) bool {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	info := c.lookUpGroup(ctx, group)
+	if info == nil {
+		return false
+	}
+	for _, p := range info.Participants {
+		if !p.IsAdmin && !p.IsSuperAdmin {
+			continue
+		}
+		for _, member := range []types.JID{p.JID, p.PhoneNumber, p.LID} {
+			for _, address := range addresses {
+				if !member.IsEmpty() && !address.IsEmpty() && member.ToNonAD() == address.ToNonAD() {
+					return true
+				}
+			}
 		}
 	}
 	return false
@@ -956,9 +1048,7 @@ func (c *Client) handleMessage(evt *waEvents.Message) {
 		return
 	}
 	if protocol := evt.Message.GetProtocolMessage(); protocol != nil && protocol.GetType() == waE2E.ProtocolMessage_REVOKE {
-		target := protocol.GetKey().GetID()
-		_ = c.store.MarkRevoked(context.Background(), evt.Info.Chat.String(), target)
-		c.emit(gateway.Event{Name: "message.revoked", Data: map[string]string{"chat_jid": evt.Info.Chat.String(), "message_id": target}})
+		c.applyRevoke(context.Background(), evt.Info, protocol.GetKey().GetID())
 		return
 	}
 	if protocol := evt.Message.GetProtocolMessage(); protocol != nil && protocol.GetType() == waE2E.ProtocolMessage_MESSAGE_UNSCHEDULE {
@@ -1745,7 +1835,9 @@ func messageIsEdit(evt *waEvents.Message) bool {
 
 func messageFromEvent(evt *waEvents.Message) model.Message {
 	isEdit := messageIsEdit(evt)
-	m := model.Message{ID: string(evt.Info.ID), ChatJID: evt.Info.Chat.String(), SenderJID: evt.Info.Sender.String(), SenderName: evt.Info.PushName, Timestamp: evt.Info.Timestamp.UnixMilli(), FromMe: evt.Info.IsFromMe, Status: "received", Edited: isEdit}
+	// The writer, not the device they wrote on: one person on their phone and
+	// on a computer is one writer, and their chat is at this address.
+	m := model.Message{ID: string(evt.Info.ID), ChatJID: evt.Info.Chat.String(), SenderJID: evt.Info.Sender.ToNonAD().String(), SenderName: evt.Info.PushName, Timestamp: evt.Info.Timestamp.UnixMilli(), FromMe: evt.Info.IsFromMe, Status: "received", Edited: isEdit}
 	if m.FromMe {
 		m.Status = "sent"
 	}

@@ -96,6 +96,8 @@ type Client struct {
 	// prepareClient adjusts each whatsmeow client before it is used. Tests
 	// keep it off the network; production clients leave it nil.
 	prepareClient func(*whatsmeow.Client)
+	// family dials the websocket; it outlives a device renewed after logout.
+	family        *addressFamily
 	fetchAppState func(context.Context, appstate.WAPatchName, bool, bool) error
 	sendAppState  func(context.Context, appstate.PatchInfo) error
 	// lookupIdentity answers with a user's other address. It stands in for
@@ -164,6 +166,11 @@ func (c *Client) useDevice(device *waStore.Device) {
 	// Required for the one-time call-history recovery sync. Without this,
 	// whatsmeow intentionally suppresses generic app-state events on snapshots.
 	wa.EmitAppStateEventsOnFullSync = true
+	if c.family == nil {
+		c.family = newAddressFamily()
+	}
+	wa.SetWebsocketHTTPClient(c.family.client())
+	wa.AutoReconnectHook = c.family.failed(wa)
 	wa.AddEventHandler(c.handleEvent)
 	if c.prepareClient != nil {
 		c.prepareClient(wa)
@@ -245,6 +252,12 @@ func (c *Client) Connect(ctx context.Context) error {
 }
 
 func (c *Client) connectNow(ctx context.Context) error {
+	// A linked device's first connection that fails, as on a phone that has
+	// just changed networks, is tried again in the background like a dropped
+	// one; without this whatsmeow gave up after one attempt and nothing
+	// arrived. Not while pairing: whatsmeow would not retry an unlinked
+	// device, and the failure would go unreported.
+	c.wa.InitialAutoReconnect = c.wa.Store.ID != nil
 	if err := c.wa.Connect(); err != nil {
 		c.setStatus(func(s *model.ConnectionStatus) { s.State = "error"; s.LastError = err.Error() })
 		return err
@@ -415,11 +428,23 @@ func (c *Client) Logout(ctx context.Context) error {
 	return nil
 }
 
+// chatAddress is where a chat is: a person's is at their address, not one of
+// their devices', which whatsmeow refuses to send to. Messages stored before
+// the writer's address lost its device part still name one.
+func chatAddress(chat types.JID) types.JID {
+	if chat.Device != 0 && (chat.Server == types.DefaultUserServer || chat.Server == types.HiddenUserServer) {
+		return chat.ToNonAD()
+	}
+	return chat
+}
+
 func (c *Client) SendText(ctx context.Context, req gateway.TextRequest) (model.Message, error) {
 	chat, err := types.ParseJID(req.ChatJID)
 	if err != nil {
 		return model.Message{}, err
 	}
+	chat = chatAddress(chat)
+	req.ChatJID = chat.String()
 	req.Mentions, err = model.NormalizeMentions(req.ChatJID, req.Text, req.Mentions)
 	if err != nil {
 		return model.Message{}, err

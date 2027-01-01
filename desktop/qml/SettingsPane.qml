@@ -377,6 +377,8 @@ ColumnLayout {
                     Layout.preferredWidth: 120
                     Layout.preferredHeight: 120
                     diameter: 120
+                    // Web: a head about 18 px and shoulders about 36 px wide.
+                    personSize: 53
                     title: backend.status.user_name || backend.profile
                     // The own photo; without one, Web's default picture in
                     // the account's colour rather than a letter.

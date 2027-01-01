@@ -1615,6 +1615,12 @@ int main(int argc, char *argv[])
     if (applicationWindow != nullptr) {
         applicationWindow->installEventFilter(new AndroidCloseToBackground(applicationWindow));
         followThemeWithSystemBars(applicationWindow);
+        // The first frame drawn ends the logo intro the activity plays while
+        // the window loads (WhatsAppGoActivity.java). frameSwapped comes from
+        // the render thread; once is enough.
+        QObject::connect(applicationWindow, &QQuickWindow::frameSwapped, applicationWindow, [] {
+            QJniObject::callStaticMethod<void>("org/whatsappgo/app/WhatsAppGoActivity", "windowReady", "()V");
+        }, Qt::ConnectionType(Qt::QueuedConnection | Qt::SingleShotConnection));
     }
     // A tap on a notification while the app ran in the background.
     QObject::connect(&app, &QGuiApplication::applicationStateChanged, &backend,
@@ -9151,6 +9157,29 @@ QtObject {
                 || composer->property("text").toString() != QStringLiteral("retry this text")
                 || root->property("replyTargetId").toString() != QStringLiteral("retry-reply"))
             return WHATSAPPGO_TEST_FAILURE(); // Failed send discarded text or quote.
+        // The bottom banner leaves after 5 s. The mark above the box stays, so
+        // a reader who looked away still sees why the words came back.
+        root->setProperty("transientError", QString());
+        auto *failedStrip = root->findChild<QObject *>(QStringLiteral("composerSendFailedStrip"));
+        auto *failedLabel = root->findChild<QObject *>(QStringLiteral("composerSendFailedLabel"));
+        auto *failedDismiss = root->findChild<QObject *>(QStringLiteral("composerSendFailedDismiss"));
+        if (!failedStrip || !failedLabel || !failedDismiss || !failedStrip->property("visible").toBool()
+                || !failedLabel->property("text").toString().contains(QStringLiteral("Fixture: WhatsApp is offline")))
+            return WHATSAPPGO_TEST_FAILURE();
+        backend.openChat(QStringLiteral("alice@lid"), QStringLiteral("Alice"));
+        if (failedStrip->property("visible").toBool())
+            return WHATSAPPGO_TEST_FAILURE(); // Another chat's box was marked.
+        backend.openChat(QStringLiteral("bob@lid"), QStringLiteral("Bob"));
+        if (!failedStrip->property("visible").toBool())
+            return WHATSAPPGO_TEST_FAILURE();
+        // Trying again takes the mark away; a second refusal brings it back.
+        QMetaObject::invokeMethod(sendControl, "clicked");
+        if (failedStrip->property("visible").toBool() || !awaitRejectedDraftSend(2)
+                || !failedStrip->property("visible").toBool())
+            return WHATSAPPGO_TEST_FAILURE();
+        QMetaObject::invokeMethod(failedDismiss, "clicked");
+        if (failedStrip->property("visible").toBool())
+            return WHATSAPPGO_TEST_FAILURE();
 
         QImage retryImage(10, 10, QImage::Format_RGB32);
         retryImage.fill(Qt::red);
@@ -9166,7 +9195,7 @@ QtObject {
         if (!retryPreview->property("visible").toBool() || !retrySend->property("enabled").toBool())
             return WHATSAPPGO_TEST_FAILURE();
         QMetaObject::invokeMethod(retrySend, "clicked");
-        if (!awaitRejectedDraftSend(2)
+        if (!awaitRejectedDraftSend(3)
                 || retryPreview->property("sending").toBool()
                 || retryPreview->property("imageUrl").toUrl() != retryUrl
                 || !QFile::exists(retryUrl.toLocalFile())
@@ -10783,7 +10812,8 @@ QtObject {
             const qint64 at = QDateTime::currentMSecsSinceEpoch();
             for (const auto &message : {
                      QJsonObject{{QStringLiteral("id"), QStringLiteral("group-plan")}, {QStringLiteral("chat_jid"), group},
-                                 {QStringLiteral("sender_jid"), writer}, {QStringLiteral("sender_name"), QStringLiteral("Zoe Adams")},
+                                 // Stored before the daemon dropped the device part.
+                                 {QStringLiteral("sender_jid"), QStringLiteral("100000000000001:3@lid")}, {QStringLiteral("sender_name"), QStringLiteral("Zoe Adams")},
                                  {QStringLiteral("kind"), QStringLiteral("text")}, {QStringLiteral("body"), QStringLiteral("Group plan")},
                                  {QStringLiteral("timestamp"), at}, {QStringLiteral("status"), QStringLiteral("received")}},
                      QJsonObject{{QStringLiteral("id"), QStringLiteral("own-plan")}, {QStringLiteral("chat_jid"), group},
@@ -11195,12 +11225,12 @@ QtObject {
                                                             row->property("showChevron").toBool() ? QStringLiteral(">") : QString())
                              : QLatin1String(key) + QStringLiteral(":-"));
             }
-            // Web's default picture: a filled head and shoulders across the circle.
+            // Web's default picture: a filled head and shoulders, across the
+            // rail's circle and small in the middle of Settings' big one.
             const auto filledPerson = [&](QQuickItem *avatar) {
                 auto *person = avatar ? walk(avatar, QStringLiteral("avatarPerson")) : nullptr;
-                return person && qAbs(person->width() - avatar->width()) <= 1.0
-                        && person->property("source").toUrl().path().endsWith(QStringLiteral("/person-default.svg"))
-                    ? QStringLiteral(" filled") : QString();
+                return person && person->property("source").toUrl().path().endsWith(QStringLiteral("/person-default.svg"))
+                    ? QStringLiteral(" filled %1").arg(qRound(person->width())) : QString();
             };
             const QString page = QStringLiteral("%1|back %2|%3|picture %4|%5")
                 .arg(title ? title->property("text").toString() : QStringLiteral("?"))
@@ -11212,10 +11242,34 @@ QtObject {
             // With no photo the rail, like Settings, shows the default picture.
             auto *railPhoto = shownItem("navigationProfilePhoto");
             const bool railDefault = railPhoto && railPhoto->isVisible() && railPhoto->property("personIcon").toBool();
+            // Beside Settings, Web's start page: a 352 px card, and round
+            // buttons for what can be started; New chat opens the chat list's.
+            auto *startPage = shownItem("settingsStartPage");
+            // The row lays the page out on a later frame; CI's slower machines
+            // measured it before it had a width.
+            QElapsedTimer startWait;
+            startWait.start();
+            while (startPage && startPage->width() <= 0 && startWait.elapsed() < 3000)
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+            auto *startCard = startPage ? walk(startPage, QStringLiteral("startCard")) : nullptr;
+            auto *startNewChat = startPage ? walk(startPage, QStringLiteral("startAction_newChat")) : nullptr;
+            const QString start = QStringLiteral("%1 %2 %3 %4")
+                .arg(startCard ? qRound(startCard->width()) : 0)
+                .arg(startCard ? startCard->property("color").value<QColor>().name() : QStringLiteral("-"))
+                .arg(startNewChat ? 1 : 0)
+                .arg(startPage && walk(startPage, QStringLiteral("startAction_newGroup")) ? 1 : 0);
+            if (startNewChat)
+                QMetaObject::invokeMethod(startNewChat, "clicked");
+            QCoreApplication::processEvents();
+            const bool startOpenedNewChat = mainRoot->property("newChatOpen").toBool()
+                && mainRoot->property("activeSection").toString() == QStringLiteral("chats");
+            mainRoot->setProperty("newChatOpen", false);
+            require(start == QStringLiteral("352 #ffffff 1 1") && startOpenedNewChat,
+                    QStringLiteral("beside Settings the start page reads \"%1\", New chat opened it %2").arg(start).arg(startOpenedNewChat));
             QMetaObject::invokeMethod(mainRoot, "showSection", Q_ARG(QVariant, QStringLiteral("chats")));
             QCoreApplication::processEvents();
-            require(page == QStringLiteral("Dana Test|back 0|Search|picture 120 default filled|account:key,privacy:lock,shortcuts:keyboard,help:circle-help")
-                        && railDefault && !filledPerson(railPhoto).isEmpty(),
+            require(page == QStringLiteral("Dana Test|back 0|Search|picture 120 default filled 53|account:key,privacy:lock,shortcuts:keyboard,help:circle-help")
+                        && railDefault && filledPerson(railPhoto) == QStringLiteral(" filled %1").arg(qRound(railPhoto->width())),
                     QStringLiteral("Settings' top page reads \"%1\", the rail's default picture shown %2").arg(page).arg(railDefault));
         }
 
@@ -11303,6 +11357,21 @@ QtObject {
             gather(dialogItem);
             require(allKeys.contains(QStringLiteral("Ctrl Alt /")) && allKeys.contains(QStringLiteral("Ctrl Alt Shift ] | [")),
                     QStringLiteral("the shortcut keycaps read \"%1\"").arg(allKeys.join(QStringLiteral(", "))));
+            // The list is longer than the dialog: its bar shows at rest.
+            auto *shortcutBar = dialogItem ? walk(dialogItem, QStringLiteral("shortcutHelpScrollBar")) : nullptr;
+            auto *shortcutThumb = shortcutBar ? qvariant_cast<QQuickItem *>(shortcutBar->property("contentItem")) : nullptr;
+            // Beside the keys, with room to spare, not over the right
+            // column's last ones: styles differ in the padding they give it.
+            auto *shortcutGrid = dialogItem ? walk(dialogItem, QStringLiteral("shortcutHelpGrid")) : nullptr;
+            const bool besideKeys = shortcutBar && shortcutGrid
+                && shortcutGrid->mapToScene(QPointF(shortcutGrid->width(), 0)).x() + 6 <= shortcutBar->mapToScene(QPointF(0, 0)).x();
+            require(shortcutBar && shortcutThumb && shortcutBar->property("size").toReal() < 1.0
+                        && shortcutThumb->isVisible() && shortcutThumb->opacity() > 0.3 && besideKeys,
+                    QStringLiteral("the shortcut list's bar: %1 size %2, thumb %3 opacity %4, beside the keys %5")
+                        .arg(shortcutBar ? QStringLiteral("found") : QStringLiteral("none"))
+                        .arg(shortcutBar ? shortcutBar->property("size").toReal() : -1)
+                        .arg(shortcutThumb && shortcutThumb->isVisible() ? QStringLiteral("shown") : QStringLiteral("hidden"))
+                        .arg(shortcutThumb ? shortcutThumb->opacity() : -1).arg(besideKeys));
             auto *okLabel = ok ? qvariant_cast<QObject *>(ok->property("contentItem")) : nullptr;
             const QString okText = okLabel ? okLabel->property("text").toString() : QStringLiteral("no OK");
             const QString look = QStringLiteral("%1 %2|%3|%4|%5")

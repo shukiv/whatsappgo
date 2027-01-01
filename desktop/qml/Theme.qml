@@ -66,6 +66,10 @@ QtObject {
     readonly property color surfaceMuted: androidDark ? "#2A3942" : dark ? "#2E2F2F" : "#F6F5F4"
     readonly property color chatBackground: androidDark ? "#0A1014" : dark ? "#161717" : "#F5F1EB"
     readonly property color emptyBackground: androidDark ? "#0A1014" : dark ? "#161717" : "#F7F5F3"
+    // WhatsApp Web's start page, with no chat open and beside Settings.
+    readonly property color startPane: androidDark ? "#0A1014" : dark ? "#1D1F1F" : "#F7F5F3"
+    readonly property color startCard: androidDark ? "#111B21" : dark ? "#161717" : "#FFFFFF"
+    readonly property color startAction: androidDark ? "#2A3942" : dark ? "#343636" : "#EFECEA"
     readonly property color composer: androidDark ? "#20272B" : dark ? "#242626" : "#FFFFFF"
     readonly property color input: androidDark ? "#2A3942" : dark ? "#2E2F2F" : "#FFFFFF"
     readonly property color text: androidDark ? "#E9EDEF" : dark ? "#FAFAFA" : "#0A0A0A"
