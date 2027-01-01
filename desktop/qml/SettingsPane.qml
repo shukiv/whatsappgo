@@ -376,6 +376,11 @@ ColumnLayout {
                     Layout.preferredHeight: 120
                     diameter: 120
                     title: backend.status.user_name || backend.profile
+                    // The own photo; without one, Web's default picture in
+                    // the account's colour rather than a letter.
+                    source: Theme.fileUrl(backend.ownProfile.avatar_path || "")
+                    jid: String(backend.status.user_lid || "")
+                    fallbackIdentity: true
                     TapHandler { onTapped: root.openSection = "profile" }
                 }
                 RowLayout {
@@ -388,6 +393,9 @@ ColumnLayout {
                         Layout.preferredHeight: 64
                         diameter: 64
                         title: backend.status.user_name || backend.profile
+                        source: Theme.fileUrl(backend.ownProfile.avatar_path || "")
+                        jid: String(backend.status.user_lid || "")
+                        fallbackIdentity: true
                     }
                     ColumnLayout {
                         Layout.fillWidth: true

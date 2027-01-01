@@ -1799,9 +1799,10 @@ ApplicationWindow {
                     Layout.preferredWidth: 40
                     Layout.preferredHeight: 40
                     objectName: "navigationProfileButton"
-                    // WhatsApp Web's profile button is the user's own photo.
+                    // WhatsApp Web's profile button is the user's own photo,
+                    // or its default picture in the account's colour.
                     readonly property url photo: Theme.fileUrl(backend.ownProfile.avatar_path || "")
-                    iconSource: photo.toString() ? "" : "profile.svg"
+                    iconSource: ""
                     iconTint: window.activeSection === "profile" ? Theme.text : Theme.icon
                     Accessible.name: qsTr("Profile")
                     onClicked: window.showSection("profile")
@@ -1813,11 +1814,11 @@ ApplicationWindow {
                     }
                     Avatar {
                         objectName: "navigationProfilePhoto"
-                        visible: parent.photo.toString() !== ""
                         anchors.centerIn: parent
                         diameter: 28
                         title: backend.status.user_name || ""
                         source: parent.photo
+                        jid: String(backend.status.user_lid || "")
                         fallbackIdentity: true
                     }
                     // Updates live in Settings > Help; a release waiting to be

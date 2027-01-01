@@ -10725,12 +10725,16 @@ QtObject {
                 .arg(title ? title->property("text").toString() : QStringLiteral("?"))
                 .arg(shownItem("settingsBackButton") ? 1 : 0)
                 .arg(field ? field->property("placeholderText").toString() : QStringLiteral("?"))
-                .arg(picture ? qRound(picture->width()) : 0)
+                .arg(picture ? QString::number(qRound(picture->width())) + (picture->property("personIcon").toBool() ? QStringLiteral(" default") : QString()) : QStringLiteral("0"))
                 .arg(rows.join(QLatin1Char(',')));
+            // With no photo the rail, like Settings, shows the default picture.
+            auto *railPhoto = shownItem("navigationProfilePhoto");
+            const bool railDefault = railPhoto && railPhoto->isVisible() && railPhoto->property("personIcon").toBool();
             QMetaObject::invokeMethod(mainRoot, "showSection", Q_ARG(QVariant, QStringLiteral("chats")));
             QCoreApplication::processEvents();
-            require(page == QStringLiteral("Dana Test|back 0|Search|picture 120|account:key,privacy:lock,shortcuts:keyboard,help:circle-help"),
-                    QStringLiteral("Settings' top page reads \"%1\"").arg(page));
+            require(page == QStringLiteral("Dana Test|back 0|Search|picture 120 default|account:key,privacy:lock,shortcuts:keyboard,help:circle-help")
+                        && railDefault,
+                    QStringLiteral("Settings' top page reads \"%1\", the rail's default picture shown %2").arg(page).arg(railDefault));
         }
 
         // Grouping is checked on a pane of its own, where the hits can be set
