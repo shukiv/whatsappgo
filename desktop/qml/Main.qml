@@ -2976,6 +2976,25 @@ ApplicationWindow {
                                     letterName: String(backend.selectedChat.push_name || "")
                                     source: Theme.fileUrl(backend.selectedChat.avatar_path)
                                     Accessible.ignored: true
+                                    // While the chat's timer is on, Web marks the
+                                    // picture with the timer's clock.
+                                    Rectangle {
+                                        objectName: "conversationTimerBadge"
+                                        visible: Number(backend.selectedChat.disappearing_seconds || 0) > 0
+                                        width: 18
+                                        height: 18
+                                        radius: 9
+                                        x: parent.width - width + 2
+                                        y: parent.height - height + 2
+                                        color: Theme.surface
+                                        TintedIcon {
+                                            anchors.centerIn: parent
+                                            width: 14
+                                            height: 14
+                                            source: Qt.resolvedUrl("icons/clock-dashed.svg")
+                                            tint: Theme.textMuted
+                                        }
+                                    }
                                 }
                                 ColumnLayout {
                                     Layout.fillWidth: true

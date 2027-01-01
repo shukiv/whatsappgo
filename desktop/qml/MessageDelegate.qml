@@ -802,7 +802,8 @@ Item {
         id: timerNoticeChip
         objectName: "timerNotice"
         visible: root.timerNotice
-        width: Math.min(root.width - 78, timerNoticeText.implicitWidth + 24)
+        // Web's notice is at most 480 px wide, its words wrapped inside.
+        width: Math.min(root.width - 78, 480, timerNoticeText.implicitWidth + 24)
         height: visible ? timerNoticeText.height + 12 : 0
         x: Math.round((root.width - width) / 2)
         y: root.daySeparatorHeight + root.unreadSeparatorHeight + 6

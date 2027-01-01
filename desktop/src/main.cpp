@@ -1191,6 +1191,8 @@ int main(int argc, char *argv[])
     static int lunchOthers = 1;
     // The disappearing-timer requests the narrow run's stub received.
     static QStringList narrowDisappearing;
+    // Alice's disappearing timer, as the stub last set it.
+    static int aliceTimer = 0;
     static QPointer<QLocalSocket> narrowStubSocket;
     if (searchResultsTest || composerDraftTest || messageScrollTest || bugReportTest
             || channelPostsTest || channelRowTest || archivedListTest || videoDownloadTest || narrowLayoutTest
@@ -1320,6 +1322,7 @@ int main(int argc, char *argv[])
                             chats.append(QJsonObject{{QStringLiteral("jid"), QStringLiteral("15550000001@s.whatsapp.net")},
                                                      {QStringLiteral("title"), QStringLiteral("Alice")},
                                                      {QStringLiteral("muted_until"), aliceMutedUntil},
+                                                     {QStringLiteral("disappearing_seconds"), aliceTimer},
                                                      {QStringLiteral("last_message_preview"), QStringLiteral("See you at the station at eight, the one by the river")},
                                                      {QStringLiteral("last_message_at"), 1790000000000LL},
                                                      {QStringLiteral("unread_count"), 2}});
@@ -1497,6 +1500,8 @@ int main(int argc, char *argv[])
                         const auto params = request.value(QStringLiteral("params")).toObject();
                         narrowDisappearing << params.value(QStringLiteral("chat_jid")).toString() + QLatin1Char('=')
                                 + QString::number(params.value(QStringLiteral("duration_seconds")).toInt());
+                        if (params.value(QStringLiteral("chat_jid")).toString() == QStringLiteral("15550000001@s.whatsapp.net"))
+                            aliceTimer = params.value(QStringLiteral("duration_seconds")).toInt();
                     }
                     // This account's choices in the polls.
                     static QHash<QString, QStringList> pollChoices{{QStringLiteral("poll-1"), {QStringLiteral("Sushi")}},
@@ -10365,7 +10370,8 @@ QtObject {
                 QMetaObject::invokeMethod(dialog, "close");
             settle(200);
             require(opened == QStringLiteral("24 hours,7 days,90 days,Off*") && closed
-                        && sent == QStringLiteral("15550000001@s.whatsapp.net=604800") && reopened == opened,
+                        && sent == QStringLiteral("15550000001@s.whatsapp.net=604800")
+                        && reopened == QStringLiteral("24 hours,7 days*,90 days,Off"),
                     QStringLiteral("the disappearing timer: opened \"%1\", a tap on 7 days sent \"%2\" and closed it %3, reopened \"%4\"")
                         .arg(opened, sent).arg(closed).arg(reopened));
             // A phone shows a page of its own: the people under the title,
@@ -10451,7 +10457,7 @@ QtObject {
             const bool pageLeft = page && !page->isVisible() && wentBack.toBool();
             mainRoot->setProperty("touchFirst", wasTouch);
             settle(100);
-            require(pageOpened == QStringLiteral("1|You, Alice|86400,604800,7776000,0*")
+            require(pageOpened == QStringLiteral("1|You, Alice|86400,604800*,7776000,0")
                         && pageTapped == QStringLiteral("1|15550000001@s.whatsapp.net=7776000|86400,604800,7776000*,0") && pageLeft,
                     QStringLiteral("the phone's timer page: opened \"%1\", after a tap on 90 days \"%2\", Back left it %3")
                         .arg(pageOpened, pageTapped).arg(pageLeft));
@@ -10536,6 +10542,24 @@ QtObject {
                 return plain.trimmed() + (bubble && bubble->isVisible() ? QStringLiteral(" +bubble") : QString());
             };
             snap(QStringLiteral("timer-notice"));
+            // Web's notice is at most 480 px wide, and the header's picture
+            // carries the timer's clock while one is on.
+            auto *onChip = rows.contains(QStringLiteral("timer-on")) ? pageItem(rows.value(QStringLiteral("timer-on")), QStringLiteral("timerNotice")) : nullptr;
+            const qreal onChipWidth = onChip ? onChip->width() : -1;
+            auto *badge = item("conversationTimerBadge");
+            const auto setTimer = [&](int seconds) {
+                QMetaObject::invokeMethod(&backend, "setChatDisappearing", Q_ARG(QString, alice), Q_ARG(int, seconds));
+                for (int waited = 0; waited < 20 && aliceTimer != seconds; ++waited)
+                    settle(50);
+                settle(400);
+                return badge && badge->isVisible();
+            };
+            const bool badgeOn = setTimer(86400);
+            snap(QStringLiteral("timer-badge"));
+            const bool badgeOff = setTimer(0);
+            require(onChipWidth > 300 && onChipWidth <= 480 && badgeOn && !badgeOff,
+                    QStringLiteral("the notice is %1 px wide; the header's timer badge with a timer %2, without %3")
+                        .arg(onChipWidth).arg(badgeOn).arg(badgeOff));
             const QString on = words(QStringLiteral("timer-on"));
             const QString off = words(QStringLiteral("timer-off"));
             auto *after = rows.value(QStringLiteral("after-timer"));
