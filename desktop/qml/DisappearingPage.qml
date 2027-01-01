@@ -15,6 +15,7 @@ Rectangle {
     property int current: 0
     signal backRequested()
     signal timerChosen(int seconds)
+    signal defaultTimerRequested()
 
     // The choice just tapped, until the chat reports it.
     property int pending: -1
@@ -154,52 +155,30 @@ Rectangle {
                         { seconds: 7776000, label: qsTr("90 days") },
                         { seconds: 0, label: qsTr("Off") }
                     ]
-                    delegate: ItemDelegate {
-                        id: timerRow
+                    delegate: TimerChoiceRow {
                         required property var modelData
-                        readonly property bool chosen: root.shown === modelData.seconds
                         objectName: "disappearingRow_" + modelData.seconds
                         Layout.fillWidth: true
-                        Layout.preferredHeight: 45
-                        Accessible.role: Accessible.RadioButton
-                        Accessible.name: modelData.label
-                        Accessible.checked: chosen
-                        background: Rectangle { color: timerRow.down ? Theme.pressedRow : "transparent" }
-                        contentItem: Item {
-                            // The ring centred 48 in, the words 82 in.
-                            Rectangle {
-                                x: 38 - timerRow.leftPadding
-                                anchors.verticalCenter: parent.verticalCenter
-                                width: 20
-                                height: 20
-                                radius: 10
-                                color: "transparent"
-                                border.width: 2
-                                border.color: timerRow.chosen ? Theme.primary : Theme.radioRing
-                                Rectangle {
-                                    anchors.centerIn: parent
-                                    width: 10
-                                    height: 10
-                                    radius: 5
-                                    visible: timerRow.chosen
-                                    color: Theme.primary
-                                }
-                            }
-                            Label {
-                                x: 82 - timerRow.leftPadding
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: timerRow.modelData.label
-                                color: Theme.dark ? "#FFFFFF" : "#000000"
-                                font.pixelSize: 16
-                            }
-                        }
+                        label: modelData.label
+                        chosen: root.shown === modelData.seconds
                         onClicked: {
-                            if (timerRow.chosen)
+                            if (chosen)
                                 return
                             root.pending = modelData.seconds
                             root.timerChosen(modelData.seconds)
                         }
                     }
+                }
+                Rectangle { Layout.fillWidth: true; Layout.topMargin: 8; Layout.preferredHeight: 3; color: Theme.pageRule }
+                // The account's default for new chats, as the app offers it here.
+                SettingsRow {
+                    objectName: "disappearingDefaultTimerRow"
+                    Layout.fillWidth: true
+                    Layout.topMargin: 4
+                    iconSource: Qt.resolvedUrl("icons/clock-dashed.svg")
+                    text: qsTr("Try a default message timer")
+                    description: qsTr("Start new chats with disappearing messages.")
+                    onClicked: root.defaultTimerRequested()
                 }
                 Item { Layout.preferredHeight: 24 }
             }

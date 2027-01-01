@@ -64,7 +64,11 @@ ColumnLayout {
     signal backRequested()
 
     function goBack() {
-        if (openSection === "blocked") openSection = "privacy"
+        if (openSection === "default_timer" && defaultTimerLeaves) {
+            openSection = ""
+            backRequested()
+        }
+        else if (openSection === "blocked") openSection = "privacy"
         else if (openSection === "default_timer" || openSection === "status_audience") openSection = "privacy"
         else if (openSection === "security") openSection = "account"
         else if (openSection === "auto_download") openSection = "chats"
@@ -88,9 +92,15 @@ ColumnLayout {
         showCancel: false
     }
     property string pendingTimer: ""
+    // The default applied from here, in seconds; -1 until one is. WhatsApp
+    // gives a linked device no way to read the account's.
+    property int appliedTimer: -1
+    // Opened from a chat's timer page: Back returns there, not to Privacy.
+    property bool defaultTimerLeaves: false
     property bool aboutEdited: false
     WhatsAppDialog {
         id: timerConfirmation
+        objectName: "defaultTimerConfirmation"
         title: qsTr("Change default message timer?")
         subtitle: qsTr("Applies to new chats on your WhatsApp account. Existing chat timers are unchanged. WhatsAppGo still retains its local history; this does not erase local copies.")
         acceptText: qsTr("Apply")
@@ -214,12 +224,14 @@ ColumnLayout {
     onOpenSectionChanged: {
         if (settingsScroll) settingsScroll.contentY = 0
         pendingTimer = ""
+        if (openSection !== "default_timer")
+            defaultTimerLeaves = false
         refreshSettings()
     }
     Connections {
         target: backend
         function onDaemonConnectedChanged() { root.refreshSettings() }
-        function onProfileChanged() { root.aboutEdited = false; aboutField.clear(); root.refreshSettings() }
+        function onProfileChanged() { root.aboutEdited = false; root.appliedTimer = -1; aboutField.clear(); root.refreshSettings() }
         function onStatusChanged() { root.refreshSettings() }
         function onOwnProfileChanged() {
             const saved = String(backend.ownProfile.about || "")
@@ -228,7 +240,11 @@ ColumnLayout {
                 root.aboutEdited = false
             }
         }
-        function onDefaultTimerSaved() { root.pendingTimer = "" }
+        function onDefaultTimerSaved() {
+            if (root.pendingTimer !== "")
+                root.appliedTimer = Number(root.pendingTimer)
+            root.pendingTimer = ""
+        }
     }
 
     Rectangle {
@@ -739,34 +755,68 @@ ColumnLayout {
                 }
             }
 
+            // As WhatsApp's app: what the default does, the four choices,
+            // then what it does not touch. A tap asks first: it is the
+            // account's, for every new chat on every device.
             ColumnLayout {
+                objectName: "settingsDefaultTimer"
                 Layout.fillWidth: true
                 visible: root.openSection === "default_timer"
                 spacing: 0
                 Label {
                     Layout.fillWidth: true
-                    Layout.margins: 22
-                    text: qsTr("Your current account default cannot be read by this linked-device library. Choose a duration below and Apply to change it. Per-chat timers remain available in Contact or Group info.")
+                    Layout.leftMargin: 22
+                    Layout.rightMargin: 22
+                    Layout.topMargin: 16
+                    Layout.bottomMargin: 8
+                    text: qsTr("Start new chats with a set timer for disappearing messages.")
                     color: Theme.textMuted
                     font.pixelSize: 14
                     wrapMode: Text.Wrap
                 }
-                SettingsChoiceRow {
-                    objectName: "settingsDefaultTimerChoice"
-                    Layout.fillWidth: true
-                    text: qsTr("New default")
-                    emptyValueLabel: qsTr("Choose duration")
-                    value: root.pendingTimer
-                    choices: ["86400", "604800", "7776000", "0"]
-                    choiceLabels: [qsTr("24 hours"), qsTr("7 days"), qsTr("90 days"), qsTr("Off")]
-                    enabled: backend.status.connected === true && !backend.defaultTimerBusy
-                    onChoiceSelected: value => root.pendingTimer = value
+                Repeater {
+                    model: [
+                        { seconds: 86400, label: qsTr("24 hours") },
+                        { seconds: 604800, label: qsTr("7 days") },
+                        { seconds: 7776000, label: qsTr("90 days") },
+                        { seconds: 0, label: qsTr("Off") }
+                    ]
+                    delegate: TimerChoiceRow {
+                        required property var modelData
+                        objectName: "settingsDefaultTimer_" + modelData.seconds
+                        Layout.fillWidth: true
+                        ringCentre: 32
+                        textLeft: 66
+                        label: modelData.label
+                        chosen: root.appliedTimer === modelData.seconds
+                        enabled: backend.status.connected === true && !backend.defaultTimerBusy
+                        opacity: enabled ? 1 : 0.5
+                        onClicked: {
+                            if (chosen)
+                                return
+                            root.pendingTimer = String(modelData.seconds)
+                            timerConfirmation.open()
+                        }
+                    }
                 }
-                SettingsRow {
+                Label {
+                    objectName: "settingsDefaultTimerFooter"
                     Layout.fillWidth: true
-                    text: backend.defaultTimerBusy ? qsTr("Applying…") : qsTr("Apply default timer")
-                    enabled: root.pendingTimer !== "" && backend.status.connected === true && !backend.defaultTimerBusy
-                    onClicked: timerConfirmation.open()
+                    Layout.leftMargin: 22
+                    Layout.rightMargin: 22
+                    Layout.topMargin: 12
+                    Layout.bottomMargin: 20
+                    // Rich text: the only kind that draws a link without a line.
+                    textFormat: Text.RichText
+                    // This linked device cannot read a default set elsewhere.
+                    text: qsTr("When on, every new one-to-one chat starts with messages that disappear after the time you choose. Your existing chats are not changed. WhatsAppGo cannot read a default chosen on another device, so only a choice made here is marked, and it still keeps its copies on %1.").arg(Theme.thisDevice)
+                        + "<br><a href=\"learn\" style=\"color:" + Theme.touchLink + ";text-decoration:none\"><b>"
+                        + qsTr("Learn more") + "</b></a>"
+                    color: Theme.textMuted
+                    linkColor: Theme.touchLink
+                    font.pixelSize: 14
+                    wrapMode: Text.Wrap
+                    onLinkActivated: Qt.openUrlExternally("https://faq.whatsapp.com/")
                 }
             }
 

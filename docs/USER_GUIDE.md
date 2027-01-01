@@ -836,11 +836,13 @@ discards the selection. Failed saves keep the preview for retry. **Remove profil
 photo** requires a separate confirmation. Switching accounts discards an unsaved
 selection; closing the dialog after Save does not undo an already-submitted change.
 
-**Privacy → Default message timer** offers Off, 24 hours, 7 days and 90 days.
-Select a duration, then Apply and confirm. The current account default cannot
-be read by this linked-device library, so the picker starts without an assumed
-value. This changes new-chat defaults only. **WhatsAppGo retains its local
-history even when disappearing messages are enabled.**
+**Privacy → Default message timer** offers 24 hours, 7 days, 90 days and Off.
+Tap a duration and confirm. The current account default cannot be read by this
+linked-device library, so only a choice applied here is marked. On a phone the
+chat's **Disappearing messages** page also has **Try a default message timer**,
+which opens the same page; Back returns to the chat's timer. This changes
+new-chat defaults only. **WhatsAppGo retains its local history even when
+disappearing messages are enabled.**
 
 **Chats → Photo upload quality** applies to attached and pasted JPEG/PNG photos:
 Standard uses JPEG quality 80 with a 1600-pixel maximum edge; HD uses quality 90

@@ -270,6 +270,7 @@ qt_add_qml_module(whatsappgo
         qml/PollCreationDialog.qml
         qml/PollBubble.qml
         qml/DisappearingPage.qml
+        qml/TimerChoiceRow.qml
         qml/InteractiveMessageDialog.qml
         qml/GroupInvitationDialog.qml
         qml/CommunityDetailsDialog.qml
@@ -361,6 +362,7 @@ qt_add_qml_module(whatsappgo
         qml/icons/lock.svg
         qml/icons/lock-filled.svg
         qml/icons/clock.svg
+        qml/icons/clock-dashed.svg
         qml/icons/key.svg
         qml/icons/keyboard.svg
         qml/icons/circle-help.svg

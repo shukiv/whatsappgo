@@ -1288,6 +1288,7 @@ int main(int argc, char *argv[])
                     if (narrowLayoutTest && method == QStringLiteral("status.get"))
                         result = QJsonObject{{QStringLiteral("logged_in"), true},
                                              {QStringLiteral("state"), QStringLiteral("connected")},
+                                             {QStringLiteral("connected"), true},
                                              {QStringLiteral("user_jid"), QStringLiteral("15550000099:3@s.whatsapp.net")},
                                              {QStringLiteral("user_phone"), QStringLiteral("+1 555-000-0099")}};
                     // The address book, A to Z as the daemon sends it.
@@ -1480,6 +1481,9 @@ int main(int argc, char *argv[])
                                 {QStringLiteral("has_more"), false}};
                         }
                     }
+                    if (narrowLayoutTest && method == QStringLiteral("privacy.default_timer.set"))
+                        narrowDisappearing << QStringLiteral("default=")
+                                + QString::number(request.value(QStringLiteral("params")).toObject().value(QStringLiteral("seconds")).toInt());
                     if (narrowLayoutTest && method == QStringLiteral("chat.disappearing")) {
                         const auto params = request.value(QStringLiteral("params")).toObject();
                         narrowDisappearing << params.value(QStringLiteral("chat_jid")).toString() + QLatin1Char('=')
@@ -10334,7 +10338,48 @@ QtObject {
                 press(row, 40);
             const QString pageTapped = QStringLiteral("%1|%2|%3").arg(page && page->isVisible())
                 .arg(narrowDisappearing.join(QLatin1Char(' ')), pageRows());
+            // "Try a default message timer" opens Settings' default timer,
+            // as in the app: the four choices, a tap asks first, and one Back
+            // returns to the chat's timer page.
+            narrowDisappearing.clear();
+            if (auto *promo = pageItem(page, QStringLiteral("disappearingDefaultTimerRow")))
+                press(promo, 40);
+            settle(300);
+            auto *settings = item("settingsPane");
+            auto *defaults = pageItem(settings, QStringLiteral("settingsDefaultTimer"));
+            const auto defaultRows = [&] {
+                QStringList shown;
+                for (const int seconds : {86400, 604800, 7776000, 0}) {
+                    auto *row = pageItem(defaults, QStringLiteral("settingsDefaultTimer_%1").arg(seconds));
+                    shown << (row && row->isVisible() ? QString::number(seconds) + (row->property("chosen").toBool() ? QStringLiteral("*") : QString()) : QStringLiteral("-"));
+                }
+                return shown.join(QLatin1Char(','));
+            };
+            const QString defaultOpened = QStringLiteral("%1|%2|%3").arg(mainRoot->property("activeSection").toString())
+                .arg(page && page->isVisible()).arg(defaultRows());
+            snap(QStringLiteral("default-timer"));
+            auto *confirm = mainRoot->findChild<QObject *>(QStringLiteral("defaultTimerConfirmation"));
+            if (auto *row = pageItem(defaults, QStringLiteral("settingsDefaultTimer_604800")))
+                press(row, 40);
+            settle(300);
+            const bool asked = confirm && confirm->property("visible").toBool();
+            if (confirm)
+                QMetaObject::invokeMethod(confirm, "accept");
+            for (int waited = 0; waited < 20 && narrowDisappearing.isEmpty(); ++waited)
+                settle(50);
+            settle(200);
+            const QString defaultApplied = QStringLiteral("%1|%2|%3").arg(asked)
+                .arg(narrowDisappearing.join(QLatin1Char(' ')), defaultRows());
             QVariant wentBack;
+            QMetaObject::invokeMethod(mainRoot, "navigateBack", Q_RETURN_ARG(QVariant, wentBack));
+            settle(300);
+            const QString defaultLeft = QStringLiteral("%1|%2|%3").arg(wentBack.toBool())
+                .arg(mainRoot->property("activeSection").toString()).arg(page && page->isVisible());
+            require(defaultOpened == QStringLiteral("profile|0|86400,604800,7776000,0")
+                        && defaultApplied == QStringLiteral("1|default=604800|86400,604800*,7776000,0")
+                        && defaultLeft == QStringLiteral("1|chats|1"),
+                    QStringLiteral("the default timer from the chat's timer page: opened \"%1\", a tap on 7 days \"%2\", Back \"%3\"")
+                        .arg(defaultOpened, defaultApplied, defaultLeft));
             QMetaObject::invokeMethod(mainRoot, "navigateBack", Q_RETURN_ARG(QVariant, wentBack));
             settle(200);
             const bool pageLeft = page && !page->isVisible() && wentBack.toBool();

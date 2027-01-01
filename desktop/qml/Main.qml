@@ -4751,12 +4751,18 @@ ApplicationWindow {
         objectName: "disappearingPage"
         anchors.fill: parent
         z: 51
-        visible: window.disappearingOpen && backend.loggedIn
+        // Settings' default timer, opened from here, goes over it.
+        visible: window.disappearingOpen && backend.loggedIn && window.activeSection === "chats"
         people: String(backend.selectedChat.jid || "").endsWith("@g.us") ? window.groupMembersLine()
             : qsTr("You") + ", " + window.friendlyTitle(backend.selectedChat.title, backend.selectedChat.jid)
         current: Number(backend.selectedChat.disappearing_seconds || 0)
         onBackRequested: window.disappearingOpen = false
         onTimerChosen: seconds => backend.setChatDisappearing(String(backend.selectedChat.jid || ""), seconds)
+        onDefaultTimerRequested: {
+            window.showSection("profile")
+            settingsPane.openSection = "default_timer"
+            settingsPane.defaultTimerLeaves = true
+        }
         Connections {
             target: backend
             // The page is the open chat's; another chat closes it.
@@ -5019,7 +5025,7 @@ ApplicationWindow {
             else Playback.stop()
             return true
         }
-        if (window.disappearingOpen) {
+        if (window.disappearingOpen && window.activeSection === "chats") {
             window.disappearingOpen = false
             return true
         }
