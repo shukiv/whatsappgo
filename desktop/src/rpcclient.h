@@ -431,6 +431,11 @@ public:
     Q_INVOKABLE bool nativeVoiceAvailable() const;
     Q_INVOKABLE bool debugLogging() const;
     Q_INVOKABLE QVariantList anchorRanges(QObject *textEdit, const QStringList &prefixes) const;
+    // Where a voice message is recorded: the cache's own folder, readable by
+    // this user only. discardVoiceRecording deletes a file from there and
+    // nowhere else.
+    Q_INVOKABLE QString newVoiceRecordingPath();
+    Q_INVOKABLE void discardVoiceRecording(const QString &pathOrUrl);
     Q_INVOKABLE bool startNativeVoice(const QString &path);
     Q_INVOKABLE bool stopNativeVoice();
     Q_INVOKABLE bool pauseNativeVoice();
@@ -615,6 +620,7 @@ private:
     void runGroupAction(const QString &jid, const QString &method, const QString &action, QJsonObject params);
     bool copyImageFile(const QString &path);
     QString clipboardDirectory() const;
+    QString voiceDirectory() const;
     bool isClipboardFile(const QString &path) const;
     QString socketPath() const;
     void startBackendForProfile(const QString &profile);

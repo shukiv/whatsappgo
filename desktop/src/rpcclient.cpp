@@ -340,6 +340,10 @@ RpcClient::RpcClient(const QString &initialProfile, const QString &initialChat, 
 {
     m_initialChat = initialChat;
     sweepClipboardDirectory(clipboardDirectory(), 24 * 60 * 60);
+    // A recording still here belongs to a session that is over: one killed
+    // while recording, or before the send came back.
+    for (const auto &entry : QDir(voiceDirectory()).entryInfoList({QStringLiteral("whatsappgo-voice-*")}, QDir::Files))
+        QFile::remove(entry.absoluteFilePath());
     QSettings settings;
     const QRegularExpression validProfile(QStringLiteral("^[a-z0-9][a-z0-9_-]{0,31}$"));
     const auto savedProfiles = settings.value(QStringLiteral("accounts/profiles")).toStringList();
@@ -3739,8 +3743,11 @@ void RpcClient::sendVoice(const QString &localUrl, const QString &chatJid, const
                 {{QStringLiteral("chat_jid"), chatJid},
                  {QStringLiteral("path"), path}, {QStringLiteral("voice"), true},
                  {QStringLiteral("reply_to"), replyTo}},
-                [this, recordingProfile, chatJid, replyTo](const QJsonValue &, const QJsonObject &error) {
+                [this, recordingProfile, chatJid, replyTo, path](const QJsonValue &, const QJsonObject &error) {
                     setBusy(false);
+                    // The daemon keeps its own copy of what it sent. A failed
+                    // send is not retried from this file either.
+                    discardVoiceRecording(path);
                     emit attachmentSendFinished(recordingProfile, chatJid, replyTo, error.isEmpty());
                 });
 }
@@ -4869,6 +4876,34 @@ void RpcClient::sweepClipboardDirectory(const QString &directory, qint64 maxAgeS
 		if (entry.lastModified().toUTC().secsTo(now) >= maxAgeSeconds)
 			QFile::remove(entry.absoluteFilePath());
 	}
+}
+
+QString RpcClient::voiceDirectory() const
+{
+	return QDir(QStandardPaths::writableLocation(QStandardPaths::CacheLocation)).filePath(QStringLiteral("voice"));
+}
+
+QString RpcClient::newVoiceRecordingPath()
+{
+	// Not the shared temporary folder: a recording is somebody's voice, and
+	// one left behind there stayed for anyone on the machine to read.
+	const auto directory = voiceDirectory();
+	if (!QDir().mkpath(directory))
+		return {};
+	QFile::setPermissions(directory, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+	return QDir(directory).filePath(QStringLiteral("whatsappgo-voice-%1.ogg").arg(QDateTime::currentMSecsSinceEpoch()));
+}
+
+void RpcClient::discardVoiceRecording(const QString &pathOrUrl)
+{
+	const QUrl url(pathOrUrl);
+	const auto path = url.isLocalFile() ? url.toLocalFile() : pathOrUrl;
+	const QFileInfo file(path);
+	const auto directory = QDir(voiceDirectory()).absolutePath() + QLatin1Char('/');
+	if (path.isEmpty() || !file.absoluteFilePath().startsWith(directory)
+	    || !file.fileName().startsWith(QStringLiteral("whatsappgo-voice-")))
+		return;
+	QFile::remove(file.absoluteFilePath());
 }
 
 QString RpcClient::clipboardDirectory() const
