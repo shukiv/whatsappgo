@@ -77,6 +77,7 @@ func TestAssetNameCoversEveryPlatformTheReleaseBuilds(t *testing.T) {
 		"windows/amd64": "WhatsAppGo-Setup.exe",
 		"darwin/arm64":  "WhatsAppGo-arm64.dmg",
 		"darwin/amd64":  "WhatsAppGo-amd64.dmg",
+		"android/arm64": "WhatsAppGo-android-arm64.apk",
 	}
 	for platform, name := range want {
 		parts := strings.Split(platform, "/")
@@ -94,6 +95,7 @@ func TestAssetNameCoversEveryPlatformTheReleaseBuilds(t *testing.T) {
 		"../../packaging/windows/whatsappgo.iss": "OutputBaseFilename=WhatsAppGo-Setup",
 		"../../packaging/macos/build.sh":         "WhatsAppGo-${goarch}.dmg",
 		"../../.github/workflows/release.yml":    "WhatsAppGo-windows-x64.zip",
+		"../../.github/workflows/android.yml":    "--out WhatsAppGo-android-arm64.apk",
 	}
 	for path, needle := range scripts {
 		body, err := os.ReadFile(path)

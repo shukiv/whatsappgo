@@ -56,6 +56,10 @@ func AssetName(goos, goarch string) string {
 		return "WhatsAppGo-arm64.dmg"
 	case "darwin/amd64":
 		return "WhatsAppGo-amd64.dmg"
+	case "android/arm64":
+		// The window hands it to Android's own installer; the release key
+		// signs it, so it installs over the running app and keeps its data.
+		return "WhatsAppGo-android-arm64.apk"
 	}
 	return ""
 }
