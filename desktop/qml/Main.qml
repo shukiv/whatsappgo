@@ -247,6 +247,14 @@ ApplicationWindow {
         stoppedGifs = stopped
     }
     onActiveChanged: if (!active) currentAnimationId = ""
+    // A window closed to the tray stops a recording instead of listening on
+    // for hours with nobody there. Android keeps recording in the background,
+    // as WhatsApp's app does.
+    onVisibleChanged: {
+        if (!visible && Qt.platform.os !== "android" && window.voiceRecordingContext) {
+            window.cancelVoiceRecording()
+        }
+    }
     onActiveSectionChanged: currentAnimationId = ""
     property string chatFilter: "all"
     onChatFilterChanged: backend.setChatListFilter(chatFilter)
@@ -409,8 +417,10 @@ ApplicationWindow {
         window.voiceRecordingContext = null
         window.voiceMode = ""
         if (!context || context.profile !== backend.profile
-                || context.chatJid !== String(backend.selectedChat.jid || ""))
+                || context.chatJid !== String(backend.selectedChat.jid || "")) {
+            backend.discardVoiceRecording(path)
             return
+        }
         window.rememberDraft()
         backend.sendVoice(path, context.chatJid, context.profile, context.replyTo)
     }

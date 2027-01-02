@@ -36,8 +36,14 @@ Item {
             const level = root.nativeRecording ? backend.nativeVoiceLevel() : 0
             // Square root: quiet speech still shows, as in WhatsApp's.
             root.levels = root.levels.concat([Math.sqrt(Math.max(0, level))]).slice(-600)
+            // A recorder left running went on for hours and filled the disk.
+            if (root.elapsed >= root.limitMs) {
+                root.cancel()
+                root.failed(qsTr("Recording stopped after 15 minutes. Nothing was sent."))
+            }
         }
     }
+    readonly property real limitMs: 15 * 60 * 1000
 
     function pause() {
         if (nativeRecording && !paused && backend.pauseNativeVoice())
@@ -89,8 +95,12 @@ Item {
 
     function begin() {
         clearShown()
-        const file = StandardPaths.writableLocation(StandardPaths.TempLocation)
-                + "/whatsappgo-voice-" + Date.now() + ".ogg"
+        const file = backend.newVoiceRecordingPath()
+        if (!file) {
+            sendWhenStopped = false
+            failed(qsTr("The voice message could not be recorded."))
+            return
+        }
         if (nativeRecorder) {
             if (!backend.startNativeVoice(file)) {
                 sendWhenStopped = false
@@ -114,12 +124,15 @@ Item {
         sendWhenStopped = false
         // A stop straight after the start has nothing to finish. Said, so the
         // window does not wait for a recording that will never come.
-        if (backend.stopNativeVoice()) {
-            if (shouldSend)
-                finished(nativeFile)
-        } else if (shouldSend) {
-            failed(qsTr("The voice message was too short."))
+        const stopped = backend.stopNativeVoice()
+        if (stopped && shouldSend) {
+            finished(nativeFile)
+            return
         }
+        // Canceled, or too short to keep: nothing of it stays on the disk.
+        backend.discardVoiceRecording(nativeFile)
+        if (!stopped && shouldSend)
+            failed(qsTr("The voice message was too short."))
     }
 
     function stop() {
@@ -140,6 +153,9 @@ Item {
         else
             recorder.stop()
     }
+
+    // Closing the window or the app ends a recording and sends nothing.
+    Component.onDestruction: if (recording) cancel()
 
     Connections {
         target: microphonePermission
@@ -176,6 +192,8 @@ Item {
                 root.sendWhenStopped = false
                 if (shouldSend && actualLocation)
                     root.finished(actualLocation)
+                else if (actualLocation)
+                    backend.discardVoiceRecording(actualLocation)
             }
         }
         onErrorOccurred: (error, errorString) => root.failed(errorString)
