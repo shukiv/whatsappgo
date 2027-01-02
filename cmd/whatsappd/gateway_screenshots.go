@@ -7,6 +7,7 @@ import (
 	"image"
 	"image/color"
 	"image/jpeg"
+	"math"
 	"os"
 	"path/filepath"
 	"time"
@@ -124,7 +125,8 @@ func writeScreenshotsPhoto(path string) error {
 	for y := 0; y < h; y++ {
 		for x := 0; x < w; x++ {
 			fy := float64(y) / h
-			hill := 0.52 + 0.06*float64((x*7/w)%2) - 0.04*float64(x)/w
+			fx := float64(x) / w
+			hill := 0.50 + 0.05*math.Sin(fx*5.1+0.7) + 0.025*math.Sin(fx*13.3+2.1)
 			var c color.RGBA
 			switch {
 			case fy < hill:
