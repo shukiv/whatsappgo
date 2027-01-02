@@ -10,6 +10,11 @@
 
 #include <cstdio>
 
+#ifdef Q_OS_ANDROID
+#include <QJniObject>
+#include <QtCore/qcoreapplication_platform.h>
+#endif
+
 namespace updateinstaller {
 namespace {
 
@@ -18,7 +23,10 @@ namespace {
 // that is not the shape of a release artifact is not something to execute.
 QString artifactSuffix()
 {
-#if defined(Q_OS_LINUX)
+    // Android first: Qt defines Q_OS_LINUX there too.
+#if defined(Q_OS_ANDROID)
+    return QStringLiteral(".apk");
+#elif defined(Q_OS_LINUX)
     return QStringLiteral(".AppImage");
 #elif defined(Q_OS_WIN)
     return QStringLiteral(".exe");
@@ -38,7 +46,7 @@ bool looksLikeAnArtifact(const QFileInfo &file)
         && file.fileName().endsWith(suffix);
 }
 
-#if defined(Q_OS_LINUX)
+#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
 // runningAppImage is the file the reader launched. QCoreApplication reports the
 // path inside the mounted image instead, which disappears the moment the
 // application exits and is no use for replacing anything.
@@ -56,7 +64,10 @@ QString runningAppImage()
 
 bool installable()
 {
-#if defined(Q_OS_LINUX)
+#if defined(Q_OS_ANDROID)
+    // Android's installer takes the APK; it asks the owner before it installs.
+    return true;
+#elif defined(Q_OS_LINUX)
     const auto target = runningAppImage();
     return !target.isEmpty() && QFileInfo(target).isWritable();
 #elif defined(Q_OS_WIN) || defined(Q_OS_MACOS)
@@ -75,7 +86,26 @@ Outcome install(const QString &downloadedPath)
                     "The downloaded file is not a WhatsAppGo release and was not installed.")};
     }
 
-#if defined(Q_OS_LINUX)
+#if defined(Q_OS_ANDROID)
+    // Updates.java: 0 the installer is open, 1 Android's "install unknown
+    // apps" page opened first, 2 neither. The installer ends this app itself
+    // when it replaces it, so nothing here quits.
+    const auto context = QNativeInterface::QAndroidApplication::context();
+    const jint handed = QJniObject::callStaticMethod<jint>(
+        "org/whatsappgo/app/Updates", "install", "(Landroid/content/Context;Ljava/lang/String;)I",
+        context.object(), QJniObject::fromString(downloaded.absoluteFilePath()).object<jstring>());
+    if (handed == 0)
+        return {true, false, false, {}};
+    if (handed == 1) {
+        return {false, false, false,
+                QCoreApplication::translate("updateinstaller",
+                    "Allow WhatsAppGo to install apps on the page that opened, then come back and "
+                    "install the update again.")};
+    }
+    return {false, false, false,
+            QCoreApplication::translate("updateinstaller", "Android's installer could not be opened.")};
+
+#elif defined(Q_OS_LINUX)
     const auto target = runningAppImage();
     if (target.isEmpty()) {
         return {false, false, false,
