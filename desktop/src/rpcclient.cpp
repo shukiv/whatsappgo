@@ -4898,12 +4898,14 @@ void RpcClient::discardVoiceRecording(const QString &pathOrUrl)
 {
 	const QUrl url(pathOrUrl);
 	const auto path = url.isLocalFile() ? url.toLocalFile() : pathOrUrl;
+	// Canonical paths: a ".." or a link in the path cannot reach past the
+	// folder, whatever the name says.
 	const QFileInfo file(path);
-	const auto directory = QDir(voiceDirectory()).absolutePath() + QLatin1Char('/');
-	if (path.isEmpty() || !file.absoluteFilePath().startsWith(directory)
+	const auto folder = QDir(voiceDirectory()).canonicalPath();
+	if (path.isEmpty() || folder.isEmpty() || QFileInfo(file.absolutePath()).canonicalFilePath() != folder
 	    || !file.fileName().startsWith(QStringLiteral("whatsappgo-voice-")))
 		return;
-	QFile::remove(file.absoluteFilePath());
+	QFile::remove(QDir(folder).filePath(file.fileName()));
 }
 
 QString RpcClient::clipboardDirectory() const

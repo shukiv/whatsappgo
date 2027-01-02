@@ -2858,6 +2858,35 @@ SelectableMessageText { width: 300; height: 40; plainText: "+57 300 1234567" }
             QMetaObject::invokeMethod(recorder.get(), "cancel");
             QCoreApplication::processEvents();
         }
+        // A recording is made in the cache's own folder, readable by this user
+        // only, never the shared temporary one, and only files of that folder
+        // can be discarded.
+        {
+            const auto made = backend.newVoiceRecordingPath();
+            const QFileInfo folder(QFileInfo(made).absolutePath());
+            const bool privateFolder = !made.isEmpty()
+                && folder.absoluteFilePath() == QDir(QStandardPaths::writableLocation(QStandardPaths::CacheLocation)).filePath(QStringLiteral("voice"))
+                && folder.permissions() == (QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner
+                                            | QFileDevice::ReadUser | QFileDevice::WriteUser | QFileDevice::ExeUser);
+            QFile ours(made);
+            const bool wrote = ours.open(QIODevice::WriteOnly) && ours.write("OggS") == 4;
+            ours.close();
+            QTemporaryDir elsewhere;
+            const auto outside = elsewhere.filePath(QStringLiteral("whatsappgo-voice-1.ogg"));
+            QFile other(outside);
+            const bool wroteOther = other.open(QIODevice::WriteOnly) && other.write("OggS") == 4;
+            other.close();
+            backend.discardVoiceRecording(QUrl::fromLocalFile(made).toString());
+            backend.discardVoiceRecording(outside);
+            // Nor through the folder: a ".." that climbs out of it.
+            const auto climbing = QFileInfo(made).absolutePath() + QStringLiteral("/../../")
+                + QDir(QFileInfo(made).absolutePath() + QStringLiteral("/../..")).relativeFilePath(outside);
+            backend.discardVoiceRecording(climbing);
+            if (!privateFolder || !wrote || !wroteOther || QFile::exists(made) || !QFile::exists(outside)) {
+                qWarning() << "voice recording folder" << made << privateFolder << QFile::exists(made) << QFile::exists(outside);
+                return WHATSAPPGO_TEST_FAILURE();
+            }
+        }
         // Dragging the handle of a recording that is not playing asks for a
         // position before the player has a length to measure it against. The
         // position is kept and placed once it does, and placing it makes the
