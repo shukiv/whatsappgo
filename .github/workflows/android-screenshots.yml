@@ -1,0 +1,87 @@
+name: Android screenshots
+
+# Pictures of the Android app with made-up conversations: the APK is built
+# with the screenshots tag, whose daemon never connects to WhatsApp
+# (cmd/whatsappd/gateway_screenshots.go). It runs only on this branch and
+# is never signed or released.
+on:
+  push:
+    branches: [android-screenshots]
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    env:
+      WHATSAPPGO_GO_TAGS: screenshots
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.x'
+          cache: true
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build
+      - run: >-
+          yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --install
+          "ndk;26.1.10909125" "platforms;android-35" "build-tools;35.0.0" > /dev/null
+      - name: Qt for Android and the desktop Qt
+        run: |
+          pip install aqtinstall==3.3.0
+          aqt install-qt linux desktop 6.9.3 linux_gcc_64 -O "${RUNNER_TEMP}/Qt" -m qtmultimedia qtshadertools
+          aqt install-qt all_os android 6.9.3 android_arm64_v8a -O "${RUNNER_TEMP}/Qt" -m qtmultimedia qtshadertools
+      - name: Build
+        run: |
+          QT_ANDROID="${RUNNER_TEMP}/Qt/6.9.3/android_arm64_v8a" QT_HOST="${RUNNER_TEMP}/Qt/6.9.3/gcc_64" \
+          ANDROID_SDK_ROOT="${ANDROID_HOME}" ANDROID_NDK_ROOT="${ANDROID_HOME}/ndk/26.1.10909125" \
+          packaging/android/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WhatsAppGo-android-screenshots-unsigned
+          path: desktop/build-android-arm64-v8a/android-build/whatsappgo.apk
+          if-no-files-found: error
+
+  shots:
+    needs: apk
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: WhatsAppGo-android-screenshots-unsigned
+          path: apk
+      - name: A copy signed with a key for this run
+        run: |
+          keytool -genkeypair -keystore "${RUNNER_TEMP}/run.keystore" -alias run -keyalg RSA -keysize 2048 \
+                  -validity 2 -storepass run-only-key -keypass run-only-key -dname CN=whatsappgo-ci
+          "$(ls -d "${ANDROID_HOME}"/build-tools/* | sort -V | tail -n 1)/apksigner" sign \
+                  --ks "${RUNNER_TEMP}/run.keystore" --ks-pass pass:run-only-key \
+                  --out "${RUNNER_TEMP}/emulator.apk" apk/whatsappgo.apk
+      - name: Let the emulator use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          script: packaging/android/screenshots.sh ${{ runner.temp }}/emulator.apk android-screenshots
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-screenshots
+          path: android-screenshots

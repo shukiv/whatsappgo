@@ -23,7 +23,6 @@ import (
 	"github.com/shukiv/whatsappgo/internal/service"
 	"github.com/shukiv/whatsappgo/internal/store"
 	"github.com/shukiv/whatsappgo/internal/updates"
-	"github.com/shukiv/whatsappgo/internal/whatsapp"
 )
 
 var version = "dev"
@@ -180,7 +179,7 @@ func run(parent context.Context, socketOverride, profile string, desktopNotifica
 	if exitWithParent {
 		go parentwatch.Watch(ctx, stop)
 	}
-	wa, err := whatsapp.New(ctx, paths.DeviceDB, paths.MediaDir, messageStore, mediaStore, notifier)
+	wa, err := newGateway(ctx, paths.DeviceDB, paths.MediaDir, messageStore, mediaStore, notifier)
 	if err != nil {
 		return fmt.Errorf("initialize WhatsApp: %w", err)
 	}

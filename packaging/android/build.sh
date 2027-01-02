@@ -28,7 +28,7 @@ mkdir -p "${lib_dir}"
 # The SONAME is what the window's library records as its dependency. Without
 # one it records this machine's path to the file, and a phone cannot load it.
 GOOS=android GOARCH=arm64 CGO_ENABLED=1 CC="${toolchain}/aarch64-linux-android${api}-clang" \
-    go build -trimpath -buildmode=c-shared \
+    go build -trimpath -buildmode=c-shared ${WHATSAPPGO_GO_TAGS:+-tags "${WHATSAPPGO_GO_TAGS}"} \
     -ldflags "-s -w -X main.version=${version} -extldflags=-Wl,-soname,libwhatsappd.so" \
     -o "${lib_dir}/libwhatsappd.so" ./cmd/whatsappd
 
