@@ -2864,10 +2864,15 @@ SelectableMessageText { width: 300; height: 40; plainText: "+57 300 1234567" }
         {
             const auto made = backend.newVoiceRecordingPath();
             const QFileInfo folder(QFileInfo(made).absolutePath());
-            const bool privateFolder = !made.isEmpty()
-                && folder.absoluteFilePath() == QDir(QStandardPaths::writableLocation(QStandardPaths::CacheLocation)).filePath(QStringLiteral("voice"))
+            bool privateFolder = !made.isEmpty()
+                && folder.absoluteFilePath() == QDir(QStandardPaths::writableLocation(QStandardPaths::CacheLocation)).filePath(QStringLiteral("voice"));
+#ifndef Q_OS_WIN
+            // Windows keeps access in lists Qt does not read back; the folder
+            // is in the user's own AppData there.
+            privateFolder = privateFolder
                 && folder.permissions() == (QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner
                                             | QFileDevice::ReadUser | QFileDevice::WriteUser | QFileDevice::ExeUser);
+#endif
             QFile ours(made);
             const bool wrote = ours.open(QIODevice::WriteOnly) && ours.write("OggS") == 4;
             ours.close();
