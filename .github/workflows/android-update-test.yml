@@ -1,0 +1,14 @@
+name: Android update test
+
+# Builds the Android app from this branch calling itself v0.1.34, so a phone
+# running it is offered the published v0.1.35 and the in-app update can be
+# tried from start to end. Runs only on this branch; never released.
+on:
+  push:
+    branches: [android-update-test]
+
+jobs:
+  android:
+    uses: ./.github/workflows/android.yml
+    with:
+      version: v0.1.34
