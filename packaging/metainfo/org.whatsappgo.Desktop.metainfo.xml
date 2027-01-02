@@ -15,6 +15,11 @@
   <url type="bugtracker">https://github.com/shukiv/whatsappgo/issues</url>
   <provides><binary>whatsappgo</binary></provides>
   <releases>
+    <release version="0.1.35" date="2027-01-01">
+      <description>
+        <p>Android beta fixes and a logo animation while it starts, WhatsApp's text formatting, more of WhatsApp Web's look, and the window opens on Plasma Mobile.</p>
+      </description>
+    </release>
     <release version="0.1.34" date="2026-12-30">
       <description>
         <p>An Android app as a beta, contacts' status updates received, and New chat listing the phone's address book, with more of WhatsApp Web's look.</p>

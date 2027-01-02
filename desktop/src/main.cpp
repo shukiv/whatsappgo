@@ -7093,8 +7093,11 @@ QtObject {
         scrollPreview.fill(QColor(QStringLiteral("#25D366")));
         require(scrollPreview.save(scrollPreviewPath),
                 QStringLiteral("the mixed-height scroll fixture could not be written"));
-        // Today's, one day for all, and recent enough to delete for everyone.
-        const qint64 today = QDateTime(QDate::currentDate(), QTime(0, 0)).toMSecsSinceEpoch();
+        // Today's, one day for all, and recent enough to delete for everyone,
+        // but past WhatsApp's 15 minutes for an edit: just after midnight
+        // today's messages would still be editable, so yesterday's are used.
+        const QDate fixtureDay = QTime::currentTime() < QTime(0, 20) ? QDate::currentDate().addDays(-1) : QDate::currentDate();
+        const qint64 today = QDateTime(fixtureDay, QTime(0, 0)).toMSecsSinceEpoch();
         const auto makeMessage = [&scrollPreviewPath, today](int index) {
             QVariantMap result{
                 {QStringLiteral("id"), QStringLiteral("scroll-%1").arg(index)},
