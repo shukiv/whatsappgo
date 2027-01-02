@@ -79,6 +79,9 @@ jobs:
           arch: x86_64
           target: google_apis
           profile: pixel_6
+          # SwiftShader drew round shapes and outlines striped; the guest
+          # renderer is tried instead.
+          emulator-options: -no-window -gpu guest -noaudio -no-boot-anim -camera-back none
           script: packaging/android/screenshots.sh ${{ runner.temp }}/emulator.apk android-screenshots
       - if: always()
         uses: actions/upload-artifact@v4

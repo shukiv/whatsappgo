@@ -23,8 +23,8 @@ adb shell dumpsys deviceidle whitelist "+${package}" >/dev/null 2>&1 || true
 adb shell settings put global sysui_demo_allowed 1
 demo enter
 demo battery -e level 100 -e plugged false
-demo network -e wifi show -e level 4
-demo network -e mobile show -e datatype none -e level 4
+demo network -e wifi show -e level 4 -e fully true
+demo network -e mobile show -e datatype none -e level 4 -e fully true
 demo notifications -e visible false
 adb shell cmd uimode night no
 adb shell am start -W -n "${package}/org.whatsappgo.app.WhatsAppGoActivity"
@@ -33,7 +33,7 @@ sleep 120
 shot 1-list-light
 adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 && adb pull /sdcard/ui.xml "${out}/ui-list.xml" >/dev/null 2>&1 || true
 # The newest chat is the first row.
-adb shell input tap "${CHAT_TAP_X:-540}" "${CHAT_TAP_Y:-520}"
+adb shell input tap "${CHAT_TAP_X:-540}" "${CHAT_TAP_Y:-670}"
 sleep 30
 shot 2-chat-light
 adb shell cmd uimode night yes
